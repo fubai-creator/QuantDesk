@@ -162,8 +162,22 @@ def _current_admin(request: Request) -> dict[str, Any]:
     return user
 
 
+def _current_super(request: Request) -> dict[str, Any]:
+    user = _current_admin(request)
+    if not user.get("is_super"):
+        raise HTTPException(status_code=403, detail="只有超级管理员可以执行该操作。")
+    return user
+
+
 def _current_session(request: Request) -> dict[str, Any]:
     return getattr(request.state, "session", None) or {}
+
+
+def _admin_settings_body(actor: dict[str, Any]) -> dict[str, Any]:
+    data = auth.get_system_settings()
+    data["user_count"] = auth.count_users()
+    data["can_edit"] = bool(actor.get("is_super"))
+    return data
 
 
 def _settings_for(request: Request) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -277,7 +291,11 @@ class AdminUserUpdateRequest(BaseModel):
 
 
 class AdminSettingsRequest(BaseModel):
-    allow_registration: bool | None = None
+    # Deliberately typed as Any: auth.update_system_settings performs strict
+    # type/range validation and returns Chinese 400 messages (no Pydantic coercion).
+    allow_registration: Any = None
+    max_users: Any = None
+    max_sessions_per_user: Any = None
 
 
 class LLMConfigRequest(BaseModel):
@@ -561,12 +579,12 @@ def auth_register(payload: RegisterRequest, http_request: Request) -> JSONRespon
     ip, _ = _client_meta(http_request)
     if not _throttle_allowed(f"register:{ip}", limit=20, window_seconds=300):
         raise HTTPException(status_code=429, detail="注册尝试过于频繁，请稍后再试。")
+    ip, ua = _client_meta(http_request)
     try:
         user, bootstrap = auth.register_user(payload.username, payload.password, payload.display_name)
+        token, session = auth.create_session(user["id"], user_agent=ua, ip=ip)
     except auth.AuthError as exc:
         raise _auth_http(exc) from exc
-    ip, ua = _client_meta(http_request)
-    token, session = auth.create_session(user["id"], user_agent=ua, ip=ip)
     if not bootstrap:
         auth.log_admin_event(user, "user.register", target_user=user, detail={"source": "self"})
     return JSONResponse(
@@ -583,10 +601,10 @@ def auth_login(payload: LoginRequest, http_request: Request) -> JSONResponse:
         raise HTTPException(status_code=429, detail="登录尝试次数过多，请 5 分钟后再试。")
     try:
         user = auth.authenticate(payload.username, payload.password)
+        ip, ua = _client_meta(http_request)
+        token, session = auth.create_session(user["id"], user_agent=ua, ip=ip)
     except auth.AuthError as exc:
         raise _auth_http(exc) from exc
-    ip, ua = _client_meta(http_request)
-    token, session = auth.create_session(user["id"], user_agent=ua, ip=ip)
     return JSONResponse(
         {"ok": True, "token": token, "user": user, "session": {**session, "current": True}},
         headers={"Cache-Control": "no-store"},
@@ -595,8 +613,14 @@ def auth_login(payload: LoginRequest, http_request: Request) -> JSONResponse:
 
 @app.get("/api/auth/me")
 def auth_me(http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
     return JSONResponse(
-        {"user": _current_user(http_request), "session": _current_session(http_request)},
+        {
+            "user": user,
+            "session": _current_session(http_request),
+            "limits": auth.get_limits(),
+            "active_sessions": auth.count_active_sessions(user["id"]),
+        },
         headers={"Cache-Control": "no-store"},
     )
 
@@ -625,7 +649,13 @@ def auth_change_password(payload: ChangePasswordRequest, http_request: Request) 
 def auth_own_sessions(http_request: Request) -> JSONResponse:
     user = _current_user(http_request)
     session = _current_session(http_request)
-    return JSONResponse({"sessions": auth.list_own_sessions(user["id"], session.get("id"))}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(
+        {
+            "sessions": auth.list_own_sessions(user["id"], session.get("id")),
+            "limit": auth.get_limits()["max_sessions_per_user"],
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.delete("/api/auth/sessions/{session_id}")
@@ -646,7 +676,7 @@ def auth_own_session_revoke(session_id: str, http_request: Request) -> JSONRespo
 # ---------------------------------------------------------------------------
 @app.get("/api/admin/overview")
 def admin_overview(http_request: Request) -> JSONResponse:
-    _current_admin(http_request)
+    actor = _current_admin(http_request)
     session = _current_session(http_request)
     stats = auth.overview_counts()
     try:
@@ -655,6 +685,9 @@ def admin_overview(http_request: Request) -> JSONResponse:
         db_stat = {"error": str(exc), "counts": {}, "size_bytes": 0, "schema_version": db_module.SCHEMA_VERSION}
     stats["db_size_mb"] = round(float(db_stat.get("size_bytes") or 0) / 1048576.0, 2)
     stats["allow_registration"] = auth.allow_registration()
+    settings_now = auth.get_system_settings()
+    stats["max_users"] = settings_now["max_users"]
+    stats["max_sessions_per_user"] = settings_now["max_sessions_per_user"]
     try:
         net = network_info()
     except Exception:  # noqa: BLE001
@@ -677,6 +710,7 @@ def admin_overview(http_request: Request) -> JSONResponse:
         {
             "version": __version__,
             "schema": db_module.SCHEMA_VERSION,
+            "viewer": actor,
             "stats": stats,
             "server": server,
             "db": {"size_bytes": db_stat.get("size_bytes"), "path": db_stat.get("path"), "counts": db_stat.get("counts") or {}},
@@ -699,8 +733,12 @@ def admin_user_create(payload: AdminUserCreateRequest, http_request: Request) ->
     actor = _current_admin(http_request)
     if payload.role not in {"admin", "user"}:
         raise HTTPException(status_code=400, detail="角色只能是 admin 或 user。")
+    # Permission-first: a regular admin asking to create an admin is always 403,
+    # regardless of validation issues, duplicates or the user cap.
+    if payload.role == "admin" and not actor.get("is_super"):
+        raise HTTPException(status_code=403, detail="只有超级管理员可以创建或设置管理员账号。")
     try:
-        user, _ = auth.register_user(payload.username, payload.password, payload.display_name, role=payload.role, created_by=actor["id"])
+        user, _ = auth.register_user(payload.username, payload.password, payload.display_name, role=payload.role, created_by=actor["id"], actor=actor)
     except auth.AuthError as exc:
         raise _auth_http(exc) from exc
     auth.log_admin_event(actor, "user.create", target_user=user, detail={"role": user["role"]})
@@ -748,6 +786,8 @@ def admin_user_revoke_sessions(user_id: str, http_request: Request) -> JSONRespo
     target = auth.get_user(user_id)
     if not target:
         raise HTTPException(status_code=404, detail="用户不存在。")
+    if target["id"] != actor.get("id") and target["role"] == "admin" and not actor.get("is_super"):
+        raise HTTPException(status_code=403, detail="只有超级管理员可以管理管理员账号。")
     revoked = auth.revoke_user_sessions(user_id)
     auth.log_admin_event(actor, "user.revoke_sessions", target_user=target, detail={"revoked": revoked})
     session = _current_session(http_request)
@@ -770,6 +810,11 @@ def admin_session_revoke(session_id: str, http_request: Request) -> JSONResponse
     current = _current_session(http_request)
     if session_id == current.get("id"):
         raise HTTPException(status_code=400, detail="当前会话请在右上角“退出登录”；不能在这里撤销自己。")
+    owner = auth.get_session_owner(session_id)
+    if not owner:
+        raise HTTPException(status_code=404, detail="会话不存在或已失效。")
+    if owner["id"] != actor.get("id") and owner["role"] == "admin" and not actor.get("is_super"):
+        raise HTTPException(status_code=403, detail="只有超级管理员可以管理管理员账号。")
     ok = auth.revoke_admin_session(session_id)
     if not ok:
         raise HTTPException(status_code=404, detail="会话不存在或已失效。")
@@ -778,18 +823,23 @@ def admin_session_revoke(session_id: str, http_request: Request) -> JSONResponse
 
 
 @app.get("/api/admin/settings")
-def admin_settings_get() -> JSONResponse:
-    return JSONResponse({"allow_registration": auth.allow_registration()}, headers={"Cache-Control": "no-store"})
+def admin_settings_get(http_request: Request) -> JSONResponse:
+    actor = _current_admin(http_request)
+    return JSONResponse(_admin_settings_body(actor), headers={"Cache-Control": "no-store"})
 
 
 @app.patch("/api/admin/settings")
 def admin_settings_update(payload: AdminSettingsRequest, http_request: Request) -> JSONResponse:
     actor = _current_admin(http_request)
-    if payload.allow_registration is None:
-        raise HTTPException(status_code=400, detail="请提供 allow_registration。")
-    enabled = auth.set_allow_registration(bool(payload.allow_registration))
-    auth.log_admin_event(actor, "settings.update", detail={"allow_registration": enabled})
-    return JSONResponse({"ok": True, "allow_registration": enabled}, headers={"Cache-Control": "no-store"})
+    fields = payload.model_dump(exclude_unset=True, exclude_none=True)
+    if not fields:
+        raise HTTPException(status_code=400, detail="请至少提供一项系统设置。")
+    try:
+        auth.update_system_settings(actor, **fields)
+    except auth.AuthError as exc:
+        raise _auth_http(exc) from exc
+    auth.log_admin_event(actor, "settings.update", detail=fields)
+    return JSONResponse(_admin_settings_body(actor), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/admin/events")

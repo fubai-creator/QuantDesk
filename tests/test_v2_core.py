@@ -254,7 +254,7 @@ def test_live_cache_api_and_action_plan_contract(tmp_path, monkeypatch):
         # Fund detail is served by the fund branch and does not fabricate an A-share plan.
         fd = client.get("/api/stock/" + payload["fund_advanced"][0]["code"], headers=headers).json()
         assert fd["asset_class"] == "fund" and fd["stock"]["asset_class"] == "fund" and fd["stock"].get("plan") is None
-        assert len(fd["history"]) == 160 and fd["stock"]["deep"]["chip"]["heatmap"]["available"] is True
+        assert 240 <= len(fd["history"]) <= 300 and fd["stock"]["deep"]["chip"]["heatmap"]["available"] is True
         # Search scope: exchange ETF/LOF/REITs are in the same universe; BSE / B shares / CBs are not.
         symbols = {x["symbol"] for x in payload["universe"]}
         assert any(s.startswith("sh5") for s in symbols) and any(s.startswith("sz1") for s in symbols)
@@ -279,10 +279,13 @@ def test_live_cache_api_and_action_plan_contract(tmp_path, monkeypatch):
         top_u = next(x for x in payload["universe"] if x["symbol"] == plan[0]["symbol"])
         assert top_u["raw"]["turnover_yi"] > 2 and top_u["eligible"] is True
         assert all(k in payload["advanced"][0]["factors"] for k in FACTOR_WEIGHTS)
-        # Stock detail: 160 bars for MA60 warm-up and a complete plan for a selected name.
+        # Stock detail: V3.7 returns ~300 trading days (one year+) for zoomable charts; chip model keeps 160 days.
         detail_symbol = plan[0]["code"] if plan else payload["advanced"][0]["code"]
         detail = client.get(f"/api/stock/{detail_symbol}", headers=headers).json()
-        assert len(detail["history"]) == 160
+        assert 240 <= len(detail["history"]) <= 300
+        assert "300" in detail["history_source"] and "1年" in detail["history_source"]
+        span_days = (pd.Timestamp(detail["history"][-1]["date"]) - pd.Timestamp(detail["history"][0]["date"])).days
+        assert span_days >= 300, f"history should span at least ~1 year, got {span_days} days"
         assert detail["stock"]["technicals"]["technical_score"] > 0
         assert detail["stock"]["deep"]["order_flow"]["score"] is not None
         if plan:

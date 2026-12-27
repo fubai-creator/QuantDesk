@@ -12,6 +12,7 @@ import argparse
 import getpass
 import os
 import sys
+from pathlib import Path
 
 
 def main() -> int:
@@ -23,6 +24,10 @@ def main() -> int:
     if args.data_dir:
         os.environ["QUANTDESK_DATA_DIR"] = os.path.abspath(args.data_dir)
     # Imports must come after QUANTDESK_DATA_DIR is set because config resolves paths at import time.
+    # Running ``python scripts/reset_admin_password.py`` puts ``scripts/`` (not the repo root) on sys.path.
+    root = str(Path(__file__).resolve().parents[1])
+    if root not in sys.path:
+        sys.path.insert(0, root)
     from quantdesk import auth
 
     password = args.password or os.environ.get("QUANTDESK_NEW_PASSWORD", "")

@@ -32,6 +32,10 @@ SESSION_TOUCH_SECONDS = 120
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-\u4e00-\u9fff]{2,32}$")
 ROLES = {"admin", "user"}
 USER_STATUSES = {"active", "disabled"}
+DEFAULT_MAX_USERS = 20
+DEFAULT_MAX_SESSIONS_PER_USER = 3
+MAX_USERS_RANGE = (1, 500)
+MAX_SESSIONS_RANGE = (1, 10)
 
 
 class AuthError(Exception):
@@ -121,6 +125,7 @@ def _public_user(row: Any) -> dict[str, Any]:
         "username": username,
         "display_name": d.get("display_name") or username,
         "role": d.get("role") or "user",
+        "is_super": bool(d.get("super_admin")),
         "status": d.get("status") or "active",
         "created_at": d.get("created_at"),
         "updated_at": d.get("updated_at"),
@@ -157,6 +162,15 @@ def set_system_setting(key: str, value: str) -> None:
         )
 
 
+def _get_int_setting_in(conn: sqlite3.Connection, key: str, default: int, low: int, high: int) -> int:
+    raw = _get_system_setting_in(conn, key, str(default))
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        value = default
+    return max(low, min(high, value))
+
+
 def allow_registration() -> bool:
     return get_system_setting("allow_registration", "1") == "1"
 
@@ -164,6 +178,70 @@ def allow_registration() -> bool:
 def set_allow_registration(enabled: bool) -> bool:
     set_system_setting("allow_registration", "1" if enabled else "0")
     return bool(enabled)
+
+
+def get_system_settings() -> dict[str, Any]:
+    """Registration switch + account/login limits (V3.7)."""
+
+    with db_module.read_conn() as conn:
+        allow = _get_system_setting_in(conn, "allow_registration", "1") == "1"
+        max_users = _get_int_setting_in(conn, "max_users", DEFAULT_MAX_USERS, *MAX_USERS_RANGE)
+        max_sessions = _get_int_setting_in(conn, "max_sessions_per_user", DEFAULT_MAX_SESSIONS_PER_USER, *MAX_SESSIONS_RANGE)
+    return {"allow_registration": allow, "max_users": max_users, "max_sessions_per_user": max_sessions}
+
+
+def get_limits() -> dict[str, int]:
+    data = get_system_settings()
+    return {"max_users": data["max_users"], "max_sessions_per_user": data["max_sessions_per_user"]}
+
+
+def _actor_is_super(actor: dict[str, Any] | None) -> bool:
+    return bool(actor and actor.get("role") == "admin" and actor.get("is_super"))
+
+
+def update_system_settings(
+    actor: dict[str, Any] | None,
+    *,
+    allow_registration: Any = None,
+    max_users: Any = None,
+    max_sessions_per_user: Any = None,
+) -> dict[str, Any]:
+    """Super-admin-only update of registration switch and account/login limits."""
+
+    if not _actor_is_super(actor):
+        raise AuthForbiddenError("只有超级管理员可以修改系统设置。")
+    now = iso_now()
+    with db_module.write_conn() as conn:
+        updates: dict[str, str] = {}
+        if allow_registration is not None:
+            if not isinstance(allow_registration, bool):
+                raise AuthValidationError("allow_registration 必须是布尔值。")
+            updates["allow_registration"] = "1" if allow_registration else "0"
+        if max_users is not None:
+            if isinstance(max_users, bool) or not isinstance(max_users, int):
+                raise AuthValidationError("账号总数上限必须是整数。")
+            low, high = MAX_USERS_RANGE
+            if max_users < low or max_users > high:
+                raise AuthValidationError(f"账号总数上限需在 {low}–{high} 之间。")
+            current = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+            if max_users < current:
+                raise AuthValidationError(f"账号总数上限不能低于当前账号数（{current} 个）。")
+            updates["max_users"] = str(max_users)
+        if max_sessions_per_user is not None:
+            if isinstance(max_sessions_per_user, bool) or not isinstance(max_sessions_per_user, int):
+                raise AuthValidationError("每账号同时登录设备上限必须是整数。")
+            low, high = MAX_SESSIONS_RANGE
+            if max_sessions_per_user < low or max_sessions_per_user > high:
+                raise AuthValidationError(f"每账号同时登录设备上限需在 {low}–{high} 之间。")
+            updates["max_sessions_per_user"] = str(max_sessions_per_user)
+        if not updates:
+            raise AuthValidationError("请至少提供一项系统设置。")
+        for key, value in updates.items():
+            conn.execute(
+                "INSERT INTO system_settings(key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                (key, value, now),
+            )
+    return get_system_settings()
 
 
 # ---------------------------------------------------------------------------
@@ -226,7 +304,17 @@ def auth_status() -> dict[str, Any]:
     with db_module.read_conn() as conn:
         total = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
         allow = _get_system_setting_in(conn, "allow_registration", "1") == "1"
-    return {"needs_setup": total == 0, "has_users": total > 0, "allow_registration": allow, "user_count": total}
+        max_users = _get_int_setting_in(conn, "max_users", DEFAULT_MAX_USERS, *MAX_USERS_RANGE)
+        max_sessions = _get_int_setting_in(conn, "max_sessions_per_user", DEFAULT_MAX_SESSIONS_PER_USER, *MAX_SESSIONS_RANGE)
+    return {
+        "needs_setup": total == 0,
+        "has_users": total > 0,
+        "allow_registration": allow,
+        "user_count": total,
+        "max_users": max_users,
+        "max_sessions_per_user": max_sessions,
+        "registration_full": total >= max_users,
+    }
 
 
 def _claim_legacy_data(conn: sqlite3.Connection, admin_id: str, now: str) -> None:
@@ -242,7 +330,15 @@ def _claim_legacy_data(conn: sqlite3.Connection, admin_id: str, now: str) -> Non
         conn.execute("INSERT INTO user_settings(user_id,settings_json,updated_at) VALUES (?,?,?)", (admin_id, json.dumps(legacy, ensure_ascii=False), now))
 
 
-def register_user(username: Any, password: Any, display_name: Any = None, *, role: str | None = None, created_by: str | None = None) -> tuple[dict[str, Any], bool]:
+def register_user(
+    username: Any,
+    password: Any,
+    display_name: Any = None,
+    *,
+    role: str | None = None,
+    created_by: str | None = None,
+    actor: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], bool]:
     """Create an account. Returns (public_user, first_admin_bootstrap).
 
     The first account is always an administrator and claims legacy data. Subsequent
@@ -256,16 +352,26 @@ def register_user(username: Any, password: Any, display_name: Any = None, *, rol
     with db_module.write_conn() as conn:
         total = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
         bootstrap = total == 0
+        final_role = "admin" if bootstrap else (role if role in ROLES else "user")
+        # Authority check precedes registration switch, user cap and duplicate/validation errors.
+        # HTTP callers pass the acting admin; internal/script callers without ``actor`` keep
+        # the legacy trusted behaviour.
+        if not bootstrap and final_role == "admin" and actor is not None and not _actor_is_super(actor):
+            raise AuthForbiddenError("只有超级管理员可以创建或设置管理员账号。")
         if not bootstrap and created_by is None and _get_system_setting_in(conn, "allow_registration", "1") != "1":
             raise AuthForbiddenError("管理员已关闭自助注册，请联系管理员创建账号。")
+        if not bootstrap:
+            max_users = _get_int_setting_in(conn, "max_users", DEFAULT_MAX_USERS, *MAX_USERS_RANGE)
+            if total >= max_users:
+                raise AuthConflictError(f"账号数量已达上限（{max_users} 个），请联系超级管理员在管理后台“系统设置”中调高上限。")
         if _user_row_by_username(conn, uname):
             raise AuthConflictError("该用户名已被使用，请换一个。")
-        final_role = "admin" if bootstrap else (role if role in ROLES else "user")
+        super_flag = 1 if bootstrap else 0
         uid = "usr_" + uuid.uuid4().hex[:12]
         try:
             conn.execute(
-                "INSERT INTO users(id,username,display_name,password_hash,role,status,created_at,updated_at,last_login_at,created_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (uid, uname, name, _hash_password(pwd), final_role, "active", now, now, now, created_by),
+                "INSERT INTO users(id,username,display_name,password_hash,role,super_admin,status,created_at,updated_at,last_login_at,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (uid, uname, name, _hash_password(pwd), final_role, super_flag, "active", now, now, now, created_by),
             )
         except sqlite3.IntegrityError as exc:
             raise AuthConflictError("该用户名已被使用，请换一个。") from exc
@@ -312,7 +418,7 @@ def list_users(query: str | None = None) -> list[dict[str, Any]]:
         if q:
             sql += " WHERE u.username LIKE ? OR u.display_name LIKE ?"
             params.extend([f"%{q}%", f"%{q}%"])
-        sql += " ORDER BY CASE WHEN u.role='admin' THEN 0 ELSE 1 END, u.created_at ASC, u.rowid ASC"
+        sql += " ORDER BY CASE WHEN u.super_admin=1 THEN 0 WHEN u.role='admin' THEN 1 ELSE 2 END, u.created_at ASC, u.rowid ASC"
         rows = conn.execute(sql, tuple(params)).fetchall()
     out: list[dict[str, Any]] = []
     for r in rows:
@@ -330,11 +436,20 @@ def _active_admin_count(conn: sqlite3.Connection) -> int:
 
 def update_user(actor: dict[str, Any], user_id: str, *, display_name: Any = None, role: str | None = None, status: str | None = None, password: Any = None) -> dict[str, Any]:
     now = iso_now()
+    actor_super = _actor_is_super(actor)
     with db_module.write_conn() as conn:
         target = _user_row_by_id(conn, user_id)
         if not target:
             raise AuthNotFoundError("用户不存在。")
         is_self = target["id"] == actor.get("id")
+        target_is_admin = target["role"] == "admin"
+        target_is_super = bool(target["super_admin"])
+        # Permission-first: a regular admin may never manage another admin, even when the
+        # requested role/status value would also fail validation or hit a guard.
+        if not is_self and target_is_admin and not actor_super:
+            if target_is_super and ((role is not None and role != target["role"]) or (status is not None and status != target["status"])):
+                raise AuthForbiddenError("超级管理员账号受保护，不能停用或降级。")
+            raise AuthForbiddenError("只有超级管理员可以管理管理员账号。")
         new_role = target["role"]
         new_status = target["status"]
         new_name = target["display_name"] or target["username"]
@@ -343,21 +458,35 @@ def update_user(actor: dict[str, Any], user_id: str, *, display_name: Any = None
         if role is not None:
             if role not in ROLES:
                 raise AuthValidationError("角色只能是 admin 或 user。")
-            if is_self and role != target["role"]:
-                raise AuthForbiddenError("不能修改自己的管理员角色。")
+            if target_is_super and role != "admin":
+                raise AuthForbiddenError("超级管理员账号受保护，不能停用或降级。")
             new_role = role
         if status is not None:
             if status not in USER_STATUSES:
                 raise AuthValidationError("状态只能是 active 或 disabled。")
+            if target_is_super and status != "active":
+                raise AuthForbiddenError("超级管理员账号受保护，不能停用或降级。")
+            new_status = status
+        if role is not None:
+            if is_self and role != target["role"]:
+                raise AuthForbiddenError("不能修改自己的管理员角色。")
+            if not is_self and role == "admin" and target["role"] != "admin" and not actor_super:
+                raise AuthForbiddenError("只有超级管理员可以创建或设置管理员账号。")
+            if not is_self and role != "admin" and target_is_admin and not actor_super:
+                raise AuthForbiddenError("只有超级管理员可以管理管理员账号。")
+        if status is not None:
             if is_self and status != "active":
                 raise AuthForbiddenError("不能停用当前登录的管理员账号。")
-            new_status = status
+        if target_is_super and (new_role != "admin" or new_status != "active"):
+            raise AuthForbiddenError("超级管理员账号受保护，不能停用或降级。")
         if target["role"] == "admin" and target["status"] == "active" and (new_role != "admin" or new_status != "active") and _active_admin_count(conn) <= 1:
             raise AuthForbiddenError("不能停用或降级最后一个启用中的管理员账号。")
         new_password_hash: str | None = None
         if password is not None:
             if is_self:
                 raise AuthForbiddenError("修改自己的密码请使用“修改密码”功能。")
+            if target_is_admin and not actor_super:
+                raise AuthForbiddenError("只有超级管理员可以管理管理员账号。")
             new_password_hash = _hash_password(_validate_password(password, username=target["username"]))
         conn.execute("UPDATE users SET display_name=?, role=?, status=?, updated_at=? WHERE id=?", (new_name, new_role, new_status, now, user_id))
         if new_password_hash:
@@ -371,12 +500,17 @@ def update_user(actor: dict[str, Any], user_id: str, *, display_name: Any = None
 
 
 def delete_user(actor: dict[str, Any], user_id: str) -> str:
+    actor_super = _actor_is_super(actor)
     with db_module.write_conn() as conn:
         target = _user_row_by_id(conn, user_id)
         if not target:
             raise AuthNotFoundError("用户不存在。")
+        if bool(target["super_admin"]):
+            raise AuthForbiddenError("超级管理员账号受保护，不能删除。")
         if target["id"] == actor.get("id"):
             raise AuthForbiddenError("不能删除当前登录的账号。")
+        if target["role"] == "admin" and not actor_super:
+            raise AuthForbiddenError("只有超级管理员可以管理管理员账号。")
         if target["role"] == "admin" and target["status"] == "active" and _active_admin_count(conn) <= 1:
             raise AuthForbiddenError("不能删除最后一个管理员账号。")
         username = target["username"]
@@ -421,6 +555,23 @@ def reset_password_by_username(username: Any, new_password: Any, *, require_admi
     return _public_user(row)
 
 
+def transfer_super_admin(username: Any) -> dict[str, Any]:
+    """Local recovery helper: move the protected super-admin flag to another active admin."""
+
+    uname = normalize_username(username)
+    with db_module.write_conn() as conn:
+        row = _user_row_by_username(conn, uname)
+        if not row:
+            raise AuthNotFoundError("用户不存在。")
+        if row["role"] != "admin" or row["status"] != "active":
+            raise AuthForbiddenError("只能把启用中的管理员设为超级管理员。")
+        now = iso_now()
+        conn.execute("UPDATE users SET super_admin=0 WHERE super_admin=1")
+        conn.execute("UPDATE users SET super_admin=1, updated_at=? WHERE id=?", (now, row["id"]))
+        row = _user_row_by_id(conn, row["id"])
+    return _public_user(row)
+
+
 # ---------------------------------------------------------------------------
 # Sessions
 # ---------------------------------------------------------------------------
@@ -446,6 +597,7 @@ def _session_public(row: Any, *, current_session_id: str | None = None, with_use
                 "username": d.get("username") or "",
                 "display_name": d.get("display_name") or d.get("username") or "",
                 "role": d.get("role") or "user",
+                "is_super": bool(d.get("super_admin")),
             }
         )
     return out
@@ -458,6 +610,17 @@ def create_session(user_id: str, *, user_agent: str = "", ip: str = "") -> tuple
     expires = _now_plus(days=SESSION_DAYS)
     with db_module.write_conn() as conn:
         conn.execute("DELETE FROM user_sessions WHERE user_id=? AND (revoked_at IS NOT NULL OR expires_at<=?)", (user_id, now))
+        limit = _get_int_setting_in(conn, "max_sessions_per_user", DEFAULT_MAX_SESSIONS_PER_USER, *MAX_SESSIONS_RANGE)
+        active = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM user_sessions WHERE user_id=? AND revoked_at IS NULL AND expires_at>?",
+                (user_id, now),
+            ).fetchone()[0]
+        )
+        if active >= limit:
+            raise AuthConflictError(
+                f"该账号最多同时在 {limit} 台设备登录，当前已达上限。请先在“我的 → 登录设备”中退出其他设备，或联系管理员在管理后台撤销会话。"
+            )
         conn.execute(
             "INSERT INTO user_sessions(id,user_id,token_hash,created_at,last_seen_at,expires_at,ip,user_agent) VALUES (?,?,?,?,?,?,?,?)",
             (sid, user_id, _token_hash(token), now, now, expires, str(ip or "")[:120], str(user_agent or "")[:400]),
@@ -475,7 +638,7 @@ def get_session_user(token: str | None) -> dict[str, Any] | None:
     now = iso_now()
     with db_module.read_conn() as conn:
         row = conn.execute(
-            "SELECT s.*, u.username, u.display_name, u.role, u.status AS user_status, u.created_at AS user_created_at, u.updated_at AS user_updated_at, u.last_login_at "
+            "SELECT s.*, u.username, u.display_name, u.role, u.super_admin, u.status AS user_status, u.created_at AS user_created_at, u.updated_at AS user_updated_at, u.last_login_at "
             "FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",
             (_token_hash(raw),),
         ).fetchone()
@@ -501,6 +664,7 @@ def get_session_user(token: str | None) -> dict[str, Any] | None:
         "username": row["username"],
         "display_name": row["display_name"] or row["username"],
         "role": row["role"],
+        "is_super": bool(row["super_admin"]),
         "status": row["user_status"],
         "created_at": row["user_created_at"],
         "updated_at": row["user_updated_at"],
@@ -551,11 +715,33 @@ def list_admin_sessions(current_session_id: str | None = None) -> list[dict[str,
     now = iso_now()
     with db_module.read_conn() as conn:
         rows = conn.execute(
-            "SELECT s.*, u.username, u.display_name, u.role FROM user_sessions s JOIN users u ON u.id=s.user_id "
+            "SELECT s.*, u.username, u.display_name, u.role, u.super_admin FROM user_sessions s JOIN users u ON u.id=s.user_id "
             "WHERE s.revoked_at IS NULL AND s.expires_at>? ORDER BY s.last_seen_at DESC, s.created_at DESC",
             (now,),
         ).fetchall()
     return [_session_public(r, current_session_id=current_session_id, with_user=True) for r in rows]
+
+
+def get_session_owner(session_id: str) -> dict[str, Any] | None:
+    """Public user record for the owner of a session (used for admin permission checks)."""
+
+    with db_module.read_conn() as conn:
+        row = conn.execute(
+            "SELECT u.* FROM user_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=?",
+            (session_id,),
+        ).fetchone()
+    return _public_user(row) if row else None
+
+
+def count_active_sessions(user_id: str) -> int:
+    now = iso_now()
+    with db_module.read_conn() as conn:
+        return int(
+            conn.execute(
+                "SELECT COUNT(*) FROM user_sessions WHERE user_id=? AND revoked_at IS NULL AND expires_at>?",
+                (user_id, now),
+            ).fetchone()[0]
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -594,6 +780,7 @@ def overview_counts() -> dict[str, Any]:
         users_active = int(conn.execute("SELECT COUNT(*) FROM users WHERE status='active'").fetchone()[0])
         users_disabled = int(conn.execute("SELECT COUNT(*) FROM users WHERE status='disabled'").fetchone()[0])
         admins = int(conn.execute("SELECT COUNT(*) FROM users WHERE role='admin' AND status='active'").fetchone()[0])
+        super_admins = int(conn.execute("SELECT COUNT(*) FROM users WHERE super_admin=1 AND role='admin' AND status='active'").fetchone()[0])
         active_sessions = int(conn.execute("SELECT COUNT(*) FROM user_sessions WHERE revoked_at IS NULL AND expires_at>?", (now,)).fetchone()[0])
         conversations_total = int(conn.execute("SELECT COUNT(*) FROM ai_conversations").fetchone()[0])
         messages_total = int(conn.execute("SELECT COUNT(*) FROM ai_messages").fetchone()[0])
@@ -603,6 +790,7 @@ def overview_counts() -> dict[str, Any]:
         "users_active": users_active,
         "users_disabled": users_disabled,
         "admins": admins,
+        "super_admins": super_admins,
         "active_sessions": active_sessions,
         "conversations_total": conversations_total,
         "messages_total": messages_total,

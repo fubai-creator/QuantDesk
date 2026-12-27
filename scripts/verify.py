@@ -1,11 +1,11 @@
-"""One-command health check for a running QuantDesk V3 server (V3.6 accounts-aware).
+"""One-command health check for a running QuantDesk V3 server (V3.7 accounts-aware).
 
 Usage:
   python scripts/verify.py --url http://127.0.0.1:8765 --token <访问口令> \
       --username <管理员用户名> --password <管理员密码>
 
 Environment fallbacks: QUANTDESK_ACCESS_TOKEN, QUANTDESK_VERIFY_USER, QUANTDESK_VERIFY_PASSWORD.
-V3.6 requires logging in with an **admin** account (normal APIs need a session; accounts/audit
+V3.7 requires logging in with an **admin** account (normal APIs need a session; accounts/audit
 checks are admin-only). Exits non-zero on unhealthy API, auth failure, DB/audit mismatch or
 missing V3 research fields.
 """
@@ -51,10 +51,10 @@ def main() -> int:
         print(f"[FAIL] API unreachable: {exc}")
         return 1
     if status.get("needs_setup"):
-        print("[FAIL] V3.6 尚未初始化管理员：请先打开页面，在“初始化管理员账号”创建管理员后再运行 verify.py。")
+        print("[FAIL] V3.7 尚未初始化管理员：请先打开页面，在“初始化管理员账号”创建管理员后再运行 verify.py。")
         return 1
     if not args.username or not args.password:
-        print("[FAIL] V3.6 需要管理员登录：请传 --username/--password（或环境变量 QUANTDESK_VERIFY_USER / QUANTDESK_VERIFY_PASSWORD）。")
+        print("[FAIL] V3.7 需要管理员登录：请传 --username/--password（或环境变量 QUANTDESK_VERIFY_USER / QUANTDESK_VERIFY_PASSWORD）。")
         return 1
     try:
         login_resp = session.post(base + "/api/auth/login", json={"username": args.username, "password": args.password}, timeout=20)
@@ -70,6 +70,9 @@ def main() -> int:
         review = session.get(base + "/api/review", timeout=30).json()
         overview = session.get(base + "/api/admin/overview", timeout=30).json()
         conversations = session.get(base + "/api/ai/conversations", timeout=30).json()
+        admin_settings = session.get(base + "/api/admin/settings", timeout=20).json()
+        kline_symbol = ((market.get("advanced") or [{}])[0] or {}).get("code") or "600570"
+        stock_detail = session.get(base + f"/api/stock/{kline_symbol}", timeout=40).json()
     except Exception as exc:  # noqa: BLE001
         print(f"[FAIL] API unreachable / unauthorized after login: {exc}")
         return 1
@@ -86,12 +89,30 @@ def main() -> int:
     schema = health.get("db", {}).get("schema") or 0
     stats = overview.get("stats", {}) if isinstance(overview, dict) else {}
     users = overview.get("users", []) if isinstance(overview, dict) else []
-    check("version 3.6+", str(health.get("version", "")).startswith("3.") and int(str(health.get("version", "0")).split(".")[1] if "." in str(health.get("version", "")) else 0) >= 6, str(health.get("version")))
+    viewer = overview.get("viewer", {}) if isinstance(overview, dict) else {}
+    history = stock_detail.get("history") or []
+    span_days = 0
+    if len(history) >= 2:
+        try:
+            from datetime import date
+
+            span_days = (date.fromisoformat(str(history[-1]["date"])) - date.fromisoformat(str(history[0]["date"]))).days
+        except (ValueError, KeyError, TypeError):
+            span_days = 0
+    try:
+        version_parts = str(health.get("version", "0")).split(".")
+        version_ok = version_parts[0] == "3" and int(version_parts[1]) >= 7
+    except (ValueError, IndexError):
+        version_ok = False
+    check("version 3.7+", version_ok, str(health.get("version")))
     check("health ok", health.get("ok") is True)
-    check("V3.6 accounts enabled (schema v9 + users)", int(schema) >= 9 and int(stats.get("users_total") or 0) >= 1, f"schema={schema}, users={stats.get('users_total')}")
-    check("V3.6 admin login + role check", login_data.get("user", {}).get("role") == "admin" and bool(users), f"user={login_data.get('user', {}).get('username')}, role={login_data.get('user', {}).get('role')}")
-    check("V3.6 per-user conversations endpoint", isinstance(conversations.get("conversations"), list), f"{len(conversations.get('conversations') or [])} conversations for admin")
-    check("V3.6 admin overview + active sessions", int(stats.get("active_sessions") or 0) >= 1 and "events" in overview, f"active_sessions={stats.get('active_sessions')}")
+    check("V3.7 accounts enabled (schema v10 + users)", int(schema) >= 10 and int(stats.get("users_total") or 0) >= 1, f"schema={schema}, users={stats.get('users_total')}")
+    check("admin login + role check", login_data.get("user", {}).get("role") == "admin" and bool(users), f"user={login_data.get('user', {}).get('username')}, role={login_data.get('user', {}).get('role')}, is_super={login_data.get('user', {}).get('is_super')}")
+    check("V3.7 protected super administrator present", int(stats.get("super_admins") or 0) >= 1 and any(u.get("is_super") for u in users), f"super_admins={stats.get('super_admins')}, viewer_is_super={viewer.get('is_super')}")
+    check("V3.7 settings expose account/login limits", all(k in admin_settings for k in ("allow_registration", "max_users", "max_sessions_per_user", "user_count", "can_edit")) and int(admin_settings.get("max_sessions_per_user") or 0) >= 1, f"max_users={admin_settings.get('max_users')}, max_sessions_per_user={admin_settings.get('max_sessions_per_user')}, allow_registration={admin_settings.get('allow_registration')}")
+    check("per-user conversations endpoint", isinstance(conversations.get("conversations"), list), f"{len(conversations.get('conversations') or [])} conversations for admin")
+    check("admin overview + active sessions", int(stats.get("active_sessions") or 0) >= 1 and "events" in overview, f"active_sessions={stats.get('active_sessions')}")
+    check("V3.7 K-line ~1 year (240-300 bars, span >= 300 days)", 240 <= len(history) <= 300 and span_days >= 300 and "300" in str(stock_detail.get("history_source", "")), f"{kline_symbol}: {len(history)} bars, {history[0].get('date') if history else '?'} → {history[-1].get('date') if history else '?'} ({span_days} days)")
     if args.token:
         try:
             no_token = requests.get(base + "/api/health", headers={"bypass-tunnel-reminder": "true", "ngrok-skip-browser-warning": "true"}, timeout=20)

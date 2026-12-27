@@ -30,6 +30,9 @@ from .config import (
 LOG = logging.getLogger("quantdesk.market")
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 FULL_SNAPSHOT_PATH = DATA_DIR / "full_market_snapshot.json"
+# V3.7: chart/detail history covers more than a year (about 300 trading days).
+# The chip/cost model keeps its own 160-day window in deep.py.
+KLINE_DAYS = 300
 
 
 class MarketDataError(RuntimeError):
@@ -149,15 +152,17 @@ def _kline_cache_path(symbol: str) -> Path:
     return STOCK_CACHE_DIR / f"{symbol}.json"
 
 
-def fetch_kline(symbol: str, days: int = 160, adjust: str = "qfq") -> list[list[Any]]:
+def fetch_kline(symbol: str, days: int = KLINE_DAYS, adjust: str = "qfq") -> list[list[Any]]:
     """Fetch daily OHLCV from Tencent's public newfqkline proxy.
 
     A single response covers the requested date range (up to 640 bars). The
-    newer proxy is more tolerant than the legacy ifzq kline route.
+    window starts ~480 calendar days back so 300 trading days are available in
+    every month of the year (including early January). The newer proxy is more
+    tolerant than the legacy ifzq kline route.
     """
 
     now = now_cn()
-    start = f"{now.year - 1}-01-01"
+    start = (now - timedelta(days=480)).strftime("%Y-%m-%d")
     end = f"{now.year}-12-31"
     param = f"{symbol},day,{start},{end},640,{adjust}"
     last: Exception | None = None
@@ -185,7 +190,7 @@ def fetch_kline(symbol: str, days: int = 160, adjust: str = "qfq") -> list[list[
     raise MarketDataError(f"{symbol} 日K读取失败：{type(last).__name__}: {last}")
 
 
-def get_kline(symbol: str, *, days: int = 160, adjust: str = "qfq", max_age_sec: float = 90.0, force: bool = False) -> list[list[Any]]:
+def get_kline(symbol: str, *, days: int = KLINE_DAYS, adjust: str = "qfq", max_age_sec: float = 90.0, force: bool = False) -> list[list[Any]]:
     """Return daily bars with a small disk cache for responsive detail views."""
 
     path = _kline_cache_path(symbol)
@@ -195,7 +200,15 @@ def get_kline(symbol: str, *, days: int = 160, adjust: str = "qfq", max_age_sec:
             cached = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             cached = None
-    if cached and not force and len(cached.get("rows") or []) >= days:
+    cached_rows = (cached or {}).get("rows") or []
+    try:
+        cached_days = int((cached or {}).get("days") or 0)
+    except (TypeError, ValueError):
+        cached_days = 0
+    # Legacy caches (no metadata) carry whatever length was stored; new caches
+    # record the requested window so IPOs with fewer bars are reusable too.
+    enough = bool(cached_rows) and ((cached_days >= days) if cached_days else (len(cached_rows) >= days))
+    if cached and not force and enough:
         try:
             age = (now_cn() - datetime.fromisoformat(cached["fetched_at"])).total_seconds()
         except (KeyError, ValueError):
@@ -204,12 +217,12 @@ def get_kline(symbol: str, *, days: int = 160, adjust: str = "qfq", max_age_sec:
         # longer to avoid unnecessary traffic; during trading refresh every ~90s.
         ttl = max_age_sec if is_trading_time() else 6 * 3600
         if abs(age) <= ttl:
-            return cached["rows"][-days:]
+            return cached_rows[-days:]
     rows = fetch_kline(symbol, days=days, adjust=adjust)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"fetched_at": iso_now(), "symbol": symbol, "rows": rows[-days:]}, ensure_ascii=False), encoding="utf-8")
+        tmp.write_text(json.dumps({"fetched_at": iso_now(), "symbol": symbol, "days": days, "rows": rows[-days:]}, ensure_ascii=False), encoding="utf-8")
         tmp.replace(path)
     except OSError:
         LOG.warning("Could not persist K-line cache for %s", symbol)

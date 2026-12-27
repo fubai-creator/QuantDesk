@@ -316,14 +316,20 @@ def test_username_and_password_validation_rejects_bad_input_before_creating_acco
 
 
 def test_first_account_bootstraps_admin_and_second_registration_is_user(auth_env):
-    assert auth.auth_status() == {"needs_setup": True, "has_users": False, "allow_registration": True, "user_count": 0}
+    assert auth.auth_status() == {
+        "needs_setup": True, "has_users": False, "allow_registration": True, "user_count": 0,
+        "max_users": 20, "max_sessions_per_user": 3, "registration_full": False,
+    }
 
     # Even when the caller asks for role="user", the first account always becomes admin.
     admin, bootstrap = auth.register_user("RootAdmin", PWD, role="user")
     assert bootstrap is True and admin["role"] == "admin" and admin["status"] == "active"
     assert admin["display_name"] == "RootAdmin" and admin["id"].startswith("usr_")
     assert "password_hash" not in admin
-    assert auth.auth_status() == {"needs_setup": False, "has_users": True, "allow_registration": True, "user_count": 1}
+    assert auth.auth_status() == {
+        "needs_setup": False, "has_users": True, "allow_registration": True, "user_count": 1,
+        "max_users": 20, "max_sessions_per_user": 3, "registration_full": False,
+    }
 
     alice, alice_bootstrap = auth.register_user("alice", PWD)
     assert alice_bootstrap is False and alice["role"] == "user" and alice["display_name"] == "alice"
@@ -881,14 +887,15 @@ def test_last_active_admin_protections_and_disabled_admin_deletion(auth_env):
     stale_admin_actor = auth.get_user(second["id"])
     assert stale_admin_actor["role"] == "admin" and stale_admin_actor["status"] == "disabled"
 
-    # Normal last-active-admin protection: nobody (stale admin, non-admin, or self) may demote/disable/delete root.
+    # V3.7: root is the protected super administrator; nobody (stale admin, non-admin, or self)
+    # may demote/disable/delete it. (The legacy last-active-admin guard stays as a safety net.)
     for kwargs in ({"role": "user"}, {"status": "disabled"}):
         with pytest.raises(auth.AuthForbiddenError) as excinfo:
             auth.update_user(stale_admin_actor, admin["id"], **kwargs)
-        assert excinfo.value.status_code == 403 and "最后一个" in str(excinfo.value)
+        assert excinfo.value.status_code == 403 and "超级管理员" in str(excinfo.value)
     with pytest.raises(auth.AuthForbiddenError) as excinfo:
         auth.delete_user(stale_admin_actor, admin["id"])
-    assert excinfo.value.status_code == 403 and "最后一个" in str(excinfo.value)
+    assert excinfo.value.status_code == 403 and "超级管理员" in str(excinfo.value)
     with pytest.raises(auth.AuthForbiddenError):
         auth.delete_user(third, admin["id"])  # non-admin service-level attempt
     for kwargs in ({"role": "user"}, {"status": "disabled"}):
@@ -916,7 +923,7 @@ def test_last_active_admin_protections_and_disabled_admin_deletion(auth_env):
     another = _make_user("another")
     with pytest.raises(auth.AuthForbiddenError) as excinfo:
         auth.delete_user(another, admin["id"])
-    assert excinfo.value.status_code == 403 and "最后一个" in str(excinfo.value)
+    assert excinfo.value.status_code == 403 and "超级管理员" in str(excinfo.value)
     assert auth.get_user(admin["id"]) is not None
 
 
@@ -979,7 +986,10 @@ def test_delete_user_cascades_only_target_users_data(auth_env):
 # ===========================================================================
 def test_allow_registration_default_true_and_toggle_persists(auth_env):
     assert auth.allow_registration() is True
-    assert auth.auth_status() == {"needs_setup": True, "has_users": False, "allow_registration": True, "user_count": 0}
+    assert auth.auth_status() == {
+        "needs_setup": True, "has_users": False, "allow_registration": True, "user_count": 0,
+        "max_users": 20, "max_sessions_per_user": 3, "registration_full": False,
+    }
     with db.read_conn() as conn:
         assert int(conn.execute("SELECT COUNT(*) FROM system_settings").fetchone()[0]) == 0
     assert auth.get_system_setting("missing_key", "fallback") == "fallback"
@@ -1157,7 +1167,7 @@ def test_fresh_database_is_schema_v9_with_account_tables(auth_env):
         indexes = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()}
         assert {"idx_users_username_lower", "idx_user_sessions_user", "idx_ai_conversations_user", "idx_admin_events_time"} <= indexes
         versions = [r["version"] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()]
-        assert db.SCHEMA_VERSION in versions and 9 in versions
+        assert db.SCHEMA_VERSION in versions and db.SCHEMA_VERSION >= 10
 
     # init_db is idempotent.
     db.init_db()
@@ -1344,10 +1354,16 @@ def test_api_registration_toggle_disabled_login_and_admin_created_user(api_env):
     admin_headers = _bearer(admin_token)
 
     resp = client.get("/api/admin/settings", headers=admin_headers)
-    assert resp.status_code == 200 and resp.json() == {"allow_registration": True}
+    assert resp.status_code == 200 and resp.json() == {
+        "allow_registration": True,
+        "max_users": 20,
+        "max_sessions_per_user": 3,
+        "user_count": 1,
+        "can_edit": True,
+    }
 
     resp = client.patch("/api/admin/settings", headers=admin_headers, json={"allow_registration": False})
-    assert resp.status_code == 200 and resp.json()["ok"] is True and resp.json()["allow_registration"] is False
+    assert resp.status_code == 200 and resp.json()["allow_registration"] is False and resp.json()["can_edit"] is True
     assert auth.allow_registration() is False
 
     # Self-registration is blocked while the switch is off...

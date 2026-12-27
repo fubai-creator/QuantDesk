@@ -45,6 +45,7 @@ from . import funds as fund_engine
 from .factors import breadth_from_market, compute_technicals, extract_history, prepare_market, score_market
 from .llm import LLMError, call_llm, call_llm_stream, llm_status
 from .market import (
+    KLINE_DAYS,
     MarketDataError,
     fetch_full_snapshot,
     fetch_index_snapshot,
@@ -429,7 +430,7 @@ class QuantService:
                     try:
                         # Off-hours daily bars are complete: reuse the disk cache even for a manual refresh.
                         # During the session a manual refresh forces fresh intraday-updated bars.
-                        return symbol, extract_history(get_kline(symbol, days=160, force=force and is_trading_time()))
+                        return symbol, extract_history(get_kline(symbol, days=KLINE_DAYS, force=force and is_trading_time()))
                     except Exception as exc:  # noqa: BLE001
                         LOG.warning("history unavailable %s: %s", symbol, exc)
                         return symbol, None
@@ -780,7 +781,7 @@ class QuantService:
             # Stored advanced detail if available; otherwise build a snapshot item on demand.
             advanced = next((x for x in cache["advanced"] if x["symbol"] == symbol), None)
             try:
-                rows = get_kline(symbol, days=160, max_age_sec=90)
+                rows = get_kline(symbol, days=KLINE_DAYS, max_age_sec=90)
                 history = extract_history(rows)
                 tech = compute_technicals(history)
             except Exception as exc:  # noqa: BLE001
@@ -805,11 +806,11 @@ class QuantService:
                 if history is not None and not history.empty:
                     bars = [
                         {"date": str(r["date"]), "open": _round(r["open"], 3), "high": _round(r["high"], 3), "low": _round(r["low"], 3), "close": _round(r["close"], 3), "volume": _round(r["volume"], 2)}
-                        for _, r in history.tail(160).iterrows()
+                        for _, r in history.tail(KLINE_DAYS).iterrows()
                     ]
                 return _json_safe({
                     "stock": item, "history": bars, "asset_class": "fund",
-                    "history_source": "腾讯证券前复权日K（最多160根，图表展示最近120根）", "llm": llm_status(),
+                    "history_source": f"腾讯证券前复权日K（近{KLINE_DAYS}个交易日，约1年以上；图表支持缩放与平移）", "llm": llm_status(),
                 })
             if advanced:
                 item = copy.deepcopy(advanced)
@@ -883,13 +884,13 @@ class QuantService:
                         "close": _round(r["close"], 3),
                         "volume": _round(r["volume"], 2),
                     }
-                    for _, r in history.tail(160).iterrows()
+                    for _, r in history.tail(KLINE_DAYS).iterrows()
                 ]
             return _json_safe(
                 {
                     "stock": item,
                     "history": bars,
-                    "history_source": "腾讯证券前复权日K（最多160根，图表展示最近120根）",
+                    "history_source": f"腾讯证券前复权日K（近{KLINE_DAYS}个交易日，约1年以上；图表支持缩放与平移）",
                     "llm": llm_status(),
                 }
             )

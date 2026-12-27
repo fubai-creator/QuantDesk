@@ -15,7 +15,7 @@ from .config import DB_PATH
 from .market import iso_now
 
 WRITE_LOCK = threading.RLock()
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 def _connect() -> sqlite3.Connection:
@@ -332,6 +332,7 @@ CREATE TABLE IF NOT EXISTS users (
     display_name TEXT NOT NULL DEFAULT '',
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('admin','user')),
+    super_admin INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled')),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -552,6 +553,30 @@ def init_db() -> None:
                 if "user_id" not in cols:
                     conn.execute("ALTER TABLE ai_conversations ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_ai_conversations_user ON ai_conversations(user_id, pinned DESC, updated_at DESC)")
+            except sqlite3.Error:
+                pass
+            # V3.7: super administrator flag + invariant (exactly one active admin is protected).
+            try:
+                user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+                if "super_admin" not in user_cols:
+                    conn.execute("ALTER TABLE users ADD COLUMN super_admin INTEGER NOT NULL DEFAULT 0")
+                # Normalise malformed rows, keep at most one flag, then promote the earliest
+                # active administrator when nobody is flagged (migration from schema <= v9).
+                conn.execute("UPDATE users SET super_admin=0 WHERE super_admin=1 AND (role<>'admin' OR status<>'active')")
+                supers = conn.execute("SELECT id FROM users WHERE super_admin=1 ORDER BY created_at ASC, rowid ASC").fetchall()
+                if len(supers) > 1:
+                    for extra in supers[1:]:
+                        conn.execute("UPDATE users SET super_admin=0 WHERE id=?", (extra[0],))
+                if not supers:
+                    row = conn.execute("SELECT id FROM users WHERE role='admin' AND status='active' ORDER BY created_at ASC, rowid ASC LIMIT 1").fetchone()
+                    if row is None:
+                        # No active admin at all: recover the earliest administrator so the instance
+                        # stays manageable after upgrading, without touching normal member accounts.
+                        row = conn.execute("SELECT id FROM users WHERE role='admin' ORDER BY created_at ASC, rowid ASC LIMIT 1").fetchone()
+                        if row is not None:
+                            conn.execute("UPDATE users SET status='active', super_admin=1 WHERE id=?", (row[0],))
+                    else:
+                        conn.execute("UPDATE users SET super_admin=1 WHERE id=?", (row[0],))
             except sqlite3.Error:
                 pass
             conn.execute("INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES (?,?)", (SCHEMA_VERSION, _now()))
