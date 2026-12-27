@@ -1,5 +1,19 @@
 # Changelog
 
+## V3.6.0 — 2026-12-27晚 · 账号注册/登录 · 多用户隔离 · 独立管理后台 · 公网地址说明
+
+- **SQLite 账号体系（schema v9）**：新增 `users`、`user_sessions`、`user_settings`、`system_settings`、`admin_events`；`ai_conversations` 新增 `user_id`（旧库自动迁移，旧行保留）。新增 `quantdesk/auth.py`（stdlib 实现）：PBKDF2-HMAC-SHA256（240,000 次迭代、随机盐）、256-bit 会话 token（DB 只存 SHA-256）、30 天过期、停用/改密/重置密码自动撤销会话、登录/注册限流、最后管理员/自身保护、删除用户级联清理其对话/消息/设置/会话。
+- **首次初始化与旧数据认领**：无用户时显示“初始化管理员账号”，第一个账号自动为 `admin` 并认领旧版 AI 对话与 `settings.json` 策略参数；后续成员由管理员创建或自助注册（管理员可关闭）。新增 `scripts/reset_admin_password.py` 本地恢复忘记的管理员密码。
+- **独立用户识别/隔离**：`/api/auth/status|register|login|me|logout|change-password|sessions`；AI 会话 CRUD/流式接口全部按当前用户过滤（跨用户返回404/错误事件）；`get_ai_latest_for_user` 仅返回本人最新作战报告，不再把全局 AI 缓存复制给新用户或出现在其他用户 `/api/market` 中；`user_settings` 按用户保存策略参数，`/api/market`、`/api/stock`、`/api/ai/*` 使用各自参数；管理员保存参数同时同步旧 `settings.json` 供后台自动化使用。普通成员只能看策略库/影子盘/复盘（只读）。
+- **角色权限（前后端双重）**：中间件对 `/api/accounts*`、`/api/orders*`、`/api/conditional*`、`/api/automation*`、`/api/audit`、`/api/db/stats`、`/api/refresh`、`/api/llm/config|test`、回测/模拟/复盘写操作、`/api/admin/*` 强制 admin，否则403；主界面普通成员锁定“交易账户”，策略实验室只读并隐藏写操作，隐藏刷新/模型配置/管理后台入口；管理员保持全部功能。
+- **独立管理后台 `/admin`**：新增 `terminal/admin.html`/`admin.css`/`admin.js`（APK 构建同步为根级 `admin.html`）：管理员登录/首次初始化、概览统计（用户/在线会话/对话消息/数据库/公网地址/模型）、用户管理（搜索/新增/编辑/重置密码/停用启用/撤销会话/删除）、登录会话与设备（撤销）、自助注册开关、操作日志；响应式桌面与390px手机；支持服务器访问口令+会话双头；普通成员显示无权限。
+- **主应用账号 UX**：全屏登录/初始化/注册页、服务器切换、右上角账号头像与“账号与安全”弹窗（改密、我的登录设备/撤销、管理后台入口、退出登录）、手机设置新增账号与管理后台项；`authHeaders()` 改为服务器口令走 `X-QuantDesk-Token`、用户会话走 `Authorization: Bearer`，流式AI/导出同样带会话；401 会话失效自动回登录页。
+- **公网地址稳定性（去误解+改进）**：说明免费隧道不保证永久固定地址；`start_remote.ps1` 优先固定 LocalTunnel 子域名并显示“固定地址：已获取固定子域名/本次为随机地址”；重连期间不再先删除 `remote_url.txt`，成功后自愈覆盖；避免重复启动窗口互相清理；文档给出永久固定方案（ngrok静态域名/Cloudflare Named Tunnel/Tailscale Funnel/云主机）见 [docs/ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)。
+- **测试**：新增 `tests/test_v36_auth_admin.py` 33项（账号/会话/多用户隔离/权限矩阵/管理端/删除级联等）；旧测试适配 schema v9 与登录；全量 pytest **83 passed**；`scripts/verify.py` 支持管理员登录（`--username/--password` 或环境变量）并校验 V3.6 账号/管理端。
+- **截图**：`screenshots/v3/72–84`（登录/首次初始化/手机登录/管理后台概览/用户管理/手机管理端/账号与安全/成员交易账户锁定/成员实验室只读/会话设备/系统设置/手机设置/手机注册）；管理端截图为本地演示库并脱敏网络地址。
+- **公网部署验证**：3.6.0 EXE部署后，Public库自动迁移到 schema v9，原有对话与策略参数保留；首次管理员待用户初始化（`needs_setup=true`），未登录 `/api/market` 返回401 `login_required`，主界面与 `/admin` 均显示“初始化管理员账号”；公网无口令401、带服务器口令200（3.6.0/schema 9）。完整账号/多用户/管理端链路在独立测试实例验证（pytest 83、主应用284、管理端112/112、移动44/44、连接/响应式34/34、远程口令45/45）。
+- **版本**：EXE/前端 **3.6.0**、APK **3.6.0(versionCode37)**、SQLite schema v9；Service Worker 缓存更新；保留 V3.5 的 AI 多对话、手机底部七项导航/AI居中/安全区与全部 V3.0–V3.5 能力。
+
 ## V3.5.0 — 2026-12-27晚 · 手机安全区 + 底部七项导航 + AI策略中枢合并/多对话
 
 - **手机状态栏安全区**：修复 Android 15+ edge-to-edge 下页面标题与状态栏重叠。`terminal/index.html` viewport 增加 `viewport-fit=cover`；新增 `terminal/v7.css` 定义 `--safe-top/--safe-bottom` 并应用到手机顶栏、底部导航高度与 padding、workspace 底部留白、toast、设置弹窗与抽屉；`mobile/capacitor.config.json` 增加 `"android.adjustMarginsForEdgeToEdge": "auto"`；`styles.xml` 设置深色 `windowBackground/statusBarColor/navigationBarColor` 与 `windowLightStatusBar=false`。390px注入44/34px安全区实测：顶栏padding-top=52px、标题顶边=52px、底栏高92px、workspace底部留白102px。

@@ -100,7 +100,7 @@ FastAPI + Uvicorn（quantdesk/main.py）
 - 日志：`quantdesk.*` 标准 logging；刷新各阶段耗时；深研失败降级警告；后台线程异常traceback。
 - `GET /api/health`：版本、快照时间、A股/基金数量、深研数量、DB counts、审计链、QMT运行态、真实连接状态。
 - `GET /api/accounts`：brokers能力注册表、QMT runtime、账户快照及 `broker_sync.last_error`。
-- `python scripts/verify.py`：一键检查版本/范围/因子/审计/真实账户/策略库/影子盘/每日复盘；`python -m pytest -q tests`：**50项**单测/契约测试（含条件单、指标范围、回测无偷价、影子盘T+1回放、V3.5多对话CRUD/置顶排序/删除级联/schema8迁移）。
+- `python scripts/verify.py`：一键检查版本/范围/因子/审计/真实账户/策略库/影子盘/每日复盘；`python -m pytest -q tests`：**83项**单测/契约测试（含条件单、指标范围、回测无偷价、影子盘T+1回放、V3.5多对话CRUD/置顶排序/删除级联、V3.6账号/会话/多用户隔离/管理端权限）。
 - V3.2新增：策略实验室/影子盘页面与API、`docs/STRATEGY_RESEARCH.md`、`docs/CLOUD_DEPLOYMENT.md`、`scripts/run_backtests.py`；云主机部署尚未开通，详见云部署文档。
 - V3.1新增：`/api/conditional*`、`/api/network`；`start-quantdesk.cmd`/`start-quantdesk-lan.cmd` ASCII+CRLF；手机首次连接向导与CORS白名单；AI线程flex重叠修复+SW network-first。
 

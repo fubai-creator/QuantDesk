@@ -1,4 +1,18 @@
-# 手机App与桌面EXE交付说明（V3.5）
+# 手机App与桌面EXE交付说明（V3.6）
+
+## V3.6 账号注册/登录、独立用户识别与管理后台（2026-12-27晚）
+
+**APK：`dist/QuantDesk-Mobile-Android.apk`，版本3.6.0（versionCode37），约4MB，直接覆盖安装3.5.0及更早版本；EXE/前端3.6.0，SQLite schema v9。** 详细账号/权限/管理端/地址说明见 [ACCOUNTS_AND_ADMIN.md](ACCOUNTS_AND_ADMIN.md)。
+
+1. **首次初始化管理员**：更新后首次打开会先进入登录/初始化页（不再直接进终端）。数据库没有用户时显示“初始化管理员账号”；创建的账号为管理员，旧版已有 AI 对话/策略参数会自动归属到该管理员。原数据不会丢；之后管理员可在管理端创建成员账号，或开启/关闭自助注册。
+2. **注册/登录/退出**：登录页支持注册新成员（需管理员开启自助注册）、用户名+密码登录、切换服务器/访问口令；登录后右上角头像进入“账号与安全”：修改密码、查看/撤销自己的登录设备、进入管理后台（管理员）、退出登录。密码 PBKDF2-SHA256（24万次迭代+随机盐）；会话30天、数据库只存token哈希；登录限流。
+3. **多手机/多用户不冲突**：不同账号各自独立 AI 对话、独立策略参数、独立会话；同一账号多设备共享对话/参数但各有独立会话，可在“我的登录设备”或管理端单独撤销。实盘账户、条件单、模型配置、全局刷新/回测/模拟写操作仅管理员；普通成员打开“交易账户”看到权限说明，策略实验室为只读。
+4. **管理后台**：桌面访问 `/admin`（管理员在右上角头像或手机“设置与工具→管理后台”进入；APK内置 `/admin.html`，与主应用共享登录）。包含概览统计、用户管理（新增/编辑/重置密码/停用/删除/撤销会话）、登录会话/设备、注册开关、操作日志。普通成员无法访问。
+5. **双层鉴权**：远程访问口令（`X-QuantDesk-Token`）+ 用户会话（`Authorization: Bearer`）。手机App连接服务器仍需填写公网/LAN地址+访问口令，然后登录自己的账号；换服务器/口令不需要重装App。
+6. **远程地址提醒**：免费隧道（Cloudflare Quick Tunnel / LocalTunnel / Serveo）不保证永久固定地址；当前启动器优先申请固定 LocalTunnel 子域名，成功时窗口显示“固定地址：已获取固定子域名”，失败才临时用随机地址。**请以远程窗口当前显示或 `remote_url.txt` 为准**；重启、断网或关闭远程窗口后旧地址可能失效。需要永久固定地址请用 ngrok 静态域名 / Cloudflare Named Tunnel / Tailscale Funnel / 云主机（见 [ACCOUNTS_AND_ADMIN.md](ACCOUNTS_AND_ADMIN.md) 第8节）。
+7. **管理员忘记密码**：本地执行 `python scripts/reset_admin_password.py --username admin` 重置（会撤销该管理员旧会话）。
+
+> V3.5及更早说明保留如下，作为历史记录。
 
 ## V3.5 手机导航、安全区与AI策略中枢多对话（2026-12-27晚）
 
@@ -30,7 +44,7 @@
 | 文件 | 说明 |
 |---|---|
 | `dist/QuantDesk.exe` | **桌面端单文件EXE**（PyInstaller onefile，Windows x64）。双击启动本地服务并自动打开浏览器；含终端界面、依赖与首次运行种子数据（缓存/设置/示例会话/条件单）。 |
-| `dist/QuantDesk-Mobile-Android.apk` | **Android手机App V3.5.0(36)**（Capacitor 7.6.11 WebView壳，debug签名可直接安装）。内含同一套前端（底部7项导航/安全区/AI策略中枢多对话/手机卡片分页/搜索/因子排序），首次打开填写服务器地址+访问口令连接；支持公网LocalTunnel/Cloudflare/Serveo。 |
+| `dist/QuantDesk-Mobile-Android.apk` | **Android手机App V3.6.0(37)**（Capacitor 7.6.11 WebView壳，debug签名可直接安装）。内含同一套前端（登录/注册/账号与安全/管理后台入口/底部7项导航/安全区/AI策略中枢多对话/手机卡片分页/搜索/因子排序），首次打开填写服务器地址+访问口令连接后登录自己的账号；支持公网LocalTunnel/Cloudflare/Serveo。 |
 | `mobile/` | 手机App完整源码（Capacitor工程、www同步脚本、android原生工程、品牌图标）。 |
 | `start-quantdesk.cmd` | 已修复的源码启动脚本（ASCII+CRLF，双击可用；服务已运行时直接打开浏览器）。 |
 | `start-quantdesk-lan.cmd` | 源码模式局域网启动（手机接入用）。 |
@@ -40,7 +54,7 @@
 1. 双击 `dist/QuantDesk.exe`。第一次会解压到临时目录并复制种子数据到 **EXE所在目录的 `data\quant\`**（即 `dist\data\quant\`；若不可写，可用 `--data-dir` 指定或放到有写权限目录）。首次冷启动/读取种子缓存约几秒；若删除了data会重新冷启动约1分钟。
 2. 自动打开 `http://127.0.0.1:8765`。控制台会显示本机地址、数据目录、手机接入说明；按 Ctrl+C 关闭服务。
 3. 可移动性：`QuantDesk.exe` 可复制到其他Windows电脑（无需安装Python）；首次运行会释放种子数据。如果其他电脑没有本机DSH登录，AI模型需在“模型设置”改成OpenAI兼容API或登录DSH；DeepSeek账号令牌不会被打包。
-4. `QuantDesk.exe --lan`：以 `0.0.0.0:8765` 启动，供同一Wi-Fi手机连接；控制台显示 `http://<电脑局域网IP>:8765`。Windows防火墙首次需允许Python/QuantDesk专用网络访问；不要做公网端口映射（无登录鉴权）。
+4. `QuantDesk.exe --lan`：以 `0.0.0.0:8765` 启动，供同一Wi-Fi手机连接；控制台显示 `http://<电脑局域网IP>:8765`。Windows防火墙首次需允许Python/QuantDesk专用网络访问；V3.6 已启用用户登录，但局域网模式本身无传输加密，仍不要直接把端口映射到公网（外网请用带访问口令的远程模式）。
 5. 若本机已有QuantDesk在运行（同端口健康检查通过），EXE会直接打开浏览器而不重复启动。
 6. EXE日志写入 `data\quant\logs\quantdesk.log`（同时输出控制台）。
 

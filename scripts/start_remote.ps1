@@ -1,4 +1,4 @@
-﻿# QuantDesk V3.5 — zero-cost public remote access: local packaged backend + public tunnel + access token.
+﻿# QuantDesk V3.6 — zero-cost public remote access: local packaged backend + public tunnel + access token.
 # Provider: Cloudflare Quick Tunnel (HTTP/2), automatic fallback to Serveo SSH tunnel when Cloudflare is rate-limited/unreachable.
 # The PC must stay powered on and online. Every /api/* call is protected by the random access token.
 param([switch]$NoBrowser, [ValidateSet("auto", "cloudflare", "localtunnel", "serveo")][string]$Provider = "auto")
@@ -74,7 +74,7 @@ function Start-PublicTunnel {
       for ($i = 0; $i -lt 9; $i++) {
         try { $ph = Invoke-RestMethod -Uri "$url/api/health" -Headers @{ Authorization = "Bearer $env:QUANTDESK_ACCESS_TOKEN" } -TimeoutSec 3; if ($ph.ok) { $edgeOk = $true; break } } catch { Start-Sleep -Milliseconds 800 }
       }
-      if ($edgeOk) { return @{ Process = $p; Provider = "cloudflare"; Url = $url; OutLog = $cfOut; ErrLog = $cfErr } }
+      if ($edgeOk) { return @{ Process = $p; Provider = "cloudflare"; Url = $url; OutLog = $cfOut; ErrLog = $cfErr; Stable = $false } }
       Write-Step "Cloudflare 隧道已拿到地址但边缘自检未通过，尝试切换备用隧道..."
       try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { }
     } else {
@@ -117,7 +117,7 @@ function Start-PublicTunnel {
             if ($r.StatusCode -eq 200) { $ltOk = $true; break }
           } catch { Start-Sleep -Milliseconds 900 }
         }
-        if ($ltOk) { return @{ Process = $lp; Provider = "localtunnel"; Url = $lurl; OutLog = $ltOut; ErrLog = $ltErr } }
+        if ($ltOk) { return @{ Process = $lp; Provider = "localtunnel"; Url = $lurl; OutLog = $ltOut; ErrLog = $ltErr; Stable = ($lurl -match [regex]::Escape($sub)) } }
         Write-Step "Localtunnel 已拿到 $lurl 但API自检未通过，清理后重试..."
       } else {
         Write-Step "Localtunnel 本次未拿到地址（$($attempt -replace '--subdomain ','')），清理后重试..."
@@ -153,7 +153,7 @@ function Start-PublicTunnel {
   for ($i = 0; $i -lt 12; $i++) {
     try { $ph = Invoke-RestMethod -Uri "$surl/api/health" -Headers @{ Authorization = "Bearer $env:QUANTDESK_ACCESS_TOKEN" } -TimeoutSec 4; if ($ph.ok) { break } } catch { Start-Sleep -Milliseconds 900 }
   }
-  return @{ Process = $sp; Provider = "serveo"; Url = $surl; OutLog = $ssOut; ErrLog = $ssErr }
+  return @{ Process = $sp; Provider = "serveo"; Url = $surl; OutLog = $ssOut; ErrLog = $ssErr; Stable = $false }
 }
 
 try {
@@ -206,7 +206,7 @@ try {
 
   # 5) Start public tunnel with automatic fallback.
   $t = Start-PublicTunnel
-  $tunnel = $t.Process; $activeProvider = $t.Provider; $publicUrl = $t.Url
+  $tunnel = $t.Process; $activeProvider = $t.Provider; $publicUrl = $t.Url; $addressStable = [bool]$t.Stable
   $tunnelLogs = @($t.OutLog, $t.ErrLog)
   Set-Content -LiteralPath $urlFile -Value $publicUrl -Encoding ASCII
   Set-Content -LiteralPath $providerFile -Value $activeProvider -Encoding ASCII
@@ -222,8 +222,9 @@ try {
   $providerLabel = if ($activeProvider -eq "cloudflare") { "Cloudflare Quick Tunnel (HTTP/2)" } elseif ($activeProvider -eq "localtunnel") { "LocalTunnel（备用，稳定子域名）" } else { "Serveo SSH Tunnel（备用）" }
   Write-Host ""
   Write-Host "======================================================================" -ForegroundColor Cyan
-  Write-Host "  QuantDesk V3.5 · 公网远程模式已启动（零成本，无需公网服务器）" -ForegroundColor Cyan
+  Write-Host "  QuantDesk V3.6 · 公网远程模式已启动（零成本，无需公网服务器）" -ForegroundColor Cyan
   Write-Host "  隧道方式 : $providerLabel"
+  if ($activeProvider -eq "localtunnel" -and $addressStable) { Write-Host "  固定地址 : 已获取固定子域名（保持远程窗口开启即可沿用）" -ForegroundColor Green } else { Write-Host "  固定地址 : 本次为随机地址（免费隧道；重启后可能变化，以本窗口为准）" -ForegroundColor Yellow }
   Write-Host "  公网地址 : $publicUrl"
   Write-Host "  访问口令 : $token"
   Write-Host "  手机连接 : 任意网络(4G/5G/其他Wi-Fi) → 服务器连接 → 服务器地址填公网地址，访问口令填上面口令 → 测试并连接"
@@ -272,15 +273,16 @@ try {
       }
     }
     if ($tunnel -and $tunnel.HasExited) {
-      Remove-Item -LiteralPath $urlFile -ErrorAction SilentlyContinue
       Write-Step "公网隧道进程已退出，正在自动重连（可能需要约10秒）..."
       try {
         $t = Start-PublicTunnel
-        $tunnel = $t.Process; $activeProvider = $t.Provider; $publicUrl = $t.Url
+        $tunnel = $t.Process; $activeProvider = $t.Provider; $publicUrl = $t.Url; $addressStable = [bool]$t.Stable
         $tunnelLogs = @($t.OutLog, $t.ErrLog)
         Set-Content -LiteralPath $urlFile -Value $publicUrl -Encoding ASCII
         Set-Content -LiteralPath $providerFile -Value $activeProvider -Encoding ASCII
-        Write-Host ""; Write-Host "  [新公网地址 · $activeProvider] $publicUrl （访问口令不变）" -ForegroundColor Yellow; Write-Host ""
+        Write-Host ""; Write-Host "  [新公网地址 · $activeProvider] $publicUrl （访问口令不变）" -ForegroundColor Yellow
+        if ($activeProvider -eq "localtunnel" -and $addressStable) { Write-Host "  已恢复固定子域名；若仍无法连接，请以本窗口地址为准（电脑需保持开机联网）。" -ForegroundColor Green } else { Write-Host "  本次为随机地址；免费隧道重启后地址可能变化，请把本窗口地址填回手机App。" -ForegroundColor Yellow }
+        Write-Host ""
       } catch { Write-Step "自动重连失败：$($_.Exception.Message)；稍后重试..." }
     }
   }

@@ -1,4 +1,4 @@
-# 公网远程访问（零成本隧道）+ 每日复盘/偏差预警/防守模式（V3.3起，V3.5沿用）
+# 公网远程访问（零成本隧道）+ 每日复盘/偏差预警/防守模式（V3.3起，V3.6沿用）
 
 ## 一、公网远程访问（本机后端 + Cloudflare → LocalTunnel → Serveo 自动回退隧道）
 
@@ -40,6 +40,15 @@
 - **使用提醒**：优先以**当前窗口**显示的地址为准（Cloudflare/Serveo重启会变；LocalTunnel通常子域名稳定，但若该子域名被占用会换）；地址也会写入 `C:\Users\Public\QuantDesk\data\quant\remote_url.txt`、提供方写入 `remote_provider.txt`；口令一般保持 `access_token.txt` 不变。手机若已保存旧地址，打开服务器连接改成最新地址（口令不变）再保存即可；若启动时发现旧地址失效，现会弹服务器窗口并提示原因。
 - **V3.4实测（2026-12-27 18:0x）**：桌面EXE升级3.4.0（含V3.4手机端前端）；远程脚本新增：①LocalTunnel失败时先以“随机子域名”再试一次（旧子域名仍被占用时可恢复），仍失败才切Serveo；②主循环每2秒从`localtunnel.out.log`读取最新`https://*.loca.lt`并同步`remote_url.txt`，避免文件与实际隧道不一致。当时公网实例为稳定子域名（真实地址与口令不在仓库内硬编码，以本机远程窗口/`remote_url.txt`/`access_token.txt`为准；重启后若子域名被旧连接占用可能短暂用随机地址）。公网无token401/带token200（3.4.0）、CORS预检200、`verify.py --url <公网> --token <口令>`全PASS；`/api/market`完整6.58MB约6.6秒；APK等价跨域加载成功（v3.4 · MOBILE READY、卡片10条/页1/3、第2页10条、无JS错误）；间隔30秒二次检查仍正常。
 - **V3.5实测（2026-12-27 19:0x）**：EXE升级3.5.0（schema 8），远程启动器仍按 Cloudflare → LocalTunnel → Serveo 自动回退（本次Cloudflare地址边缘自检失败后切LocalTunnel）；本地后端3.5.0已就绪。`verify.py --url <公网> --token <口令>` 全PASS；无口令401/带口令200（3.5.0/schema 8）、CORS预检PATCH/DELETE 200、`/api/market`完整6.58MB约4.5秒；经公网创建→置顶→删除临时对话成功，清理后仍1个对话/5条消息；APK等价跨域加载（390px）23.1s首屏，底部7项导航、AI策略中枢1个对话/5条消息、docOverflow=0、无JS错误（截图70/71）。当前真实公网地址以远程窗口/`remote_url.txt`为准，口令以`access_token.txt`为准，不在仓库内硬编码。
+
+### 5. 公网地址为什么会变 + V3.6 稳定性/账号说明（2026-12-27晚）
+
+- **原因**：免费临时隧道没有永久固定地址。Cloudflare Quick Tunnel 每次重启随机；LocalTunnel 会优先申请固定子域名 `quantdesk-<前缀>`，但如果旧连接仍占用该名字/被限流，就会分配随机子域名；Serveo 同样随机。重启电脑、关闭远程窗口、网络波动/隧道重连，都可能导致旧地址 502；手机里保存的旧地址自然无法登录。
+- **当前启动器改进**：① 启动/自动重连时优先申请固定 LocalTunnel 子域名，成功时窗口明确显示“固定地址：已获取固定子域名”，随机地址会显示“本次为随机地址”；② 重连期间不再先删除旧 `remote_url.txt`，新地址确认后覆盖并保持自愈同步；③ 启动器只应保留一个窗口——重复启动会主动停止旧实例（旧窗口的退出清理曾导致新实例被误杀、地址在短时间内连续变化）；④ 建议不要频繁重启远程窗口，若必须重启用最新窗口地址重新填写手机端。
+- **永久固定地址**需要额外方案（需用户账号/授权，未擅自开通）：ngrok 免费静态域名、Cloudflare Named Tunnel + 自有域名、Tailscale Funnel、或部署到常在线云主机。详见 [ACCOUNTS_AND_ADMIN.md](ACCOUNTS_AND_ADMIN.md) 第8节。
+- **V3.6账号影响**：所有非公开 `/api/*` 现在需要用户登录（`Authorization: Bearer`），管理类接口还需管理员角色；远程访问口令仍由启动器生成并显示在窗口，用于进入登录页。`scripts/verify.py` 需管理员账号：`python scripts/verify.py --url <公网> --token <口令> --username <管理员> --password <密码>`（或环境变量 `QUANTDESK_VERIFY_USER/PASSWORD`）；首次初始化管理员前会明确提示先创建管理员。
+- **手机多端**：见 [ACCOUNTS_AND_ADMIN.md](ACCOUNTS_AND_ADMIN.md)；不同账号独立AI对话/参数；每台设备独立会话；管理员可在 `/admin` 查看并撤销会话。
+- **V3.6实测（2026-12-27 20:48）**：EXE/前端 **3.6.0**（schema 9）已部署公网；本次固定子域名仍被占用，LocalTunnel 使用随机地址（启动器窗口明确显示“本次为随机地址”，后续启动仍会优先重试固定子域名）；真实地址/口令以远程窗口/`remote_url.txt`/`access_token.txt`为准，不写入仓库。升级后 Public 库自动迁移到 schema 9：原有 2 个 AI 对话、1 条消息与 `settings.json` 参数保留（`user_id=''` 待首次管理员认领）。公网验证：无口令401、带口令200（3.6.0/schema 9）；`/api/auth/status` 返回 `needs_setup=true`；仅带服务器访问口令访问 `/api/market` 返回401 `login_required`；主页面与 `/admin` 均正确显示“初始化管理员账号”，未初始化前不加载任何业务数据；`verify.py` 会提示先初始化管理员。完整账号/多用户/管理端链路的自动化验证在独立测试实例完成（pytest 83 passed；主应用284项、管理端112/112、移动44/44、连接/响应式34/34、远程口令流程45/45）。
 
 ## 二、每日复盘 / 偏差预警（`quantdesk/review.py`）
 
@@ -90,4 +99,4 @@
 `tests/test_v33_review_auth.py`：
 1. 令牌中间件：无口令401、错口令401、正确口令200、静态页可加载、`/api/network`受保护、CORS预检200。
 2. 复盘/防守：合成“周五收盘10.0→周一开盘11.0涨停”场景验证被跳过、开盘跳空+10%、涨跌停标记、触发open_gap/limit_skip、建议half、复盘持久化；`paused`模式跳过新买并留明确回执；`half`模式新仓约900股（正常约1900股）；非法模式报错。
-全量测试现为 **50项**（含V3.5多对话CRUD/置顶排序/删除级联/schema8迁移20项）。
+全量测试现为 **83项**（V3.5多对话20项 + V3.6账号/权限/多用户/管理端33项 + 原30项）。

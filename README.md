@@ -1,18 +1,65 @@
-# 量策 QuantDesk V3.5 · AI策略中枢多对话 · 手机底部7项导航/安全区 · 公网远程 · 同花顺策略回测 · 影子模拟盘 · APK/EXE
+# 量策 QuantDesk V3.6 · 账号注册/登录与多用户隔离 · 独立管理后台 · AI策略中枢多对话 · 手机七项导航/安全区 · 公网远程
 > **QuantDesk (量策)** is a local-first A-share & on-exchange fund research terminal: multi-factor screening, deep order-flow/cost analytics, a streaming AI strategy hub with persistent multi-conversation memory, broker-native conditional-order worklists, QMT gateway, strategy backtest lab, virtual shadow portfolios, daily review, and a Capacitor Android app. Built with FastAPI + SQLite + vanilla JS; tested with pytest + Playwright.
 >
 > **GitHub 仓库：[fubai-creator/QuantDesk](https://github.com/fubai-creator/QuantDesk)**　｜　**运行地址：[http://127.0.0.1:8765](http://127.0.0.1:8765)**　｜　Python 3.13 / FastAPI / SQLite WAL / 原生前端 / Capacitor Android / PyInstaller
-> **V3.5 新增（2026-12-27晚，手机导航与AI重构）：** ① **手机状态栏安全区**：`viewport-fit=cover` + `env(safe-area-inset-*)` + Capacitor `adjustMarginsForEdgeToEdge:"auto"`，顶部标题不再被状态栏遮挡；底部导航自动避让手势条。② **手机底部7项核心导航**：决策终端 / 全市场选股 / 深研因子 / **AI策略中枢（正中）** / 交易账户 / 策略模拟 / 设置；修复APK原生壳旧规则隐藏导航栏导致模块“消失”的根因。③ **AI策略中枢合并为独立核心模块**：移除决策终端旧的重复AI面板，只保留入口卡与独立AI中枢；桌面三栏（对话记录/当前对话/数据边界），手机对话卡片横滑。④ **多对话 + 保留/删除**：SQLite schema v8（`ai_conversations.pinned`）；新增 `/api/ai/conversations` 列表/新建/改名/保留/删除接口；切换对话不丢历史，新作战报告另存新对话不覆盖旧聊天。⑤ 实测：API CRUD、保留置顶排序、删除当前/非当前对话、消息隔离、390px七项导航不换行且AI居中、docOverflow=0、pytest **50 passed**、公网与APK等价加载通过。
+> **V3.6 新增（2026-12-27晚，账号体系/多用户/管理端）：** ① **SQLite 账号体系（schema v9）**：注册/登录/退出、PBKDF2-SHA256 密码（24万次迭代+随机盐）、30天会话（DB只存token哈希）、登录限流、改密/我的设备/管理员重置密码、本地管理员恢复脚本；首个账号自动为管理员并**认领 V3.5 旧 AI 对话与策略参数**。② **独立用户识别**：AI对话/消息与策略参数按用户隔离（跨用户404、不复制全局AI报告）；每台手机登录都是独立会话，可在账号/管理端逐设备撤销。③ **角色权限**：普通成员可用行情/选股/深研/AI/自己的参数与只读策略库/影子盘/复盘；实盘账户、条件单、审计、模型配置、刷新、回测/模拟写操作、管理端仅管理员（中间件403 + 前端锁定/隐藏）。④ **独立管理后台 `/admin`**：概览统计、用户管理（新增/编辑/重置密码/停用/删除/撤销会话）、在线会话/设备、自助注册开关、操作日志；APK内置 `/admin.html`。⑤ **公网地址**：明确免费隧道不保证永久地址，启动器优先固定子域名并显示地址类型、重连期间保留原URL；永久固定需 ngrok静态域名/Cloudflare Named Tunnel/Tailscale Funnel/云主机（见[ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)）。⑥ V3.5 的手机安全区/底部7项导航/AI多对话与V3.0–V3.5策略/影子盘/复盘全部保留。
 
-![量策 QuantDesk V3.5 · AI策略中枢多对话（桌面三栏）](screenshots/v3/66-desktop-ai-hub-1440.png)
-![量策 QuantDesk V3.5 · 手机安全区与底部七项导航](screenshots/v3/60-mobile-terminal-safearea-390.png)
+![量策 QuantDesk V3.6 · 登录与多用户入口](screenshots/v3/72-desktop-login-1440.png)
+![量策 QuantDesk V3.6 · 独立管理后台](screenshots/v3/75-admin-console-overview-1440.png)
 
 > 当前行情：**2026-12-25 周五收盘快照**（抓取 2026-12-26 18:16:31，周六休市）。演示快照使用本机保存的示例参数：**本金¥10,000 / 单票50% / 最多4只 / 单笔风险5% / 盈亏比2.5 / 最低分75**。
-> 最终数据库状态：真实券商账户0（QMT/真实人工账本未连接）；旧版模拟撮合已下线；V3.2/V3.3有**2个虚拟影子模拟盘**（各¥100,000、仅模拟资金、不连接券商/同花顺）、`strategy_reports=11`、`sim_pending_orders=6`、`sim_signals=6`、`sim_equity=2`、`review_snapshots=2`；`conditional_rules=6`全部`draft`，`audit_logs=1`，`ai_conversations=1/ai_messages=5`，SQLite schema v7、审计链`ok=true`；V3.5已迁移到schema v8（ai_conversations加pinned，多对话CRUD），原AI主对话1个/5条保留。
+> 示例数据库状态：真实券商账户0（QMT/真实人工账本未连接）；旧版模拟撮合已下线；V3.2/V3.3有**2个虚拟影子模拟盘**（各¥100,000、仅模拟资金、不连接券商/同花顺）、`strategy_reports=11`、`sim_pending_orders=6`、`sim_signals=6`、`sim_equity=2`、`review_snapshots=2`；`conditional_rules=6`全部`draft`，`audit_logs=1`，`ai_conversations=1/ai_messages=5`，审计链`ok=true`；V3.6已迁移到 **SQLite schema v9**（`users`/`user_sessions`/`user_settings`/`admin_events` + `ai_conversations.pinned/user_id`），本地示例库当前 `users=0`（首次打开由你初始化管理员并认领原对话/参数；公网库已有用户测试数据，升级后同样由首次初始化管理员认领）。
 
 ---
 
-## 0. V3.5 本轮交付：手机安全区 / 底部七项导航 + 合并后的 AI策略中枢（多对话）
+## 0. V3.6 本轮交付：数据库账号注册/登录 · 多用户隔离 · 独立管理后台
+
+> 完整说明（角色矩阵、数据归属、多端冲突模型、地址固定方案、管理员密码恢复）见 **[docs/ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)**。首次使用：打开页面 → “初始化管理员账号”（旧对话/参数自动归属该管理员）→ 管理后台创建成员账号或允许自助注册。
+
+**V3.6 截图：** [登录页](screenshots/v3/72-desktop-login-1440.png) · [首次初始化管理员](screenshots/v3/73-desktop-setup-admin-1440.png) · [手机登录](screenshots/v3/74-mobile-login-390.png) · [管理后台概览](screenshots/v3/75-admin-console-overview-1440.png) · [用户管理](screenshots/v3/76-admin-console-users-1440.png) · [手机管理端](screenshots/v3/77-admin-console-mobile-390.png) · [账号与安全](screenshots/v3/78-account-security-1440.png) · [成员交易账户锁定](screenshots/v3/79-member-mobile-paper-locked-390.png) · [成员策略实验室只读](screenshots/v3/80-member-mobile-lab-readonly-390.png) · [登录会话与设备](screenshots/v3/81-admin-console-sessions-1440.png) · [系统设置/角色边界](screenshots/v3/82-admin-console-settings-1440.png) · [手机设置](screenshots/v3/83-member-mobile-settings-390.png) · [手机注册](screenshots/v3/84-mobile-register-390.png)
+
+> 管理端截图为本地演示库（示例账号 admin/member）；公网/局域网地址已做脱敏占位，真实地址以远程窗口为准。管理员登录入口：右上角头像 → 管理后台，或 `/admin`。
+
+### 0.1 数据库账号体系（schema v9）
+- 新增表：`users`（用户名/显示名/角色/状态/密码哈希/最近登录）、`user_sessions`（设备会话，存token哈希/IP/UA/时间/撤销）、`user_settings`（每人策略参数）、`system_settings`（注册开关等）、`admin_events`（管理操作日志）；`ai_conversations` 新增 `user_id`，旧数据保留并在首次初始化管理员时认领。
+- 密码与安全：PBKDF2-HMAC-SHA256 240,000次+随机盐；会话 token 256-bit 随机且只存 SHA-256；30天过期；停用/重置密码/改密立即撤销会话；登录失败限流（5分钟10次→429）；管理员不能停用/降级/删除自己或最后一个启用中的管理员；删除用户级联删除其对话/消息/设置/会话。
+- 认证 API：`GET /api/auth/status`、`POST /api/auth/register|login|logout|change-password`、`GET /api/auth/me|sessions`、`DELETE /api/auth/sessions/{id}`。远程模式仍叠加服务器访问口令（`X-QuantDesk-Token`），用户会话走 `Authorization: Bearer`；两者分层，互不混淆。
+- 首次初始化：无用户时页面进入“初始化管理员账号”，第一个账号为 `admin` 并继承旧对话与 `settings.json` 参数；密码由用户自己设置，不写死在代码/文档。忘记唯一管理员密码时本机执行：`python scripts/reset_admin_password.py --username admin`。
+
+### 0.2 多手机/多用户：是否冲突、如何独立识别
+- **不同账号**：AI 对话、策略参数、会话完全独立；互不可见（跨用户访问对话返回404，`/api/market` 与 `/api/ai/latest` 只带自己的最新报告/参数）。
+- **同一账号多设备**：共享对话/参数，但每台设备是独立会话；退出登录只撤销当前设备；“账号与安全→我的登录设备”/管理端可单独撤销某台设备；改密会保留当前设备并踢掉其他设备。
+- **同一账号同时编辑**：最后保存覆盖先保存；同一对话多端同时追问可能交错（不做并发合并）——建议每人用自己的账号、各自新建对话。
+- **共享数据**：行情/因子/策略库/影子盘/每日复盘是系统级共享；写操作仅管理员；实盘账户/条件单/模型配置/管理端为管理员专属，普通成员 API 403 + 界面锁定。
+- **设备识别**：每次登录记录 User-Agent 摘要、IP、创建/最近活跃/到期时间；管理端可查看在线会话并强制撤销。隧道模式下 IP 可能是本机/隧道出口，仅作辅助识别。
+
+### 0.3 独立管理后台 `/admin`
+- 入口：管理员登录主界面 → 右上角账号头像 → “进入管理后台”；直接访问 `/admin`（远程地址后加 `/admin`）；APK 内置 `/admin.html` 与主应用共享登录；手机设置里也有“管理后台”。
+- 页面：概览（用户/启用/管理员/在线会话/对话消息/数据库/公网地址/模型）、用户管理（搜索/新增/编辑/重置密码/撤销会话/停用启用/删除）、登录会话与设备（撤销）、系统设置（自助注册开关）、操作日志（初始化管理员、创建/改角色/停用/重置密码/删除/撤销会话/改开关）。
+- 普通成员可打开页面但不能进入控制台（显示无权限）；所有 `/api/admin/*` 由中间件强制 admin。
+- 主应用账号体验：全屏登录/初始化/注册页（可切换服务器/访问口令）、右上角用户头像与“账号与安全”弹窗（改密、我的登录设备、管理后台入口、退出登录）；手机“设置与工具”新增账号与管理后台项（仅管理员可见）。
+
+### 0.4 主要 API 变化（与 V3.5 的兼容边界）
+- **保留**：`/api/market`、`/api/stock/*`、`/api/ai/*`、`/api/settings`、`/api/strategies*`、`/api/sim*`、`/api/review*`、`/api/network`、`/api/health` 等路径不变，但除公开端点外现在需要会话；`/api/settings` 改为当前用户参数；AI 会话接口按当前用户过滤。
+- **新增**：账号/会话/管理端 API（见上）；`/api/admin/overview|users|sessions|settings|events`；管理员用户 CRUD、撤销会话/设备。
+- **收紧**：`/api/accounts*`、`/api/orders*`、`/api/conditional*`、`/api/automation*`、`/api/audit`、`/api/db/stats`、`/api/refresh`、`/api/llm/config|test`、POST `/api/strategies/backtest`、POST `/api/review/run`、非GET `/api/sim/*`、`/api/admin/*` 仅管理员；普通成员403。
+- 验证脚本更新：`python scripts/verify.py --url <url> --token <访问口令> --username <管理员> --password <密码>`（或环境变量 `QUANTDESK_VERIFY_USER/PASSWORD`）；首次未初始化管理员会提示先创建管理员。
+
+### 0.5 公网地址为什么一直变 / 哪里看最新地址
+- 免费临时隧道（Cloudflare Quick Tunnel / LocalTunnel / Serveo）**不保证永久固定地址**。重启电脑、关闭远程窗口、网络波动/隧道重连，都会导致地址变化；旧地址自然登不上。
+- V3.6 启动器：优先申请固定 LocalTunnel 子域名（成功时窗口显示“固定地址：已获取固定子域名”，随机地址会明确提示）；重连期间保留旧 `remote_url.txt` 直到新地址确认；请只开一个远程窗口，重复启动会停掉旧实例，避免互相清理导致URL连续变化。
+- **以远程窗口当前显示或 `C:\Users\Public\QuantDesk\data\quant\remote_url.txt` 为准**；地址/口令不写入仓库。若自动重连完成，窗口会打印 `[新公网地址 · localtunnel] ...`，手机端到“服务器连接”更新地址即可（口令一般不变）。
+- 永久固定地址需要额外方案：ngrok 免费静态域名、Cloudflare Named Tunnel + 自有域名、Tailscale Funnel、或云主机部署（需你的账号/授权，V3.6未擅自开通）；具体步骤见 [docs/ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md#8-公网地址为什么变--怎么稳定)。
+
+### 0.6 实测与版本
+- 后端自动化：**pytest 83 passed**（原 50 项 + V3.6 新增 `tests/test_v36_auth_admin.py` 33 项：密码/会话/多用户隔离/权限矩阵/管理端/删除级联等）；`scripts/verify.py` 对 V3.6 测试实例全部 PASS（管理员登录、schema9/用户、在线会话、管理概览、权限矩阵、AI隔离等）。
+- 前端端到端：主应用 **284 项检查全通过**（登录/初始化/注册/退出、管理员完整旧流程、普通成员锁定/只读与无管理员接口调用、账号改密/我的设备、双层请求头、重名/过期会话、390px无溢出）；管理端 **112/112**（8791真实后端：用户/会话/设置/日志/权限/自保护）、移动端 44/44、响应式/连接 QA 34/34、远程口令流程 45/45；截图见下方 V3.6 截图组。
+- 版本：EXE/前端 **3.6.0**，APK **3.6.0(versionCode37)**，schema **v9**；Service Worker缓存 `quantdesk-shell-v3.6.0`；保持 V3.5 AI多对话、底部7项导航/AI居中/安全区与 V3.0–V3.5 策略/影子盘/复盘。
+- GitHub：[fubai-creator/QuantDesk](https://github.com/fubai-creator/QuantDesk)（Private，可转Public展示；当前无LICENSE需你确认后再加）。
+
+---
+
+## V3.5 已交付：手机安全区 / 底部七项导航 + 合并后的 AI策略中枢（多对话）
 
 **截图：** [手机安全区+七项导航](screenshots/v3/60-mobile-terminal-safearea-390.png) · [手机AI多对话](screenshots/v3/62-mobile-ai-hub-390.png) · [新建对话空状态](screenshots/v3/63-mobile-ai-new-chat-390.png) · [保留并置顶](screenshots/v3/64-mobile-ai-pinned-390.png) · [手机设置与工具](screenshots/v3/65-mobile-settings-dialog-390.png) · [桌面AI三栏中枢](screenshots/v3/66-desktop-ai-hub-1440.png) · [桌面决策终端AI入口卡](screenshots/v3/67-desktop-terminal-ai-entry-1440.png) · [AI中枢全页长图](screenshots/v3/68-mobile-ai-hub-full-390.png) · [360px AI中枢](screenshots/v3/69-mobile-ai-hub-360.png) · [公网AI中枢加载](screenshots/v3/70-mobile-v35-public-ai-390.png) · [公网终端安全区](screenshots/v3/71-mobile-v35-public-terminal-390.png)
 
@@ -48,6 +95,7 @@
 - **桌面**：1440px AI三栏列宽 `248/822/268px`；决策终端AI入口卡在首屏可见（top=366）；桌面无JS错误。
 - **测试与构建**：pytest **50 passed**（原30 + V3.5新20）；EXE/前端 **3.5.0**、APK **3.5.0(versionCode36)**；Service Worker缓存 `quantdesk-shell-v3.5.0`（含`v7.css`）；公开静态资源/接口已按GitHub脱敏规则处理（真实口令、公网URL、邮箱、本机路径不写入仓库）。
 - **公网实测（V3.5 EXE部署后）**：`start-quantdesk-remote.cmd` 以 Cloudflare→LocalTunnel→Serveo 自动回退启动；无口令401、带口令200（3.5.0 / schema 8）；`scripts/verify.py --url <公网> --token <口令>` 全PASS；`/api/market` 完整6.58MB约4.5秒；CORS预检允许PATCH/DELETE；公网创建→置顶→删除临时对话成功，清理后仍为1个对话；APK等价跨域加载（390px）23.1s，版本栏`v3.5 · AI HUB`、7项导航、AI策略中枢1个对话/5条消息、docOverflow=0、无JS错误。真实地址与口令仅在远程窗口/`remote_url.txt`/`access_token.txt`，文档不硬编码。
+- **V3.6 公网部署（2026-12-27 20:48）**：EXE/前端 3.6.0（schema 9）已部署。Public 库自动迁移，原有 2 个对话/1 条消息与策略参数保留；无口令401、带服务器口令200（3.6.0/schema 9）；`/api/auth/status` 为 `needs_setup=true`；主页面与 `/admin` 均正确显示“初始化管理员账号”，未初始化前 `/api/market` 返回401 `login_required`、不加载业务数据；`verify.py` 提示先初始化管理员。**首次管理员需由你在页面创建**（我没有替你设定密码）；创建后旧对话/参数自动归属该管理员，之后可创建成员账号。完整账号/多用户/管理端/多端链路在独立测试库通过 83 pytest + 主应用284项 + 管理端112/112 + 移动44/44 + 连接34/34 + 远程口令45/45。本次 LocalTunnel 固定子域名仍被占用，故为随机地址（窗口已明确提示“本次为随机地址”）；永久固定方案见上。
 - **GitHub**：[fubai-creator/QuantDesk](https://github.com/fubai-creator/QuantDesk)。仓库只提交源码/测试/脚本/文档/移动端工程源文件与展示截图；`data/`（数据库/settings/llm_config）、`dist/`、`build/`、`.toolchains/`、`mobile/node_modules`、APK/EXE二进制、个人微信截图目录全部通过 `.gitignore` 排除，凭据不进入版本历史。
 
 ---
@@ -162,7 +210,7 @@
 
 - **桌面EXE**：`dist/QuantDesk.exe`（约80MB单文件，PyInstaller onefile + 图标 + 种子数据；前端、Python依赖、缓存/设置/示例会话/条件单全打包）。双击自动启动本机服务并打开浏览器；`--lan`供手机接入；`--data-dir`可改数据位置；控制台和`data\\quant\\logs\\quantdesk.log`记录日志。
 - **手机APK**：`dist/QuantDesk-Mobile-Android.apk`（Capacitor7.6.11 WebView壳，包名`cn.quantdesk.mobile`，应用名「量策 QuantDesk」，版本3.1.0(31)，minSdk23/targetSdk35，debug签名可直接安装）。首次启动弹出服务器连接向导，填入电脑局域网地址`http://电脑IP:8765`；之后完整使用决策终端/深研/AI流式追问/券商条件单/账户页。**手机是电脑端的配套客户端**：数据、AI、SQLite仍在电脑，手机同一Wi-Fi访问；不是离线独立后端。
-- 手机接入：电脑运行 `QuantDesk.exe --lan` 或 `start-quantdesk-lan.cmd`，Windows防火墙仅放行专用网络TCP8765；手机App输入控制台显示的`http://<电脑局域网IP>:8765`。当前服务无登录鉴权，**仅限可信Wi-Fi，勿公网暴露**。详细步骤/安全/构建复现见 [docs/MOBILE_APP.md](docs/MOBILE_APP.md)。
+- 手机接入：电脑运行 `QuantDesk.exe --lan` 或 `start-quantdesk-lan.cmd`，Windows防火墙仅放行专用网络TCP8765；手机App输入控制台显示的`http://<电脑局域网IP>:8765`，再登录自己的账号（V3.6起）。LAN模式无传输加密，**仅限可信Wi-Fi，勿直接把端口暴露公网**；外网请用带访问口令+账号登录的远程模式。详细步骤/安全/构建复现见 [docs/MOBILE_APP.md](docs/MOBILE_APP.md)。
 - 实机验收边界：APK已实际构建并解析核对；无Android真机/模拟器可安装实测（`adb devices`为空），手机端用桌面Chrome 390×844模拟+模拟原生壳完成连接/布局/交互验证；真机WebView与具体Rom差异需你安装后确认。
 - 截图：[手机AI修复](screenshots/v3/21-mobile-ai-fixed-390.png)、[手机条件单](screenshots/v3/22-mobile-conditional-390.png)。
 
@@ -302,13 +350,13 @@
 2. **QMT真实自动发单当前未启用**：账户页明确显示“当前QMT账户不自动动用真实资金；自动规则仅对真实人工待办账本生效；QMT自动规则需完成连接验证与单独授权后启用”。在未验证的真实柜台上直接让自动止损/目标循环发真单，是用真实资金承担软件缺陷风险；需单笔试跑、对账、幂等/熔断完成后再开。
 3. **需要你先提供/确认**：券商名称、是否已获批QMT/miniQMT程序化权限、官方终端是否已登录、`userdata_mini`目录、资金账号、账户类型（STOCK/CREDIT）。把这些填入账户向导并“连接并同步”，才能从“适配器就绪/未连接”进入真实数据。
 4. **不做**：读取券商密码/验证码、模拟点击/RPA/ADB外挂、绕过审批、通用直连未知券商、伪造真实回报。
-5. **安全**：默认本机模式只绑`127.0.0.1`、无登录鉴权，请勿直接公网暴露；需要远程访问时使用 `start-quantdesk-remote.cmd` 的隧道+访问口令（所有 `/api/*` 强制 Bearer 校验），且电脑需保持开机联网；SQLite含真实账号/路径，请勿外传。
+5. **安全**：默认本机模式只绑`127.0.0.1`，V3.6起所有业务API都需要用户登录；远程访问需用 `start-quantdesk-remote.cmd`（服务器访问口令 + 用户账号/角色两层保护），且电脑需保持开机联网；SQLite含真实账号/路径，请勿外传。
 
 ---
 
 ## 5. 数据库与核心技术栈
 
-### 5.1 SQLite（WAL，schema v8）· `data/quant/quantdesk.db`
+### 5.1 SQLite（WAL，schema v9）· `data/quant/quantdesk.db`
 
 | 域 | 表 |
 |---|---|
@@ -318,11 +366,13 @@
 | V3.2 策略/模拟 | `strategy_reports`（11份回测报告：全期/训练/样本外指标+净值+交易明细）；`sim_accounts`（2个虚拟影子盘）、`sim_positions`、`sim_trades`、`sim_pending_orders`（6条待买）、`sim_equity`（2行起点）、`sim_signals`（6条） |
 | V3.3 复盘 | `review_snapshots`（每个影子盘每个交易日一份复盘：实际开/收偏差、回撤/滚动超额/连亏/市场状态、触发与建议、防守模式） |
 | 研究缓存 | `fund_flow_daily`（7,320行）, `minute_bars`（94,762行）, `news_items`（1,164）, `research_reports`（420）, `deep_fetch_log`, `market_sentiment`, `factor_snapshots`（240）, `signals`（8） |
-| AI会话 | `ai_conversations`（1；V3.5新增`pinned`置顶字段；多对话CRUD）, `ai_messages`（5；基础报告+2轮真实追问） |
+| V3.6 账号/会话/管理 | `users`（用户名/显示名/角色/状态/密码哈希/最近登录）、`user_sessions`（设备会话，token哈希/IP/UA/到期/撤销）、`user_settings`（每用户策略参数）、`system_settings`（注册开关等）、`admin_events`（管理操作日志） |
+| AI会话 | `ai_conversations`（1；V3.5 `pinned` + V3.6 `user_id` 归属；多对话CRUD）, `ai_messages`（5；基础报告+2轮真实追问） |
 
 - 最终状态：真实券商账户`accounts=0`、`orders=0`、`fills=0`、`broker_*=0`、`conditional_rules=6`（全部`draft`）、`audit_logs=1`（仅`conditional.generated`；链校验通过）、`ai_conversations=1/ai_messages=5`、`strategy_reports=11`、`sim_accounts=2`、`sim_pending_orders=6`、`sim_signals=6`、`sim_equity=2`；**没有真实券商账户/假成交**；2个影子盘是纯虚拟资金研究模拟，不发送券商委托、不连接同花顺，也不写入真实交易审计链。券商条件单是本地填写清单，未向任何券商发送；要开始真实交易请按券商条件单工作台手动设置，或连接QMT/真实人工账本。
 - 审计哈希链：`SHA256(prev_hash|ts|account_id|event|payload_json)`；同步/下单/撤单/失败/人工回填/账户创建均写链；不可删除历史审计行（否则链断）。
-- AI会话：`ai_conversations`（含`pinned`）+ `ai_messages(role,content,kind,meta_json,created_at)`；`/api/ai/conversation`读取完整线程，V3.5新增`/api/ai/conversations`列表/新建/改名/置顶/删除；`pinned`优先+`updated_at`降序。
+- AI会话：`ai_conversations`（含`pinned`、`user_id`）+ `ai_messages(...)`；`/api/ai/conversation`读取完整线程，`/api/ai/conversations`列表/新建/改名/置顶/删除；所有查询按当前登录用户过滤（跨用户不可见），`pinned`优先+`updated_at`降序。
+- 账号与权限：V3.6 新增 `users/user_sessions/user_settings` 等表；PBKDF2-SHA256 密码哈希、会话 token 哈希存储、30天过期；首个账号初始化管理员并认领旧对话/参数；普通成员仅只读共享研究数据，实盘/条件单/模型配置/全局写操作/管理端仅管理员。详见 [docs/ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)。
 - 架构与迁移说明：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ### 5.2 核心技术栈归纳
@@ -339,11 +389,11 @@
 | LLM | **DeepSeek账号流式SSE（DSH本机令牌）+ OpenAI兼容流式** | `thinking:disabled`；首token约1秒；上下文结构化数据；令牌/Key不回浏览器 |
 | 前端/移动 | **原生 HTML5/CSS3 + ES2022 + Canvas2D + PWA + Capacitor 7.6.11 Android WebView** | 无React/Vue/打包器/CDN；K线/雷达/筹码/热力图；AI线程+Markdown表格；Android APK内置同一套前端+首次服务器连接向导 |
 | 桌面打包 | **PyInstaller 6.22 onefile + Windows ICO + 种子数据** | `dist/QuantDesk.exe`约80MB；内嵌前端/后端依赖/缓存，首次释放数据到exe旁`data\\quant`；支持`--lan`手机接入 |
-| 测试/工程 | **pytest 9.2（50 passed）+ Playwright 1.66/Chrome + pyproject + scripts/verify.py + mobile工程** | 因子公式、基金模型、SSE会话、QMT映射、条件单、指标范围、回测次日开盘/费用/无偷价、影子盘T+1回放幂等、访问口令401/200与CORS、复盘跳空/涨跌停/收盘反向识别、防守暂停/减半仓位、live API契约、V3.5多对话CRUD/pin排序/删除级联/schema8迁移；桌面1920/1440/1366/1280/1024与移动390验收 |
+| 测试/工程 | **pytest 9.2（83 passed）+ Playwright 1.66/Chrome + pyproject + scripts/verify.py + mobile工程** | 因子公式、基金模型、SSE会话、QMT映射、条件单、指标范围、回测次日开盘/费用/无偷价、影子盘T+1回放幂等、访问口令401/200与CORS、复盘跳空/涨跌停/收盘反向识别、防守暂停/减半仓位、live API契约、V3.5多对话CRUD/pin排序/删除级联/schema8迁移、V3.6账号/会话/多用户隔离/管理端权限；桌面1920/1440/1366/1280/1024与移动390验收 |
 
 ---
 
-## 6. 界面与截图（V3.5版本）
+## 6. 界面与截图（V3.6版本）
 
 | 截图 | 内容 |
 |---|---|
@@ -363,6 +413,7 @@
 | V3.2 策略模拟/回测 | [策略库1440](screenshots/v3/30-strategy-lab-1440.png) · [策略详情/净值/交易明细](screenshots/v3/31-strategy-detail-1440.png) · [影子模拟盘](screenshots/v3/32-shadow-sim-1440.png) · [同花顺/边界指南](screenshots/v3/33-howto-guide-1440.png) · [手机策略库](screenshots/v3/34-mobile-strategy-lab-390.png) · [手机净值明细](screenshots/v3/35-mobile-strategy-detail-390.png) · [手机模拟盘](screenshots/v3/36-mobile-shadow-sim-390.png) |
 | V3.3 远程/复盘 | [访问口令保护](screenshots/v3/37-auth-required-1440.png) · [每日复盘/偏差预警](screenshots/v3/38-daily-review-1440.png) · [信号vs实际开盘收盘偏差表](screenshots/v3/39-execution-drift-1440.png) · [手机每日复盘](screenshots/v3/40-mobile-daily-review-390.png) |
 | V3.4 手机适配 | [手机多因子卡片第1页](screenshots/v3/50-mobile-screener-page1-390.png) · [第2页](screenshots/v3/51-mobile-screener-page2-390.png) · [名称搜索](screenshots/v3/52-mobile-screener-search-390.png) · [动量因子降序](screenshots/v3/53-mobile-screener-sort-390.png) · [AI表格完整显示](screenshots/v3/54-mobile-ai-table-fit-390.png) · [桌面搜索/排序工具栏](screenshots/v3/55-desktop-screener-tools-1440.png) · [460px全页长截图](screenshots/v3/56-mobile-full-460.png) · [公网APK等价加载顶部](screenshots/v3/57-mobile-v34-public-top-390.png) · [公网加载第2页](screenshots/v3/58-mobile-v34-public-page2-390.png) |
+| V3.6 账号/管理端 | [登录页](screenshots/v3/72-desktop-login-1440.png) · [初始化管理员](screenshots/v3/73-desktop-setup-admin-1440.png) · [手机登录](screenshots/v3/74-mobile-login-390.png) · [管理后台概览](screenshots/v3/75-admin-console-overview-1440.png) · [用户管理](screenshots/v3/76-admin-console-users-1440.png) · [手机管理端](screenshots/v3/77-admin-console-mobile-390.png) · [账号与安全](screenshots/v3/78-account-security-1440.png) · [成员交易账户锁定](screenshots/v3/79-member-mobile-paper-locked-390.png) · [成员实验室只读](screenshots/v3/80-member-mobile-lab-readonly-390.png) · [会话与设备](screenshots/v3/81-admin-console-sessions-1440.png) · [系统设置](screenshots/v3/82-admin-console-settings-1440.png) · [手机设置](screenshots/v3/83-member-mobile-settings-390.png) · [手机注册](screenshots/v3/84-mobile-register-390.png) |
 | V3.5 导航/AI中枢 | [手机安全区+七项导航](screenshots/v3/60-mobile-terminal-safearea-390.png) · [手机AI多对话](screenshots/v3/62-mobile-ai-hub-390.png) · [新建对话](screenshots/v3/63-mobile-ai-new-chat-390.png) · [保留置顶](screenshots/v3/64-mobile-ai-pinned-390.png) · [手机设置](screenshots/v3/65-mobile-settings-dialog-390.png) · [桌面三栏AI中枢](screenshots/v3/66-desktop-ai-hub-1440.png) · [桌面AI入口卡](screenshots/v3/67-desktop-terminal-ai-entry-1440.png) · [360px AI中枢](screenshots/v3/69-mobile-ai-hub-360.png) · [公网AI中枢](screenshots/v3/70-mobile-v35-public-ai-390.png) · [公网终端](screenshots/v3/71-mobile-v35-public-terminal-390.png) |
 
 ---
@@ -374,14 +425,15 @@
 python -m quantdesk --host 127.0.0.1 --port 8765
 # 2) 一键体检（版本/范围/深研/审计/真实账户）
 python scripts/verify.py
-# 3) 测试：50 passed
+# 3) 测试：83 passed
 python -m pytest -q tests
 ```
 
 - 依赖：`requirements.txt`（运行时，含 `xtquant`、`akshare`、`curl_cffi`）；`requirements-dev.txt`（pytest/playwright）。
+- V3.6 公网/带口令实例体检：`python scripts/verify.py --url <公网地址> --token <访问口令> --username <管理员用户名> --password <管理员密码>`（或环境变量 `QUANTDESK_VERIFY_USER/QUANTDESK_VERIFY_PASSWORD`）；首次部署先打开页面初始化管理员，再创建成员账号。
 - 本机源码模式重启读缓存约1–2秒交互；全新数据目录首次全量约58秒（首次运行会生成本地 `data/quant`，不随仓库提交）。
 - 可配置环境变量：`QUANTDESK_DSH_CREDENTIALS`（DSH凭据位置）；`OPENAI_API_KEY`/`DEEPSEEK_API_KEY`（OpenAI兼容）；`QUANTDESK_QMT_PATH`/`QMT_USERDATA_PATH`（QMT终端自动探测提示）。LLM配置保存在`data/quant/llm_config.json`，不入库不回显。
-- `GET /api/health`：版本3.5.0、A股/基金数、深研数、DB counts/审计、QMT运行态、真实券商连接状态。
+- `GET /api/health`：版本3.6.0、A股/基金数、深研数、DB counts/审计、QMT运行态、真实券商连接状态。
 - **主要新增/变更API**：
 
 | 方法 | 路径 | 说明 |
@@ -392,15 +444,18 @@ python -m pytest -q tests
 | POST | `/api/ai/analyze` | 真实非流式生成新基础报告并新建SQLite会话 |
 | POST | `/api/ai/chat` | **SSE流式多轮追问**（`data: {"type":"meta|delta|done|error",...}`） |
 | GET | `/api/ai/conversation?conversation_id=` | 读取会话/消息/最新报告（显式无效id返回404） |
-| GET/POST | `/api/ai/conversations` | V3.5对话列表（pinned优先）/新建空对话或指定标题 |
-| PATCH/DELETE | `/api/ai/conversations/{id}` | V3.5改名/保留置顶(pinned)；删除对话及全部消息（返回剩余列表） |
+| GET/POST | `/api/ai/conversations` | 当前用户对话列表（pinned优先）/新建空对话或指定标题 |
+| PATCH/DELETE | `/api/ai/conversations/{id}` | 改名/保留置顶(pinned)；删除本人对话及全部消息（跨用户404） |
+| GET/POST | `/api/auth/status` · `/api/auth/register` · `/api/auth/login` | V3.6 初始化/注册/登录（首个账号为管理员；远程模式仍需服务器访问口令） |
+| GET/POST | `/api/auth/me` · `/api/auth/logout` · `/api/auth/change-password` · `/api/auth/sessions` · `/api/auth/sessions/{id}` (DELETE) | 当前用户信息/退出/改密（保留当前设备）/我的登录设备与撤销 |
+| GET/POST/PATCH/DELETE | `/api/admin/overview` · `/api/admin/users` · `/api/admin/users/{id}` · `/api/admin/users/{id}/revoke-sessions` · `/api/admin/sessions` · `/api/admin/sessions/{id}` · `/api/admin/settings` · `/api/admin/events` | V3.6 管理后台（仅管理员）：概览/用户CRUD/重置密码/停用/撤销会话/设备/注册开关/操作日志 |
 | GET/POST | `/api/accounts` | 真实账户列表；注册`qmt_real`/`manual_live`（不接收paper） |
 | POST | `/api/accounts/{id}/sync` | **QMT真实同步**：资产/持仓/委托/成交→SQLite；失败返回诊断且不写假数据 |
 | POST | `/api/accounts/{id}/orders` | QMT真实限价委托；manual_live只生成真实待办 |
 | POST | `/api/orders/{id}/cancel` | QMT真实撤单请求；人工待办作废 |
 | POST | `/api/orders/{id}/confirm` | 仅真实人工账本回填实际成交（支持部分成交） |
 | POST | `/api/accounts/{id}/automation` | 真实人工待办规则；QMT自动规则当前不启用 |
-| GET | `/api/audit` · `/api/db/stats` | 审计链、行数、schema v8 |
+| GET | `/api/audit` · `/api/db/stats` | 审计链、行数、schema v9（仅管理员） |
 | GET/POST | `/api/conditional` · `/api/conditional/generate` · `/api/conditional/legs/{id}/status` · `/api/conditional/export?format=txt|csv` | 券商条件单工作台（GET自动按最新计划生成/读取，POST重生成/本地状态/导出）；详见[docs/CONDITIONAL_ORDERS.md](docs/CONDITIONAL_ORDERS.md) |
 | GET | `/api/network` | 电脑局域网地址/是否`--lan`，供手机连接向导显示 |
 | GET/POST | `/api/strategies` · `/api/strategies/{id}` · `/api/strategies/backtest` | V3.2策略库、回测明细、重算（9示例+2改进候选、训练/样本外） |
@@ -417,7 +472,7 @@ python -m pytest -q tests
 2. **模型估算非事实**：大单平均成本/平均获利/估算浮盈、筹码、主力成本、热力图均为公开数据模型代理；未计大单中途卖出/调仓、无L2逐笔/席位；新闻为词典粗筛；研报覆盖不均；基金无折溢价/IOPV/跟踪误差/成分基本面；结果不保证收益。
 3. **未做walk-forward/样本外回测与交易成本冲击建模**；权重为透明研究设定，当前仅2026-12-25单日快照的规则输出，不代表未来表现。
 4. **公开源依赖**：腾讯/新浪/东财可能限流、延迟、接口变动；无交易日历节假日表，节假日可能当作休市或旧快照；媒体搜索本机证书异常用`verify=False`只读公开数据，不带凭据；上游失败按缓存/降级处理。
-5. **真实账户数据敏感**：SQLite含QMT路径/完整资金账号/真实成交；默认本机模式只绑`127.0.0.1`且无鉴权，不直接公网暴露；远程模式通过隧道+访问口令保护所有API，仍建议只在可信设备使用。手机端已有 Capacitor APK（WebView壳），后续公网固定域名需 HTTPS 与安全存储。
+5. **真实账户数据敏感**：SQLite含QMT路径/完整资金账号/真实成交；V3.6起实盘账户/条件单/审计/模型配置/管理端仅管理员可访问，普通成员无法读取；默认只绑`127.0.0.1`，远程模式再加服务器访问口令+HTTPS隧道。仍建议只在可信设备使用；APK为debug签名自用壳，公开固定域名需HTTPS与正式签名。
 6. **下一步优先级**：
    - ① 你在本机按BROKER_QMT清单验证真实QMT连接/同步/小仓限价/撤单/成交对账；
    - ② 验证通过后实现QMT自动执行器（单日亏损熔断、最大发单次数、人工暂停、幂等/回报对账）；
