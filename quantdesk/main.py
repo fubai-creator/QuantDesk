@@ -1,0 +1,975 @@
+"""FastAPI server for QuantDesk V3.0 — A-share + exchange-fund research terminal, streaming AI and real QMT broker gateway."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import json
+import os
+import socket
+import hmac
+from pathlib import Path
+from contextlib import asynccontextmanager
+from typing import Any, Literal
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from starlette.middleware.gzip import GZipMiddleware
+
+from . import __version__
+from . import accounts as acct
+from . import broker_qmt as qmt
+from . import broker_service
+from . import conditional_orders
+from . import db as db_module
+from . import simulation as sim_engine
+from . import review as review_engine
+from . import strategy_lab
+from .accounts import ORDER_STATUS_LABEL, SIDE_LABEL, SOURCE_LABEL
+from .automation import get_autotrader
+from .config import DATA_DIR, DEFAULT_SETTINGS, DISCLAIMER, DEEP_LABELS, DEEP_WEIGHTS, WEB_DIR
+from .llm import LLMError, llm_status, update_llm_config
+from .market import is_trading_time, iso_now, market_status
+from .service import QuantServiceError, clean_settings, get_service, load_settings, save_settings
+
+LOG = logging.getLogger("quantdesk.api")
+_log_handlers: list[logging.Handler] = [logging.StreamHandler()]
+if os.environ.get("QUANTDESK_LOG_FILE"):
+    try:
+        _lp = Path(os.environ["QUANTDESK_LOG_FILE"])
+        _lp.parent.mkdir(parents=True, exist_ok=True)
+        _log_handlers.append(logging.FileHandler(_lp, encoding="utf-8"))
+    except OSError:
+        pass
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s", handlers=_log_handlers)
+
+
+def _bg_worker(stop_event: threading.Event) -> None:
+    service = get_service()
+    if service.cache is None:
+        try:
+            service.refresh(force=True)
+        except Exception:  # noqa: BLE001
+            LOG.exception("Initial market snapshot failed; API will retry lazily")
+    while not stop_event.wait(15):
+        if not is_trading_time():
+            continue
+        try:
+            service.refresh(force=False)
+        except Exception:  # noqa: BLE001
+            LOG.exception("Background market refresh failed")
+
+
+def _automation_worker(stop_event: threading.Event) -> None:
+    while not stop_event.wait(8):
+        if not is_trading_time():
+            continue
+        try:
+            result = get_autotrader().run_cycle(force=False)
+            if result.get("accounts"):
+                LOG.info("Auto cycle: %s", result.get("summary"))
+        except Exception:  # noqa: BLE001
+            LOG.exception("Background automation cycle failed")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    stop_event = threading.Event()
+    market_worker = threading.Thread(target=_bg_worker, args=(stop_event,), name="quantdesk-market-poller", daemon=True)
+    auto_worker = threading.Thread(target=_automation_worker, args=(stop_event,), name="quantdesk-automation", daemon=True)
+    market_worker.start()
+    auto_worker.start()
+    try:
+        yield
+    finally:
+        stop_event.set()
+        market_worker.join(timeout=2)
+        auto_worker.join(timeout=1)
+
+
+app = FastAPI(title="量策 QuantDesk", version=__version__, lifespan=lifespan)
+
+
+def _required_access_token() -> str:
+    """Optional shared secret. When set (tunnel / public deployment), every /api/* call must present it."""
+
+    return os.environ.get("QUANTDESK_ACCESS_TOKEN", "").strip()
+
+
+@app.middleware("http")
+async def _access_guard(request: Request, call_next):
+    token = _required_access_token()
+    if token and request.url.path.startswith("/api/") and request.method != "OPTIONS":
+        auth = request.headers.get("authorization", "").strip()
+        supplied = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("x-quantdesk-token", "").strip()
+        if not supplied or not hmac.compare_digest(supplied, token):
+            return JSONResponse({"detail": "需要访问口令：请在“服务器连接”里填写电脑端显示的访问口令。"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
+    return await call_next(request)
+
+
+# Packaged mobile shell (Capacitor Android/iOS WebView) loads bundled assets from localhost
+# and calls the PC backend over LAN. Restrict CORS to local shell origins only.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"^(https?://localhost(:\d+)?|capacitor://localhost|ionic://localhost|https?://127\.0\.0\.1(:\d+)?)$",
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-QuantDesk-Token", "Bypass-Tunnel-Reminder"],
+    allow_credentials=False,
+)
+# Public tunnel/mobile links benefit heavily from compressing the multi-megabyte /api/market JSON.
+app.add_middleware(GZipMiddleware, minimum_size=800, compresslevel=5)
+WEB_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/assets", StaticFiles(directory=str(WEB_DIR)), name="assets")
+
+
+# ---------------------------------------------------------------------------
+# Request models
+# ---------------------------------------------------------------------------
+class SettingsRequest(BaseModel):
+    capital: float = Field(ge=1_000, le=1_000_000_000)
+    max_position_pct: float = Field(ge=5, le=100)
+    max_positions: int = Field(ge=1, le=10)
+    risk_per_trade_pct: float = Field(ge=0.1, le=5)
+    reward_risk_ratio: float = Field(ge=1, le=5)
+    min_score: float = Field(ge=40, le=100)
+
+
+class AIRequest(BaseModel):
+    question: str = Field("", max_length=2000)
+
+
+class AIChatRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=1500)
+    conversation_id: str | None = Field(None, max_length=80)
+
+
+class AIConversationCreateRequest(BaseModel):
+    title: str | None = Field(None, max_length=60)
+
+
+class AIConversationUpdateRequest(BaseModel):
+    title: str | None = Field(None, max_length=60)
+    pinned: bool | None = None
+
+
+class LLMConfigRequest(BaseModel):
+    provider: Literal["dsh_account", "openai_compatible"]
+    model: str = Field(..., min_length=1, max_length=120)
+    base_url: str = Field("", max_length=500)
+    api_key: str | None = Field(None, max_length=500)
+
+
+class CreateAccountRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=30)
+    account_type: Literal["qmt_real", "manual_live"]
+    initial_cash: float = Field(0, ge=0, le=1_000_000_000)
+    broker: str = Field("", max_length=40)
+    account_no: str = Field("", max_length=40)
+    qmt_path: str = Field("", max_length=500)
+    qmt_account_type: Literal["STOCK", "CREDIT"] = "STOCK"
+    session_id: int | None = None
+
+
+class AutomationRuleRequest(BaseModel):
+    enabled: bool = False
+    allow_risk_off: bool = False
+    max_new_positions: int = Field(2, ge=1, le=10)
+    max_position_pct: float = Field(25.0, ge=5, le=100)
+    risk_pct: float = Field(1.0, ge=0.1, le=5)
+    tp_mode: Literal["half", "all"] = "half"
+    trail_pct: float = Field(5.0, ge=1, le=20)
+
+
+class OrderRequest(BaseModel):
+    symbol: str = Field(..., min_length=6, max_length=12)
+    side: Literal["buy", "sell"]
+    shares: int = Field(..., gt=0, le=10_000_000)
+    price: float | None = Field(None, gt=0, le=1_000_000)
+    order_type: Literal["LIMIT", "MARKET"] = "LIMIT"
+    note: str = Field("", max_length=300)
+
+
+class ConfirmFillRequest(BaseModel):
+    fill_price: float | None = Field(None, gt=0, le=1_000_000)
+    fill_shares: int | None = Field(None, gt=0, le=10_000_000)
+    note: str = Field("", max_length=300)
+
+
+class CancelOrderRequest(BaseModel):
+    reason: str = Field("用户在账户中心撤单/作废", max_length=200)
+
+
+class ResetAccountRequest(BaseModel):
+    cash: float | None = Field(None, ge=1_000, le=1_000_000_000)
+
+
+class AutomationRunRequest(BaseModel):
+    account_id: str | None = None
+    force: bool = False
+
+
+class ConditionalStatusRequest(BaseModel):
+    status: Literal["draft", "armed", "triggered", "canceled", "expired"]
+    broker: str | None = Field(None, max_length=60)
+    broker_ref: str | None = Field(None, max_length=80)
+    note: str | None = Field(None, max_length=300)
+
+
+class ConditionalGenerateRequest(BaseModel):
+    force: bool = True
+
+
+class StrategyBacktestRequest(BaseModel):
+    strategy_id: str | None = Field(None, max_length=80)
+
+
+class SimCreateRequest(BaseModel):
+    strategy_id: str = Field(..., min_length=2, max_length=80)
+    name: str | None = Field(None, max_length=80)
+    initial_cash: float = Field(100000.0, ge=10000, le=10000000)
+    max_positions: int = Field(5, ge=1, le=10)
+    position_pct: float = Field(0.20, ge=0.05, le=0.5)
+
+
+class SimRunRequest(BaseModel):
+    force: bool = False
+
+
+class DefenseModeRequest(BaseModel):
+    mode: Literal["normal", "half", "paused"]
+    reason: str = Field("", max_length=300)
+
+
+class ReviewRunRequest(BaseModel):
+    account_id: str | None = Field(None, max_length=80)
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+def _normalize_symbol(raw: str) -> str:
+    s = str(raw).strip().lower()
+    if len(s) == 6 and s.isdigit():
+        if s.startswith(("6", "5")):
+            return "sh" + s
+        if s.startswith(("0", "3", "1")):
+            return "sz" + s
+    if len(s) == 8 and s[:2] in {"sh", "sz"} and s[2:].isdigit():
+        return s
+    raise HTTPException(status_code=400, detail="请输入沪深交易所 6 位代码：A股如 000088/603383/688256，场内基金如 510300/159915/161725。北交所、B股、港股通、可转债不在当前范围。")
+
+
+def _payload() -> dict[str, Any]:
+    try:
+        return get_service().build_market_payload(load_settings())
+    except QuantServiceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+def _prices() -> dict[str, float]:
+    cache = get_service().cache or {}
+    return {x["symbol"]: float(x["price"]) for x in cache.get("universe", []) if x.get("price") is not None}
+
+
+def _universe_row(symbol: str) -> dict[str, Any]:
+    cache = get_service().cache or {}
+    row = next((x for x in cache.get("universe", []) if x["symbol"] == symbol), None)
+    if row is None:
+        # If no cache exists, fetch lazily and retry once.
+        get_service().ensure_cache()
+        cache = get_service().cache or {}
+        row = next((x for x in cache.get("universe", []) if x["symbol"] == symbol), None)
+    if row is None:
+        raise HTTPException(status_code=404, detail="该证券不在当前沪深A股/场内基金快照中。当前范围仅含上交所、深交所人民币交易的A股与ETF/LOF/REITs/封闭基金；不含北交所、B股、港股通、可转债。")
+    return row
+
+
+def _accounts() -> list[dict[str, Any]]:
+    return acct.list_accounts(_prices(), full=True)
+
+
+def _account_or_404(account_id: str) -> dict[str, Any]:
+    try:
+        return acct.get_account(account_id, _prices())
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="账户不存在") from exc
+
+
+def _map_action(fn):
+    try:
+        return fn()
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Terminal basics
+# ---------------------------------------------------------------------------
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    return FileResponse(WEB_DIR / "index.html", media_type="text/html; charset=utf-8")
+
+
+@app.get("/api/health")
+def health() -> dict[str, Any]:
+    service = get_service()
+    cache = service.cache
+    try:
+        accounts = _accounts()
+    except Exception:  # noqa: BLE001
+        accounts = []
+    try:
+        db_stat = db_module.db_stats()
+        audit_chain = db_module.verify_audit_chain()
+    except Exception as exc:  # noqa: BLE001
+        db_stat, audit_chain = {"error": str(exc)}, {"ok": False}
+    return {
+        "ok": True,
+        "version": __version__,
+        "market_loaded": cache is not None,
+        "market_fetched_at": cache.get("meta", {}).get("fetched_at") if cache else None,
+        "universe_count": cache.get("meta", {}).get("universe_count") if cache else None,
+        "eligible_count": cache.get("meta", {}).get("eligible_count") if cache else None,
+        "advanced_count": len(cache.get("advanced", [])) if cache else 0,
+        "deep_enriched": sum(1 for x in (cache.get("advanced", []) if cache else []) if x.get("deep")),
+        "market_status": market_status(),
+        "accounts_count": len(accounts),
+        "db": {"schema": db_stat.get("schema_version"), "counts": db_stat.get("counts"), "audit_chain": audit_chain},
+        "mode": "A-share + exchange-fund research; real QMT broker gateway (requires authorized terminal) + manual live ledger; no simulated default account",
+        "stock_count": cache.get("meta", {}).get("stock_count") if cache else None,
+        "fund_count": cache.get("meta", {}).get("fund_count") if cache else None,
+        "fund_enriched": len(cache.get("fund_advanced", [])) if cache else 0,
+        "qmt": qmt.qmt_runtime_status(),
+        "real_broker_connected": any((a.get("broker_sync") or {}).get("connected") for a in accounts),
+    }
+
+
+@app.get("/api/network")
+def network_info() -> dict[str, Any]:
+    """Connection hints for mobile: LAN plus optional public tunnel URL and auth requirement."""
+
+    port = int(os.environ.get("QUANTDESK_PORT") or 8765)
+    bind_host = os.environ.get("QUANTDESK_BIND_HOST") or "127.0.0.1"
+    lan_enabled = bind_host in {"0.0.0.0", "::", ""}
+    ips: set[str] = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            ips.add(ip)
+    except OSError:
+        pass
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.4)
+        s.connect(("8.8.8.8", 80))
+        ips.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    valid = sorted(ip for ip in ips if ip and not ip.startswith(("127.", "169.254.", "0.")))
+    preferred = [ip for ip in valid if ip.startswith(("192.168.", "10."))] + [ip for ip in valid if not ip.startswith(("192.168.", "10."))]
+    port_part = "" if port == 80 else f":{port}"
+    lan_urls = [f"http://{ip}{port_part}" for ip in preferred]
+    public_url = os.environ.get("QUANTDESK_PUBLIC_URL", "").strip()
+    if not public_url:
+        try:
+            p = DATA_DIR / "remote_url.txt"
+            if p.exists():
+                public_url = p.read_text(encoding="utf-8").strip().splitlines()[0].strip()
+        except OSError:
+            public_url = ""
+    auth_required = bool(_required_access_token())
+    if public_url:
+        public_url = public_url.rstrip("/")
+    notice = "公网远程模式已开启：手机用任意网络填入公网HTTPS地址 + 访问口令。" if public_url else ("局域网模式已开启：手机与电脑同一Wi-Fi，在手机App输入上方地址。" if lan_enabled else "当前仅本机监听(127.0.0.1)。手机接入请用 QuantDesk.exe --lan / --tunnel 或对应启动脚本。")
+    if auth_required:
+        notice += " 已启用访问口令保护。"
+    return {
+        "bind_host": bind_host, "port": port, "lan_enabled": lan_enabled, "local_url": f"http://127.0.0.1{port_part}",
+        "lan_urls": lan_urls, "public_url": public_url or None, "auth_required": auth_required,
+        "tunnel": "cloudflare_quick_tunnel" if public_url and "trycloudflare.com" in public_url else ("public_url" if public_url else None),
+        "notice": notice,
+    }
+
+
+@app.get("/api/market")
+def market() -> JSONResponse:
+    return JSONResponse(_payload(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/refresh")
+def refresh_market() -> JSONResponse:
+    service = get_service()
+    try:
+        service.refresh(force=True)
+    except Exception as exc:  # noqa: BLE001
+        if service.cache is None:
+            raise HTTPException(status_code=503, detail=f"全市场刷新失败：{exc}") from exc
+    payload = _payload()
+    if service.last_error:
+        payload["warning"] = f"刷新异常，仍展示上次快照：{service.last_error}"
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/settings")
+def save_strategy_settings(request: SettingsRequest) -> JSONResponse:
+    try:
+        clean = clean_settings(request.model_dump())
+        save_settings(clean)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse(_payload(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/settings/reset")
+def reset_strategy_settings() -> JSONResponse:
+    save_settings(DEFAULT_SETTINGS)
+    return JSONResponse(_payload(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/db/stats")
+def db_stats() -> dict[str, Any]:
+    return {**db_module.db_stats(), "audit_chain": db_module.verify_audit_chain()}
+
+
+# ---------------------------------------------------------------------------
+# Stock detail + AI
+# ---------------------------------------------------------------------------
+@app.get("/api/stock/{symbol}")
+def stock_detail(symbol: str) -> JSONResponse:
+    try:
+        detail = get_service().get_stock_detail(_normalize_symbol(symbol), load_settings())
+        return JSONResponse(detail, headers={"Cache-Control": "no-store"})
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except QuantServiceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.post("/api/ai/analyze")
+def ai_market_analysis(request: AIRequest) -> JSONResponse:
+    service = get_service()
+    try:
+        service.ensure_cache()
+        record = service.analyze_market(load_settings(), question=request.question)
+        return JSONResponse(record, headers={"Cache-Control": "no-store"})
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except QuantServiceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.post("/api/stock/{symbol}/ai")
+def ai_stock_analysis(symbol: str, request: AIRequest) -> JSONResponse:
+    try:
+        record = get_service().analyze_stock(_normalize_symbol(symbol), load_settings(), question=request.question)
+        return JSONResponse(record, headers={"Cache-Control": "no-store"})
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except QuantServiceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/api/ai/latest")
+def ai_latest() -> JSONResponse:
+    return JSONResponse({"ai": get_service().get_ai_latest()}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/ai/conversation")
+def ai_conversation(conversation_id: str | None = None) -> JSONResponse:
+    try:
+        return JSONResponse(get_service().get_ai_conversation(conversation_id), headers={"Cache-Control": "no-store"})
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except QuantServiceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/api/ai/conversations")
+def ai_conversations_list() -> JSONResponse:
+    """All saved conversations (for multi-chat history / keep / delete)."""
+
+    return JSONResponse({"conversations": get_service().list_ai_conversations()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/ai/conversations")
+def ai_conversations_create(request: AIConversationCreateRequest | None = None) -> JSONResponse:
+    try:
+        data = get_service().create_ai_conversation(request.title if request else None)
+        return JSONResponse({"ok": True, "data": data, "conversation": data["conversation"], "messages": data["messages"], "conversations": get_service().list_ai_conversations()})
+    except Exception as exc:  # noqa: BLE001
+        LOG.exception("Create AI conversation failed")
+        raise HTTPException(status_code=500, detail=f"新建对话失败：{exc}") from exc
+
+
+@app.patch("/api/ai/conversations/{conversation_id}")
+def ai_conversations_update(conversation_id: str, request: AIConversationUpdateRequest) -> JSONResponse:
+    try:
+        data = get_service().update_ai_conversation(conversation_id, title=request.title, pinned=request.pinned)
+        return JSONResponse({"ok": True, "data": data, "conversation": data["conversation"], "conversations": get_service().list_ai_conversations()})
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except Exception as exc:  # noqa: BLE001
+        LOG.exception("Update AI conversation failed")
+        raise HTTPException(status_code=500, detail=f"更新对话失败：{exc}") from exc
+
+
+@app.delete("/api/ai/conversations/{conversation_id}")
+def ai_conversations_delete(conversation_id: str) -> JSONResponse:
+    try:
+        return JSONResponse({"ok": True, **get_service().delete_ai_conversation(conversation_id)})
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except Exception as exc:  # noqa: BLE001
+        LOG.exception("Delete AI conversation failed")
+        raise HTTPException(status_code=500, detail=f"删除对话失败：{exc}") from exc
+
+
+@app.post("/api/ai/chat")
+def ai_chat(request: AIChatRequest):
+    """SSE streaming follow-up chat with persistent SQLite conversation memory."""
+
+    service = get_service()
+
+    def event_stream():
+        try:
+            for ev in service.stream_ai_chat(request.question, request.conversation_id, load_settings()):
+                yield "data: " + json.dumps(ev, ensure_ascii=False, default=str) + "\n\n"
+        except LLMError as exc:
+            yield "data: " + json.dumps({"type": "error", "message": str(exc)}, ensure_ascii=False) + "\n\n"
+        except Exception as exc:  # noqa: BLE001
+            LOG.exception("AI chat stream failed")
+            yield "data: " + json.dumps({"type": "error", "message": f"AI追问失败：{type(exc).__name__}: {str(exc)[:260]}"}, ensure_ascii=False) + "\n\n"
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "Connection": "keep-alive"})
+
+
+@app.get("/api/llm")
+def llm_get() -> dict[str, Any]:
+    return llm_status()
+
+
+@app.post("/api/llm/config")
+def llm_config(request: LLMConfigRequest) -> JSONResponse:
+    try:
+        payload: dict[str, Any] = request.model_dump(exclude_none=True)
+        status = update_llm_config(payload)
+        return JSONResponse({"ok": True, "llm": status})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/llm/test")
+def llm_test() -> JSONResponse:
+    from .llm import call_llm
+
+    try:
+        result = call_llm(
+            system="你是连接测试助手，只输出JSON，不要输出其他任何文字。",
+            user='请只返回 {"ok": true, "message": "模型连接正常"}。',
+            max_tokens=200,
+        )
+        return JSONResponse({"ok": True, "result": result["text"][:500], "model": result["model_display"], "elapsed_seconds": result["elapsed_seconds"]})
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Accounts / broker capability registry
+# ---------------------------------------------------------------------------
+@app.get("/api/conditional")
+def conditional_workspace(group_id: str | None = None) -> JSONResponse:
+    payload = _payload()
+    try:
+        data = conditional_orders.workspace(payload, group_id)
+        return JSONResponse(_json_accounts(data), headers={"Cache-Control": "no-store"})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/conditional/generate")
+def conditional_generate(request: ConditionalGenerateRequest) -> JSONResponse:
+    payload = _payload()
+    try:
+        conditional_orders.ensure_package(payload, force=request.force)
+        data = conditional_orders.workspace(payload)
+        return JSONResponse(_json_accounts({**data, "message": "已按最新快照与当前策略参数生成券商条件单填写清单；请在券商App中手动设置并回填本地状态。", "audit_chain": db_module.verify_audit_chain()}))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/conditional/legs/{leg_id}/status")
+def conditional_leg_status(leg_id: str, request: ConditionalStatusRequest) -> JSONResponse:
+    try:
+        conditional_orders.update_leg_status(leg_id, status=request.status, broker=request.broker, broker_ref=request.broker_ref, note=request.note)
+        payload = _payload()
+        data = conditional_orders.workspace(payload)
+        return JSONResponse(_json_accounts({**data, "message": f"本地状态已更新为「{conditional_orders.STATUS_LABEL[request.status]}」；仅记录本地跟踪，不会改变券商端条件单。", "audit_chain": db_module.verify_audit_chain()}))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/conditional/export")
+def conditional_export(group_id: str | None = None, format: str = "txt") -> Response:
+    fmt = "csv" if str(format).lower() == "csv" else "txt"
+    try:
+        text, media, filename = conditional_orders.export_group(_payload(), group_id=group_id, fmt=fmt)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    from urllib.parse import quote
+
+    return Response(content=text, media_type=media, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}", "Cache-Control": "no-store"})
+
+
+def _brokers() -> list[dict[str, Any]]:
+    rt = qmt.qmt_runtime_status()
+    return [
+        {
+            "id": "qmt_real", "name": "QMT / miniQMT 官方柜台 · 真实券商账户", "status": "available" if rt["installed"] else "missing",
+            "badge": "实盘直连 · xtquant " + str(rt.get("version") or "未安装"), "can_trade": True, "can_auto": "qmt_live",
+            "description": "通过券商官方授权的 xtquant/QMT 终端读取真实资产、持仓、委托、成交并写入 SQLite；真实限价委托/撤单直达 QMT，不会把未成交当成交。需券商开通、官方QMT/miniQMT已启动登录并填写 userdata_mini 路径。",
+            "runtime": rt,
+        },
+        {
+            "id": "manual_live", "name": "真实券商 · 人工确认账本（无QMT权限时）", "status": "available",
+            "badge": "真实成交回填 · 官方App手动下单", "can_trade": True, "can_auto": "pending_manual",
+            "description": "不模拟交易：仅登记真实券商账户的已实现成交/持仓账本；你在券商官方App真实成交后回填价格、股数、部分成交，写入 SQLite。不读取密码、不操控App。适合尚未获批QMT权限的账户。",
+        },
+    ]
+
+
+def _accounts_response() -> dict[str, Any]:
+    accounts = _accounts()
+    stats = db_module.db_stats()
+    brokers = _brokers()
+    return _json_accounts({"accounts": accounts, "brokers": brokers, "qmt_runtime": qmt.qmt_runtime_status(), "audit_chain": db_module.verify_audit_chain(), "db": {"path": "data/quant/quantdesk.db", "counts": stats["counts"], "engine": "SQLite WAL", "schema_version": stats["schema_version"]}, "real_broker_connected": any(a.get("broker_sync", {}).get("connected") for a in accounts), "paper_enabled": False})
+
+
+def _json_accounts(payload: dict[str, Any]) -> dict[str, Any]:
+    # Accounts contain only JSON-native types; use the same encoder as JSONResponse.
+    import json
+
+    return json.loads(json.dumps(payload, ensure_ascii=False, default=str))
+
+
+@app.get("/api/accounts")
+def accounts_list() -> JSONResponse:
+    return JSONResponse(_accounts_response(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/accounts")
+def account_create(request: CreateAccountRequest) -> JSONResponse:
+    data = _map_action(lambda: acct.create_account(request.model_dump()))
+    msg = "QMT 实盘账户已登记；请点击“同步券商”连接官方终端并拉取真实资产/持仓。" if request.account_type == "qmt_real" else "真实券商人工账本已创建；请用券商官方App真实成交后回填，不要录入虚构成交。"
+    return JSONResponse({"account": data, "accounts": _accounts(), "message": msg})
+
+
+@app.get("/api/accounts/{account_id}")
+def account_detail(account_id: str) -> JSONResponse:
+    data = _map_action(lambda: _account_or_404(account_id))
+    return JSONResponse({"account": data})
+
+
+@app.post("/api/accounts/{account_id}/reset")
+def account_reset(account_id: str, request: ResetAccountRequest) -> JSONResponse:
+    data = _map_action(lambda: acct.reset_paper_account(account_id, request.cash))
+    return JSONResponse({"account": data, "accounts": _accounts(), "message": "模拟账户已重置，自动规则已关闭。"})
+
+
+@app.post("/api/accounts/{account_id}/sync")
+def account_sync(account_id: str) -> JSONResponse:
+    try:
+        res = broker_service.sync_qmt_account(account_id)
+        return JSONResponse({"ok": True, "result": res, "account": res["account"], "accounts": _accounts(), "message": f"已同步 QMT 真实资产/持仓/委托/成交：{res['counts']}。数据已写入 SQLite。", "audit_chain": db_module.verify_audit_chain()})
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except ValueError as exc:
+        # Return updated connection diagnostics along with the failure reason.
+        acc = None
+        try:
+            acc = _account_or_404(account_id)
+        except HTTPException:
+            pass
+        raise HTTPException(status_code=400, detail={"message": str(exc), "account": acc})
+
+
+@app.post("/api/accounts/{account_id}/automation")
+def account_automation(account_id: str, request: AutomationRuleRequest) -> JSONResponse:
+    data = _map_action(lambda: acct.update_automation(account_id, request.model_dump()))
+    return JSONResponse({"account": data, "accounts": _accounts(), "message": data["automation"]["last_message"]})
+
+
+@app.post("/api/accounts/{account_id}/orders")
+def account_order(account_id: str, request: OrderRequest) -> JSONResponse:
+    symbol = _normalize_symbol(request.symbol)
+    row = _universe_row(symbol)
+    _account_or_404(account_id)
+    side = request.side
+    if side == "buy":
+        reason = str(row.get("reason") or "")
+        if any(k in reason for k in ["停牌", "ST", "新股", "涨停", "跌停"]):
+            raise HTTPException(status_code=400, detail=f"风控拒绝买入：该标的当前状态为「{reason}」。")
+    price = request.price if request.price is not None else row.get("price")
+    if price is None:
+        raise HTTPException(status_code=400, detail="未取得最新价，请填写委托价")
+    mode = get_account_mode(account_id)
+    if mode == "qmt_real":
+        res = _map_action(lambda: broker_service.submit_qmt_order(account_id, symbol=symbol, name=str(row["name"]), side=side, shares=request.shares, price=float(price), order_type=request.order_type, source="manual", reason=request.note or "手动实盘委托"))
+        return JSONResponse({"order_id": res["order_id"], "broker_order_id": res.get("broker_order_id"), "status": res["status"], "result": {"broker_submitted": True}, "account": _account_or_404(account_id), "accounts": _accounts(), "message": "QMT 实盘委托已提交至券商；已自动同步委托状态。真实成交以券商回报为准，未成交不会记为持仓。"})
+    if mode != "manual_live":
+        raise HTTPException(status_code=400, detail="模拟账户入口已停用；请连接真实券商 QMT 或使用真实人工确认账本。")
+    res = _map_action(lambda: acct.place_order(account_id, symbol=symbol, name=str(row["name"]), side=side, shares=request.shares, price=float(price), order_type=request.order_type, source="manual", reason=request.note))
+    msg = "已生成实盘人工待办单；请在券商官方 App 真实提交并成交后回到此处回填。"
+    return JSONResponse({"order_id": res["order_id"], "status": res["status"], "result": res["result"], "account": _account_or_404(account_id), "accounts": _accounts(), "message": msg})
+
+
+def get_account_mode(account_id: str) -> str:
+    return str(_account_or_404(account_id)["account_type"])
+
+
+@app.post("/api/orders/{order_id}/confirm")
+def order_confirm(order_id: str, request: ConfirmFillRequest) -> JSONResponse:
+    res = _map_action(lambda: acct.confirm_manual_fill(order_id, fill_price=request.fill_price, fill_shares=request.fill_shares, note=request.note))
+    return JSONResponse({"order_id": res["order_id"], "status": res["status"], "result": res["result"], "account": res["account"], "accounts": _accounts(), "message": "已按你在券商官方 App 的真实成交回填，实盘人工账本与 SQLite 已更新。"})
+
+
+@app.post("/api/orders/{order_id}/cancel")
+def order_cancel(order_id: str, request: CancelOrderRequest) -> JSONResponse:
+    with db_module.read_conn() as conn:
+        orow = conn.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
+    if not orow:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    mode = get_account_mode(orow["account_id"])
+    if mode == "qmt_real":
+        res = _map_action(lambda: broker_service.cancel_qmt_order(order_id, request.reason))
+        return JSONResponse({"order_id": order_id, "status": "cancel_requested", "account": res["account"], "accounts": _accounts(), "message": "已向 QMT 发送撤单请求并同步券商状态；最终是否撤单成功以券商回报为准。"})
+    res = _map_action(lambda: acct.cancel_order(order_id, request.reason))
+    return JSONResponse({"order_id": res["order_id"], "status": res["status"], "account": res["account"], "accounts": _accounts(), "message": "真实人工待办订单已作废；若已在券商App提交，请到官方App撤单并以券商回报为准。"})
+
+
+@app.get("/api/audit")
+def audit_logs(account_id: str | None = None, limit: int = 80) -> JSONResponse:
+    limit = max(1, min(int(limit), 300))
+    return JSONResponse({"logs": db_module.list_audit(account_id, limit), "chain": db_module.verify_audit_chain()})
+
+
+@app.post("/api/automation/run")
+def automation_run(request: AutomationRunRequest) -> JSONResponse:
+    try:
+        result = get_autotrader().run_cycle(request.account_id, force=request.force)
+        accounts = _accounts()
+        return JSONResponse({"result": result, "accounts": accounts, "audit_chain": db_module.verify_audit_chain()})
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except QuantServiceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        LOG.exception("Manual automation run failed")
+        raise HTTPException(status_code=500, detail=f"自动交易演练失败：{exc}") from exc
+
+
+@app.get("/api/automation/status")
+def automation_status() -> dict[str, Any]:
+    trader = get_autotrader()
+    return {"last_cycle": trader.last_cycle, "trading_now": is_trading_time(), "time": iso_now()}
+
+
+# ---------------------------------------------------------------------------
+# V3.2 Strategy lab (同花顺-style indicator rules + honest backtests)
+# ---------------------------------------------------------------------------
+def _report_summary(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": payload.get("id"), "name": payload.get("name"), "group": payload.get("group"),
+        "source": payload.get("source", ""), "buy_cn": payload.get("buy_cn", ""), "sell_cn": payload.get("sell_cn", ""),
+        "ths_buy": payload.get("ths_buy", payload.get("buy_cn", "")), "ths_sell": payload.get("ths_sell", payload.get("sell_cn", "")),
+        "display_rule": payload.get("display_rule", ""), "definition": payload.get("definition", ""),
+        "thesis": payload.get("thesis", ""), "flow_required": payload.get("flow_required", False),
+        "stop_loss_pct": payload.get("stop_loss_pct"), "trail_stop_pct": payload.get("trail_stop_pct"),
+        "generated_at": payload.get("generated_at"),
+        "windows": {k: (payload.get(k) or {}).get("metrics", {}) for k in ("full", "train", "oos")},
+        "validated": payload.get("group") == "improved" and not payload.get("flow_required", False),
+    }
+
+
+def _strategy_index() -> list[dict[str, Any]]:
+    catalog = strategy_lab.public_catalog()
+    with db_module.read_conn() as conn:
+        rows = {r["strategy_id"]: dict(r) for r in conn.execute("SELECT * FROM strategy_reports").fetchall()}
+    out = []
+    for c in catalog:
+        r = rows.get(c["id"])
+        if r:
+            try:
+                out.append(_report_summary({**c, **json.loads(r["payload_json"])}))
+                continue
+            except Exception:
+                pass
+        out.append({**c, "generated_at": None, "windows": None, "validated": False})
+    return out
+
+
+@app.get("/api/strategies")
+def strategies_get() -> JSONResponse:
+    try:
+        uni = strategy_lab.load_universe()
+    except Exception:
+        uni = {"items": [], "method": "", "as_of": None}
+    return JSONResponse({
+        "strategies": _strategy_index(),
+        "universe": {"count": len(uni.get("items", [])), "method": uni.get("method", ""), "as_of": uni.get("as_of")},
+        "windows": {"full": [strategy_lab.FULL_START, strategy_lab.OOS_END], "train": [strategy_lab.TRAIN_START, strategy_lab.TRAIN_END], "oos": [strategy_lab.OOS_START, strategy_lab.OOS_END]},
+        "conventions": "信号T日收盘生成，T+1开盘成交；最多5只、每只约20%前收权益；100股整数倍；佣金0.03%(最低5元)、卖出印花税0.05%、滑点0.07%；涨跌停开盘不可成交；不含杠杆/做空/盘中择时。基准=同一股票池等权每日再平衡。",
+        "disclaimer": "回测为历史仿真，存在时点选择/幸存者偏差、参数选择与交易成本近似，不预示未来收益；样本外也用于了候选筛选，不构成完全盲测。真实前瞻验证以模拟盘为准。",
+        "research_doc": "docs/STRATEGY_RESEARCH.md",
+    })
+
+
+@app.post("/api/strategies/backtest")
+def strategies_backtest(request: StrategyBacktestRequest) -> JSONResponse:
+    ids = [request.strategy_id] if request.strategy_id else [s["id"] for s in strategy_lab.STRATEGIES]
+    for sid in ids:
+        if sid not in strategy_lab.STRATEGY_BY_ID:
+            raise HTTPException(status_code=404, detail=f"未知策略: {sid}")
+    try:
+        stocks = strategy_lab.load_features()["stocks"]
+        now = iso_now()
+        updated = []
+        with db_module.write_conn() as conn:
+            for sid in ids:
+                payload = strategy_lab.evaluate_windows(strategy_lab.STRATEGY_BY_ID[sid], stocks)
+                # Keep report size reasonable: drop raw events and keep equity/trades/open positions.
+                for w in ("full", "train", "oos"):
+                    payload[w].pop("events", None)
+                conn.execute("INSERT OR REPLACE INTO strategy_reports(strategy_id,name,group_name,payload_json,updated_at) VALUES (?,?,?,?,?)", (sid, payload["name"], payload["group"], json.dumps(payload, ensure_ascii=False), now))
+                updated.append({**_report_summary(payload), "windows": {k: payload[k]["metrics"] for k in ("full", "train", "oos")}})
+        return JSONResponse({"ok": True, "updated": updated, "strategies": _strategy_index(), "message": f"已完成{len(updated)}个策略的广泛样本回测/样本外检验并入库。"})
+    except Exception as exc:  # noqa: BLE001
+        LOG.exception("Strategy backtest failed")
+        raise HTTPException(status_code=500, detail=f"回测失败：{exc}") from exc
+
+
+@app.get("/api/strategies/{strategy_id}")
+def strategy_get(strategy_id: str) -> JSONResponse:
+    with db_module.read_conn() as conn:
+        row = conn.execute("SELECT * FROM strategy_reports WHERE strategy_id=?", (strategy_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="该策略尚未运行回测，请先 POST /api/strategies/backtest")
+    payload = json.loads(row["payload_json"])
+    payload["updated_at"] = row["updated_at"]
+    return JSONResponse(payload)
+
+
+# ---------------------------------------------------------------------------
+# V3.2 Forward paper-trading simulation (virtual money only; no broker/同花顺 login)
+# ---------------------------------------------------------------------------
+@app.get("/api/sim")
+def sim_get() -> JSONResponse:
+    return JSONResponse({
+        "accounts": sim_engine.list_accounts(),
+        "defaults": {"initial_cash": 100000.0, "max_positions": 5, "position_pct": 0.20},
+        "strategies": [s for s in strategy_lab.public_catalog() if s["group"] == "improved"],
+        "disclaimer": sim_engine.SIM_DISCLAIMER,
+        "server_time": iso_now(),
+    })
+
+
+@app.post("/api/sim/accounts")
+def sim_create(request: SimCreateRequest) -> JSONResponse:
+    try:
+        res = sim_engine.create_account(request.strategy_id, request.name, request.initial_cash, params={"max_positions": request.max_positions, "position_pct": request.position_pct})
+        return JSONResponse({"ok": True, "state": res, "accounts": sim_engine.list_accounts(), "message": f"已新开虚拟模拟账户「{res['account']['name']}」，初始资金¥{res['account']['initial_cash']:,.0f}；已按最新已完成交易日收盘生成信号，待下一交易日开盘仿真成交。"})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        LOG.exception("Simulation account creation failed")
+        raise HTTPException(status_code=500, detail=f"开模拟账户失败：{exc}") from exc
+
+
+@app.get("/api/sim/accounts/{account_id}")
+def sim_account_get(account_id: str) -> JSONResponse:
+    try:
+        return JSONResponse(sim_engine.get_account(account_id))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+
+
+@app.post("/api/sim/accounts/{account_id}/run")
+def sim_account_run(account_id: str, request: SimRunRequest | None = None) -> JSONResponse:
+    try:
+        res = sim_engine.run_account(account_id)
+        return JSONResponse({"ok": True, "state": res, "accounts": sim_engine.list_accounts(), "message": f"模拟盘已按最新已完成交易日回放；待成交信号{len(res['pending_orders'])}条，累计成交{len(res['trades'])}笔。仅虚拟资金，不连接券商。"})
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except Exception as exc:  # noqa: BLE001
+        LOG.exception("Simulation run failed")
+        raise HTTPException(status_code=500, detail=f"模拟盘运行失败：{exc}") from exc
+
+
+@app.post("/api/sim/accounts/{account_id}/defense")
+def sim_account_defense(account_id: str, request: DefenseModeRequest) -> JSONResponse:
+    try:
+        state = sim_engine.set_defense_mode(account_id, request.mode, request.reason)
+        label = {"normal": "恢复正常执行", "half": "新开仓减半", "paused": "暂停新开仓"}[request.mode]
+        return JSONResponse({"ok": True, "state": state, "accounts": sim_engine.list_accounts(), "message": f"已切换防守模式：{label}。仅影响后续买入仓位；已有持仓的止损/止盈与卖出不受影响。"})
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        LOG.exception("Set defense mode failed")
+        raise HTTPException(status_code=500, detail=f"设置防守模式失败：{exc}") from exc
+
+
+# ---------------------------------------------------------------------------
+# V3.3 Daily review: actual next-open/close vs signals, live-vs-backtest health, risk throttle
+# ---------------------------------------------------------------------------
+@app.get("/api/review")
+def review_get() -> JSONResponse:
+    try:
+        return JSONResponse(review_engine.latest_review())
+    except Exception as exc:  # noqa: BLE001
+        LOG.exception("Latest review failed")
+        raise HTTPException(status_code=500, detail=f"复盘读取失败：{exc}") from exc
+
+
+@app.post("/api/review/run")
+def review_run(request: ReviewRunRequest | None = None) -> JSONResponse:
+    try:
+        res = review_engine.run_review(request.account_id if request else None, replay=True)
+        msgs = [f"已回放最新交易日（{res['trade_date']}），生成{len(res['accounts'])}个账户复盘"]
+        if res.get("replay_errors"):
+            msgs.append("部分异常：" + "；".join(res["replay_errors"][:2]))
+        return JSONResponse({"ok": True, "review": res, "message": "；".join(msgs) + "。复盘将实际开盘/收盘与信号价对比；防守建议需你点击应用。"})
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
+    except Exception as exc:  # noqa: BLE001
+        LOG.exception("Review run failed")
+        raise HTTPException(status_code=500, detail=f"生成复盘失败：{exc}") from exc
+
+
+# ---------------------------------------------------------------------------
+# Legacy paper aliases (now backed by the SQLite default simulated account)
+# ---------------------------------------------------------------------------
+@app.get("/api/paper")
+def paper_get() -> JSONResponse:
+    raise HTTPException(status_code=410, detail="模拟账户入口已下线；请使用 /api/accounts 连接真实 QMT 券商账户或真实人工确认账本。")
+
+
+def _strategy_overview() -> dict[str, Any]:
+    return {
+        "deep_weights": DEEP_WEIGHTS,
+        "deep_labels": DEEP_LABELS,
+        "disclaimer": DISCLAIMER,
+        "server_time": iso_now(),
+    }
