@@ -1,0 +1,125 @@
+# Changelog
+
+## V3.5.0 — 2026-12-27晚 · 手机安全区 + 底部七项导航 + AI策略中枢合并/多对话
+
+- **手机状态栏安全区**：修复 Android 15+ edge-to-edge 下页面标题与状态栏重叠。`terminal/index.html` viewport 增加 `viewport-fit=cover`；新增 `terminal/v7.css` 定义 `--safe-top/--safe-bottom` 并应用到手机顶栏、底部导航高度与 padding、workspace 底部留白、toast、设置弹窗与抽屉；`mobile/capacitor.config.json` 增加 `"android.adjustMarginsForEdgeToEdge": "auto"`；`styles.xml` 设置深色 `windowBackground/statusBarColor/navigationBarColor` 与 `windowLightStatusBar=false`。390px注入44/34px安全区实测：顶栏padding-top=52px、标题顶边=52px、底栏高92px、workspace底部留白102px。
+- **底部七项核心导航（AI居中）**：修复 `terminal/v4.css` 的 `.native-shell .sidebar{display:none}` 令APK导航整体消失的问题；`v7.css` 对原生壳恢复侧栏并在≤800px固定底部七项：决策终端 / 全市场选股 / 深研因子 / **AI策略中枢** / 交易账户 / 策略模拟 / 设置；AI项正中间（390px中心195）、金色高亮+圆点；新增手机快捷设置弹窗（服务器连接/口令、策略参数、AI模型、刷新、关于）；桌面侧栏同步更名“AI策略中枢/交易账户”。320–800px验证7项标签均单行、不溢出。
+- **AI策略中枢合并为独立核心模块**：移除决策终端重复的 `#aiPanel`，新增 `#aiEntryCard` 入口卡（位于三张市场卡后、多因子机会榜前）；`view-ai` 重构为三栏 `.ai-hub`（对话记录248px / 当前对话 / 数据边界268px，≤1180px数据边界下移，手机单列+对话卡片横滑+正文全文展开）；统一UI命名“AI策略中枢”，移除“AI 策略官”旧标签。
+- **多对话后端（schema v8）**：`ai_conversations` 新增 `pinned INTEGER NOT NULL DEFAULT 0`，`init_db` 自动迁移旧库；`QuantService` 新增 `list_ai_conversations/create_ai_conversation/update_ai_conversation/delete_ai_conversation`；新增 `GET/POST /api/ai/conversations`、`PATCH/DELETE /api/ai/conversations/{id}`；CORS 允许 `PATCH/DELETE`；显式不存在id返回404（不再静默回退最新），流式接口对无效id返回error事件；`pinned`在详情/创建/更新中统一为bool；列表预览去除Markdown符号并截断；旧 `GET /api/ai/conversation` 保持兼容。
+- **多对话前端**：左侧/上方对话卡显示标题、纯文本预览、消息数、时间；支持新建（空对话）、切换、`☆ 保留/★ 已保留`置顶、取消保留、删除（`confirm`确认，永久删除该对话及全部消息）；删除当前对话自动切下一会话或新建；置顶/新建/切换后自动把当前卡片滚入可视区；首条问题自动生成≤32字标题；生成新作战报告另存新对话，不覆盖旧聊天；标题30字截断+tooltip。
+- **测试**：新增 `tests/test_v35_ai_conversations.py`（20项：schema8/旧库迁移、创建、自动标题、预览、流式fake、pin排序、改名、删除级联、不存在id、消息隔离等）；全量 pytest **50 passed**。浏览器端到端：API CRUD/CORS/404、UI新建→切换(5条历史)→保留→取消→删当前→删非当前、最终恢复1对话/5条；390px全部视图docOverflow=0且无JS错误；桌面1440 AI三栏248/822/268px、终端AI入口卡首屏可见。
+- **版本/构建**：EXE与前端 **3.5.0**，APK **3.5.0(versionCode36)**，SQLite schema v8；Service Worker缓存 `quantdesk-shell-v3.5.0`（含`v7.css`）；新增截图`60,62–69`（手机安全区/七项导航、AI多对话、新建、保留置顶、设置弹窗、桌面三栏、桌面入口卡、全页长图、360px）。
+- **GitHub**：新建 `fubai-creator/QuantDesk`（Private，后续可转Public展示）；补齐 `.gitignore`（`data/`、`dist/`、`build/`、`.toolchains/`、手机生成物、APK/EXE、个人截图目录、日志/凭据等）；脱敏文档中的真实口令/公网URL/邮箱/内网IP，移除会泄露内网地址的旧截图引用；提交源码/测试/脚本/文档/移动端工程源文件与展示截图。
+
+## V3.4.0 — 2026-12-27晚 · 手机端适配：多因子卡片分页/搜索/因子排序/AI完整展示/对齐修复
+
+- **多因子机会榜手机端重构**：新增`terminal/v6.css`+`app.js` `screenerCardHtml`/`isMobileScreener`等；≤800px隐藏原947px宽表，改全宽卡片（排名、名称/代码/板块、价格/涨跌幅、综合分/评级、六因子进度条与数值、主力净流入/净占比、成交额、换手、量比、PE、入选/执行状态、未执行原因），点卡片打开详情；桌面1440保持原12列表格。
+- **分页**：手机`SCREENER_MOBILE_SIZE=10`，实战候选28只=3页（10/10/8），`上一页/下一页`+`第x/y页`，翻页回滚榜单顶部；切换tab/搜索/排序重置第1页；桌面保持初始25条+加载更多（实测25→28）。
+- **搜索/排序**：新增工具栏（搜索名称/代码/symbol，清空×；排序字段：综合分、六因子、涨跌幅、主力净流入、成交额、换手率、量比、PE、最新价；降序/升序按钮，默认排序时禁用）；全量过滤/排序后分页，缺失值末尾；实测“盐田”/“000088”各1条、动量降序首卡南凌科技98.6/升序首卡奥普光电81.2、桌面资金流降/升序榜首切换。
+- **手机AI完整展示**：≤800px `.ai-thread`/`.ai-scroll`/`.ai-full-scroll`取消固定高度，改为全文随页面展开（390px实测clientHeight=scrollHeight=3894、消息重叠0）；AI Markdown表格mobile改为`table-layout:fixed;width:100%;min-width:0`+换行（实测宽328/容器330，无横向滚动，三列完整）；桌面保持内部滚动。
+- **对齐/溢出修复**：手机顶部指数条每卡=`calc((100vw-16px)/3)`，实测360/390/412/460/520/800均3个完整等宽卡（第三卡右缘=视口右缘），≤520隐藏走势线，可横滑其余指数；深研因子头部`tiny-muted`允许换行；`-webkit-text-size-adjust:100%`；390px全部视图/策略4标签审计docOverflow=0、无越界元素、无JS错误；桌面1440无溢出。
+- 版本：桌面EXE/前端3.4.0，APK **3.4.0(versionCode35)**；Service Worker缓存`quantdesk-shell-v3.4.0`包含v6.css；无后端数据结构变化（schema v7），策略/影子盘/复盘数据保留。
+- 截图：50手机卡片第1页、51第2页、52搜索、53动量降序、54 AI表格完整、55桌面工具栏、56 460px全页长截图。
+
+## V3.3.1 — 2026-12-27 · 远程启动器锁冲突修复 + LocalTunnel主备用 + APK兼容头
+
+- 修复用户实测 `start-quantdesk-remote.cmd` 报 `Copy-Item 文件 C:\Users\Public\QuantDesk\QuantDesk.exe 正由另一进程使用`：先停旧QuantDesk/cloudflared/SSH/node隧道实例并等待退出，再带重试复制EXE/cloudflared，之后才启动；实测连续第二次启动成功停止旧PID并更新，无锁冲突。
+- 远程隧道链路改为 **Cloudflare Quick Tunnel → LocalTunnel（稳定子域名 `quantdesk-<token前8位>`）→ Serveo SSH** 自动兜底：Cloudflare近期429限流时自动切LocalTunnel；Serveo只能传小响应、会截断 `/api/market`，降为最后兜底。
+- 前端所有API/健康检查增加 `bypass-tunnel-reminder: true`，后端CORS允许 `Bypass-Tunnel-Reminder`；解决LocalTunnel下APK WebView跨域fetch被511拦截。实测本地页面模拟APK跨域（Origin对LocalTunnel公网API）：CORS预检/GET均200带`Access-Control-Allow-Origin`；整页加载约9–12秒、25行候选、0 JS错误、复盘2卡正常；`scripts/verify.py --url <公网> --token <口令>`全部PASS。
+- 手机错误提示改进：`Failed to fetch`时自动弹服务器连接并说明“旧公网地址已失效（重启后地址变化/电脑远程窗口关闭）”，不再只显示NetworkError；初始化网络失败与401均弹口令/地址修复窗口；更新“已启用访问口令保护”帮助文案，去掉旧“无鉴权”误导；`/api/network`可读取当前 `remote_url.txt`/`remote_provider.txt`。
+- APK升级为 **3.3.1 / versionCode34**，覆盖安装即可更新；EXE保持3.3.0但已重新打包（17:30）含CORS头与GZip；当前远程实例可用（真实公网地址以启动窗口/`remote_url.txt`为准，口令 `access_token.txt` 不变；文档中不硬编码地址与口令）。
+
+## V3.3.0 — 2026-12-27 · 公网隧道远程访问 + 访问口令 + 每日复盘/偏差预警/防守模式
+
+### 公网远程（路线A：本机后端+隧道；电脑仍需开机）
+- 下载cloudflared 2026.12.2到`.toolchains/cloudflared/`；新增`start-quantdesk-remote.cmd`与`scripts/start_remote.ps1`：复制最新EXE→带口令启动本机后端→启动Cloudflare Quick Tunnel（固定`--protocol http2`，默认QUIC在本机曾失败）→解析公网`https://*.trycloudflare.com`（排除api.trycloudflare.com文档URL）→验证/打印公网地址+随机访问口令→自动打开带token本机地址→监控并自动重连隧道；退出清理子进程和`remote_url.txt`。手机任意网络服务器连接填公网HTTPS+口令。
+- 访问口令中间件：设置`QUANTDESK_ACCESS_TOKEN`时所有`/api/*`（OPTIONS预检除外）要求`Authorization: Bearer`或`X-QuantDesk-Token`，`hmac.compare_digest`比较，否则401；CORS允许Authorization/X-QuantDesk-Token；静态壳可公开加载。
+- 前端：读取URL `?token=`/localStorage，存后从地址栏移除；`api()`、AI SSE、条件单导出、服务器健康测试统一带口令；服务器对话框新增访问口令输入、公网HTTPS说明；401时自动弹口令输入；`normalizeServerUrl`支持公网HTTPS/HTTP域名默认端口；`/api/network`返回`public_url/auth_required/tunnel`。
+- 实测：本机无口令401/错口令401/正确口令200/静态200/CORS预检200；cloudflared HTTP/2注册成功；外部r.jina.ai访问公网`/api/health`返回本后端401（公网路由+口令保护生效）；本机代理fake-IP无法直连trycloudflare TLS，脚本标注“本机边缘自检失败但隧道已注册”，以手机4G/5G实测为准（无真机条件）。
+### 每日复盘/实际偏差/防守模式（V3.3核心）
+- `quantdesk/review.py`：`POST /api/review/run`先回放最新交易日→生成并持久化每个影子盘复盘；`GET /api/review`最新快照；schema v7新增`review_snapshots`。
+- 信号价vs次日实际开盘/收盘：开盘跳空%（≥3%标记）、次日收盘变动%（买入次日收跌≥2%/卖出次日收涨≥2%标记）、有利变动%、涨跌停未成交、应回放未回放、待下一交易日验证；执行回执与实际成交价对照。
+- 策略健康：当前/最大回撤vs回测最大回撤（75%黄、≥回测MDD或-35%红）、近20日滚动超额vs同池等权基准（-5pp黄/-10pp红）、连续亏损≥4、近期胜率vs回测、市场状态（等权基准vsMA20/MA60、站上均线比例、20日中位涨幅）；触发+健康分+建议+研究层候选调整（不自动改参数）。
+- 防守模式：`POST /api/sim/accounts/{id}/defense`支持normal/half/paused；half新仓预算×0.5；paused跳过新买入并留回执；已有持仓止损/止盈/卖出不变；`params_json`记录模式/原因/时间；界面按钮应用并复盘刷新。当前周日市场risk_on，2账户warming（98/100），主盘6信号待周一验证。
+- 前端“策略模拟”新增“每日复盘/偏差预警”标签：市场状态面板、账户状态/健康分、回撤/滚动超额/连亏、触发卡片、建议与研究候选、偏差表、防守按钮；桌面1440与移动390实测无溢出、口令登录→复盘→切half→恢复normal全流程通过。
+- 新增`tests/test_v33_review_auth.py`2项（401/200/CORS与复盘跳空/涨停跳过/防守paused/half）；总计30项通过；新增`docs/REMOTE_REVIEW.md`，更新README/CLOUD_DEPLOYMENT。
+
+## V3.2.0 — 2026-12-27 · 同花顺指标策略复刻 / 广泛样本回测 / 前瞻影子模拟盘
+
+### 纠偏理解（依据用户10张同花顺截图）
+- 截图是**同花顺AI策略编辑助手/问财策略的指标买卖条件**（VR上穿60、KDJ超买、站上5日均线、ROC超买且获利盘>85%、三天跌幅不到5%、获利盘95%、RSI即将金叉或KDJ J<10、MACD顶背离、WR<15、缩量上涨、主力净流入等），是单票近两年回测，不是固定价格券商条件单，也不是全市场验证。原券商条件单清单保留在交易执行页。
+### 新增：策略实验室（策略模拟）
+- `quantdesk/indicators.py`：MA/MACD(12,26,9)/RSI6,12,14/KDJ(9,3,3)/VR24/ROC12/WR14/CCI14，以及按日换手率+日内三角分布滚动筹码模型估算获利盘（非同等同花顺专有口径）；资金流按新浪四档日期对齐。
+- `quantdesk/strategy_lab.py`：9个截图示例显式化复刻 + 2个改进候选（G双均线趋势、H放量突破+移动止盈）；116只成交额前列非ST A股×520根日K；T日收盘信号→T+1开盘成交、最多5只/每只约20%、100股整数倍、佣金0.03%(最低5元)、卖出印花税0.05%、滑点0.07%、开盘涨跌停不成交；全期/训练期/样本外三窗口；等权每日再平衡基准。
+- 结果：示例全期+19.56%~+73.98%但全部跑输基准+104.63%，样本外多数+2.04%~+13.77%低于基准+17.37%；保留G（全期+218.42%、最大回撤-31.59%、样本外+39.26%/回撤-29.52%）与H（全期+261.74%、回撤-31.55%、样本外+47.08%/回撤-27.68%）。淘汰记录、口径、数据限制详见`docs/STRATEGY_RESEARCH.md`。
+- SQLite schema v6：`strategy_reports`、`sim_accounts`、`sim_positions`、`sim_trades`、`sim_pending_orders`、`sim_equity`、`sim_signals`。
+- API：`GET /api/strategies`、`GET /api/strategies/{id}`、`POST /api/strategies/backtest`；`GET /api/sim`、`POST /api/sim/accounts`、`GET /api/sim/accounts/{id}`、`POST /api/sim/accounts/{id}/run`。
+- `quantdesk/simulation.py`：T日收盘信号→次日开盘仿真成交、先卖后买、T+1、涨跌停不可成交、仓位满/资金不足跳过并留回执；若多日未运行，下次按交易日逐日回放补记；幂等重跑。
+- 已开2个影子盘（各¥100,000虚拟资金）：主模拟盘H（6条周五收盘待买信号，周一开盘前5只成交/第6只满仓跳过）、对照盘G（等待金叉）。
+- 新增前端第6导航“策略模拟”：策略库卡/示例对比表→策略详情（同花顺口令复制、量化定义、三窗口指标、Canvas净值曲线vs基准、交易明细）→模拟交易（账户切换、待成交信号/跳过回执、虚拟持仓、净值、成交流水、再开10万虚拟盘）→同花顺使用/边界/淘汰记录指南；桌面与390px移动端实测无横向溢出。
+- `scripts/run_backtests.py`一键重算回测/建默认模拟盘；新增`tests/test_v32_strategy_sim.py`（指标范围、次日开盘/费用/无偷价、影子盘T+1回放/幂等）。
+### 云部署评估（未擅自开通）
+- 只读查看用户Supabase（Free组织0项目）；未创建项目/PAT、未改账号。新增`docs/CLOUD_DEPLOYMENT.md`：Supabase Free不能原样跑Python FastAPI；Edge Functions仅TS/Deno(2s CPU/150s墙钟)、Free项目7天低活动可能暂停；SQLite不宜放Serverless；Firebase Spark Functions需Blaze。建议云主机跑完整版（Railway/Fly，公网前必须加鉴权）或经用户授权做Supabase轻量云端版（策略报告/影子盘/定时规则TS重写）。
+- 手机`normalizeServerUrl`支持公网HTTPS/HTTP域名（默认端口）；CORS白名单含Capacitor壳来源；APK/EXE待本版重建。
+### 同花顺模拟赛边界
+- 复查旧B站视频：仅行情/预警/模拟账户零成交，明确不自动买入，无模拟赛自动下单接口。同花顺模拟赛无个人公开自动交易API，服务协议禁止未授权第三方接入；问财SkillHub官方“模拟炒股”Skill为独立虚拟户非模拟赛。QuantDesk不保存/不代登录同花顺、不自动点击下单；提供口令复制+人工对照影子盘。
+
+## V3.1.0 — 2026-12-26 · 券商原生条件单 / 手机APK / 桌面EXE / AI重叠修复 / cmd修复
+
+### 新增：券商条件单工作台（零QMT门槛）
+- 新增 `quantdesk/conditional_orders.py`、SQLite `conditional_rules`（schema v5）、`/api/conditional*` 五个端点。
+- 每只A股入选候选生成3条：低吸买入（区间）+止损卖出+目标止盈（全仓），当前2只共6条；含逐项填写步骤、风控备注、替代方案、有效期、券商常见功能名；可复制单条/整股/全部、导出TXT/CSV。
+- 本地状态机 `draft→armed→triggered`/`canceled`/`expired`/重置；`conditional.generated`/`conditional.status`入SHA-256审计；同一快照强制重生成保留确认状态；新快照新批次；空计划拒绝编造规则。
+- 交易执行页默认进入券商条件单；QMT/真实人工账本移为“进阶”标签。
+### AI策略中枢文字重叠修复
+- 根因：`.ai-thread`固定高度flex列，窄屏/单列/手机端消息被压缩导致文字重叠；修复 `flex:0 0 auto; min-height:max-content`、内层取消固定高度、滚动容器显式高度档；1920/1440/1366/1280/1024/390验证overlap=0。
+- Service Worker静态资源改network-first，缓存版本`v3.1.0`；旧缓存不再卡住UI修复。
+### 启动器修复
+- `start-quantdesk.cmd`从UTF-8/LF/中文改为纯ASCII+CRLF；修复双击乱码/`CMD_EXIT=1`；优先启动打包EXE，回退源码；新增`start-quantdesk-lan.cmd`；`cmd /c`与服务健康实测通过。
+### 手机端与桌面打包
+- Capacitor 7.6.11 Android工程（`mobile/`），包名`cn.quantdesk.mobile`，应用名「量策 QuantDesk」，版本3.1.0(31)，minSdk23/targetSdk35，品牌图标；构建`dist/QuantDesk-Mobile-Android.apk`（约4MB，debug签名）。
+- 前端支持`API_BASE`/`?server=`/localStorage服务器地址；首次原生启动弹出服务器连接向导；FastAPI CORS只允许localhost/127.0.0.1/capacitor壳来源；`/api/network`显示局域网地址；`--lan`/`start-quantdesk-lan.cmd`启动局域网模式。
+- PyInstaller 6.22 onefile打包`dist/QuantDesk.exe`（约80MB，控制台+图标+种子数据25MB）；`--lan`、`--no-browser`、`--data-dir`；首次释放种子到exe旁`data/quant`；因PyInstaller onefile在中文exe路径解压失败，启动器自动复制/更新到ASCII目录`C:\Users\Public\QuantDesk\QuantDesk.exe`后启动；实测health3.1.0/schema5/条件单6/会话5正常。
+### 文档与测试
+- 新增 `docs/CONDITIONAL_ORDERS.md`、`docs/MOBILE_APP.md`；更新README/ARCHITECTURE/MOBILE_ROADMAP；新增`tests/test_v31_conditional.py`（3项）；总计25项通过。
+
+## V3.0.0 — 2026-12-26 · 企业级实盘网关 / 深研因子扩展 / 沪深A股+场内基金
+
+### 新因子（A股深研）
+- 新增 **大单/超大单/主力20日正净流入额加权平均成本、平均获利%、平均每股浮盈、估算合计浮盈（万元）、日均流入/流出与均额比、60日窗口**；独立 `smart_money_score` 纳入综合分10%。
+- 综合分权重改为：基础六因子50% + 技术15% + 订单流15% + 大单成本/获利10% + 筹码5% + 情绪5%。
+- 因子实验室新增“大单成本 / 平均获利”榜；个股详情新增大单盈利结构面板；AI上下文和追问可使用这些数值；快照/研究记录/导出保留新指标。
+
+### 标的范围
+- 沪深交易所人民币品种：沪深A股 + 场内ETF/LOF/REITs/封闭基金；排除北交所、B股、港股通、可转债。
+- 全量：5,225 A股 + 2,221 场内基金 = 7,446；搜索/详情/榜单覆盖；新增基金独立五因子+技术/盘口/成本热力模型与精选20；不与A股混排。
+- 基金并行批量抓取（80只/批，8并发），冷启动并行；盘后K线缓存复用，热刷新约17s。
+
+### AI策略中枢
+- 新增 `/api/ai/chat` SSE流式追问与 `/api/ai/conversation`；真实DeepSeek流式首token约0.95s，总响应约4s。
+- SQLite `ai_conversations`/`ai_messages` 多轮记忆；追问不再覆盖/丢失基础报告；前端气泡线程、流式光标、表格渲染、错误重试提示、自动滚动；AI输入支持1500字。
+- 系统提示明确区分A股/基金模型，要求引用大单成本/浮盈并标注模型估算边界。
+
+### 账户中心（真实优先）
+- 安装 `xtquant 250807.1.2`；新增真实QMT适配器 `broker_qmt.py`、真实同步/对账/下单/撤单 `broker_service.py`。
+- 新增SQLite镜像表：`broker_account_snapshots / broker_positions / broker_orders / broker_trades / broker_connections`。
+- 真实资产/持仓/委托/成交/资金写入SQLite；真实限价委托发往QMT，成交只认券商回报，撤单需券商确认；外部QMT委托同步显示；账户页连接向导/失败诊断。
+- **下线生产模拟入口**：默认不创建paper账户；`/api/paper`返回410；`accounts.account_type`新schema为paper(测试)/manual_live/qmt_real。真实人工账本仍支持真实成交回填与待办规则。
+- QMT真实自动发单尚未启用（需真实终端联调验证）；当前手动真实委托+同步可用，自动规则只对真实人工待办生效。
+
+### 工程/交付
+- DB schema v4（含AI会话与券商镜像）；真实审计链；QMT同步失败不写虚构数据。
+- 项目规范：`pyproject.toml`、`requirements-dev.txt`、`scripts/verify.py`、`docs/ARCHITECTURE.md`、`docs/FACTOR_LIBRARY.md`、`docs/BROKER_QMT.md`、`docs/MOBILE_ROADMAP.md`。
+- PWA移动基础：manifest、service worker（API不缓存）、192/512图标；移动端390px实测。
+- 测试：22 passed（V2/V2.1/V3），含大单成本获利公式、基金模型、SSE会话、QMT映射/下单/成交/撤单。
+
+### 移除/弃用
+- 删除旧`quantdesk/paper.py`与`/api/paper/trades`等旧接口；`/api/paper`410。
+- 默认模拟主账户与V2.1验收账户均已从生产DB清除。
+
+## V2.1.0 — 2026-12-26
+- 深研因子：订单流/五档、四档历史、分钟热力、主力成本/筹码、公告/媒体/研报情绪、涨跌停微观情绪。
+- SQLite WAL、PaperBroker自动交易、实盘人工确认账本、审计链、AI策略官。
+
+## V2.0.0
+- 全A六因子选股、AI策略官、模拟交易、响应式终端。

@@ -1,0 +1,93 @@
+# 手机App与桌面EXE交付说明（V3.5）
+
+## V3.5 手机导航、安全区与AI策略中枢多对话（2026-12-27晚）
+
+**APK：`dist/QuantDesk-Mobile-Android.apk`，版本3.5.0（versionCode36），约4MB，直接覆盖安装旧版（3.4.0及更早）；EXE/前端3.5.0，SQLite schema v8。** 重装后首次需重新填公网地址+口令。
+
+1. **状态栏安全区**：修复Android 15+ edge-to-edge下状态栏与“决策终端”标题重叠。`viewport-fit=cover` + CSS `env(safe-area-inset-*)` 处理浏览器/PWA安全区；`mobile/capacitor.config.json` 增加 `"adjustMarginsForEdgeToEdge": "auto"`；Android主题设置深色 `windowBackground/statusBarColor/navigationBarColor` 与浅色状态栏图标关闭；底部导航/手势条、toast、设置弹窗均避让安全区。
+2. **底部7项核心导航（AI策略中枢居中）**：决策终端 / 全市场选股 / 深研因子 / **AI策略中枢** / 交易账户 / 策略模拟 / 设置。修复旧版 `v4.css` 的 `.native-shell .sidebar{display:none}` 导致APK内整条导航消失、模块找不到的根因；第7项“设置”打开手机快捷设置（服务器连接/口令、策略参数、AI模型、刷新、关于）。320–800px标签均不换行。
+3. **AI策略中枢合并为独立核心模块**：删除决策终端旧的重复AI面板（`#aiPanel`），仅保留AI入口卡（位于三张市场卡之后、机会榜之前）与独立AI中枢；桌面三栏（对话记录/当前对话/数据边界），≤1180px数据边界下移，手机对话卡片横滑、正文全文展开、数据边界单列；顶栏/导航/消息标签统一命名“AI策略中枢”。
+4. **多对话 + 保留/删除**：`ai_conversations` 新增 `pinned`；新增 `GET/POST /api/ai/conversations`、`PATCH/DELETE /api/ai/conversations/{id}`。每个对话独立保存多轮追问，卡片显示标题/纯文本预览/消息数/时间；“☆ 保留/★ 已保留”置顶，“删除”需确认并永久删除该对话及全部消息；删除当前对话自动切到下一会话；新报告另存新对话不覆盖旧聊天；首条问题自动生成标题（≤32字）。旧 `GET /api/ai/conversation` 保持兼容。
+5. **实测**：API CRUD、pin排序、删除当前/非当前、消息隔离；手机390px创建→切回旧对话→保留→取消保留→删当前→删非当前，最终恢复1个对话/5条；手机全部视图 docOverflow=0、无JS错误；320/360/390/412/430/800导航7项不换行；桌面1440三栏 248/822/268px；pytest **50 passed**。
+6. **远程访问不变**：仍需电脑开机运行 `start-quantdesk-remote.cmd`；最新地址以远程窗口/`C:\Users\Public\QuantDesk\data\quant\remote_url.txt`为准，口令在 `access_token.txt`（真实地址/口令不写入仓库文档）。详见 [REMOTE_REVIEW.md](REMOTE_REVIEW.md)。
+
+## V3.4 手机端专项修复（历史，2026-12-27晚）
+
+**（历史版本）APK：`dist/QuantDesk-Mobile-Android.apk`，版本3.4.0（versionCode35），约4MB。** 当前交付版本见上方 V3.5（3.5.0 / versionCode36）；若旧版已安装请直接覆盖安装新版。数据/服务器地址存WebView本地，重装后首次需重新填公网地址+口令。
+
+1. **多因子机会榜手机布局**：原947px宽表在手机上只露出前几列、表头与数据错位；现在≤800px改为全宽卡片（名称/代码/价格/涨跌幅/综合分+评级/六因子条形/主力净流入/成交额/换手/量比/PE/执行状态），完整无横裁、不再左右滑动找列。点击卡片可打开个股详情。
+2. **手机每页10条+下一页**：`实战候选`28只→10/10/8三页，页脚显示“共28只·第x/3页·每页10条”，上一页/下一页按钮；桌面仍25条起+加载更多（不限制过少）。
+3. **搜索与排序（手机+桌面）**：搜索名称/股票代码（如“盐田”“000088”）；排序可选综合分、动量/趋势/量价/资金流/波动适配/估值弹性、涨跌幅、主力净流入、成交额、换手率、量比、PE、最新价，支持降序/升序；全量排序后分页；缺失值排末尾；清空恢复。
+4. **AI策略中枢完整显示**：手机取消内部360px限高滚动，全文随页面展开；AI对比表改为100%自适应换行，三列完整可见。桌面保留内部滚动。
+5. **顶部指数条对齐**：手机上每屏恰好3个完整等宽卡（不再半截第三卡）；左右可滑看剩余指数。
+6. **其他**：深研因子头部状态文字不再溢出；防止WebView字体放大导致错位；390px全部视图审计无横向溢出；实测见`README` V3.4与`screenshots/v3/50~56`。
+7. **远程访问不变**：仍需电脑开机运行`start-quantdesk-remote.cmd`；最新地址以远程窗口/`C:\Users\Public\QuantDesk\data\quant\remote_url.txt`为准，口令在`access_token.txt`。当前过程见[REMOTE_REVIEW.md](REMOTE_REVIEW.md)。
+
+> **V3.3补充（2026-12-27）**：按你选择路线A，新增 **`start-quantdesk-remote.cmd` 公网远程模式**（本机后端+Cloudflare Tunnel+访问口令）：手机任意4G/5G/其他Wi-Fi可填公网`https://xxx.trycloudflare.com`+口令连接，**不再局限同一Wi-Fi**；电脑仍需开机联网/窗口保持运行，彻底关电脑仍需后续Oracle/Railway常驻。另新增策略每日复盘/偏差预警/防守模式。APK/EXE已按V3.3重建（schema v7，APK 3.3.0/33）。详见 [REMOTE_REVIEW.md](REMOTE_REVIEW.md)。以下V3.1/V3.2说明保留作历史。
+
+## 1. 交付物
+
+| 文件 | 说明 |
+|---|---|
+| `dist/QuantDesk.exe` | **桌面端单文件EXE**（PyInstaller onefile，Windows x64）。双击启动本地服务并自动打开浏览器；含终端界面、依赖与首次运行种子数据（缓存/设置/示例会话/条件单）。 |
+| `dist/QuantDesk-Mobile-Android.apk` | **Android手机App V3.5.0(36)**（Capacitor 7.6.11 WebView壳，debug签名可直接安装）。内含同一套前端（底部7项导航/安全区/AI策略中枢多对话/手机卡片分页/搜索/因子排序），首次打开填写服务器地址+访问口令连接；支持公网LocalTunnel/Cloudflare/Serveo。 |
+| `mobile/` | 手机App完整源码（Capacitor工程、www同步脚本、android原生工程、品牌图标）。 |
+| `start-quantdesk.cmd` | 已修复的源码启动脚本（ASCII+CRLF，双击可用；服务已运行时直接打开浏览器）。 |
+| `start-quantdesk-lan.cmd` | 源码模式局域网启动（手机接入用）。 |
+
+## 2. 电脑桌面EXE怎么用
+
+1. 双击 `dist/QuantDesk.exe`。第一次会解压到临时目录并复制种子数据到 **EXE所在目录的 `data\quant\`**（即 `dist\data\quant\`；若不可写，可用 `--data-dir` 指定或放到有写权限目录）。首次冷启动/读取种子缓存约几秒；若删除了data会重新冷启动约1分钟。
+2. 自动打开 `http://127.0.0.1:8765`。控制台会显示本机地址、数据目录、手机接入说明；按 Ctrl+C 关闭服务。
+3. 可移动性：`QuantDesk.exe` 可复制到其他Windows电脑（无需安装Python）；首次运行会释放种子数据。如果其他电脑没有本机DSH登录，AI模型需在“模型设置”改成OpenAI兼容API或登录DSH；DeepSeek账号令牌不会被打包。
+4. `QuantDesk.exe --lan`：以 `0.0.0.0:8765` 启动，供同一Wi-Fi手机连接；控制台显示 `http://<电脑局域网IP>:8765`。Windows防火墙首次需允许Python/QuantDesk专用网络访问；不要做公网端口映射（无登录鉴权）。
+5. 若本机已有QuantDesk在运行（同端口健康检查通过），EXE会直接打开浏览器而不重复启动。
+6. EXE日志写入 `data\quant\logs\quantdesk.log`（同时输出控制台）。
+
+**验证记录**：见交付时实测（EXE启动→health→页面→条件单→退出）。若需重新构建：`powershell -ExecutionPolicy Bypass -File scripts\build_exe.ps1`（需 `pip install pyinstaller`；`build/seed_data` 可重新从 `data/quant` 生成）。构建脚本不把 `llm_config.json` 打进种子；真实券商账户数据也不应进入发布种子。
+
+## 3. 手机APK怎么安装与连接
+
+### 3.1 安装
+
+- 把 `dist/QuantDesk-Mobile-Android.apk` 发到Android手机（微信/数据线/云盘），允许“安装未知来源应用”后安装；包名 `cn.quantdesk.mobile`，应用名「量策 QuantDesk」，版本 **3.3.1（versionCode34）**，minSdk23 / targetSdk35。debug签名仅供自用/内测分发，不适合上架应用商店；上架需release签名与隐私/合规材料。**已装旧版请覆盖安装3.3.1**（新增LocalTunnel `bypass-tunnel-reminder`兼容头，解决公网LocalTunnel下HTTP511；并改进`Failed to fetch`提示）。
+- 手机App是**电脑端配套客户端**：行情、因子、AI、SQLite、条件单规则都由你电脑上的QuantDesk计算/保存；手机通过同一Wi-Fi访问电脑服务。它不是把Python后端塞进手机的独立离线App。
+
+### 3.2 电脑端开启局域网
+
+优先用EXE：
+```powershell
+dist\QuantDesk.exe --lan
+```
+或源码：双击 `start-quantdesk-lan.cmd` / `python -m quantdesk --lan --port 8765`。控制台会显示手机接入地址，例如 `http://192.168.1.100:8765`。首次Windows防火墙提示请仅勾选“专用网络”；若手机连不上，检查电脑IP、同Wi-Fi隔离（访客网络常隔离设备）、防火墙入站规则TCP8765。
+
+### 3.3 手机首次连接
+
+1. 打开「量策 QuantDesk」App。首次启动会弹出 **“服务器连接 / 手机接入”**（本地资源尚未连接后端）。
+2. 输入电脑上显示的地址（如 `http://192.168.1.100:8765`），点“测试并连接 / 保存并重新连接”。App会请求 `/api/health` 验证后保存到本机WebView localStorage并重载。
+3. 连接成功后即可用全部功能：决策终端、深研因子、AI流式追问、**券商条件单工作台**、真实人工账本/QMT进阶页。
+4. 更换电脑/IP：点顶部服务器图标↺→输入新地址→保存重载；“恢复本机直连”仅用于电脑浏览器/PWA场景。APK内该按钮会清空地址并回到首次连接弹窗。
+5. 安全：服务无登录鉴权，仅可信家庭/办公局域网使用；不要连公共Wi-Fi、不要把8765映射到公网。App以 `http://localhost` 本地壳加载打包UI，通过CORS只允许 `localhost/127.0.0.1/capacitor`来源访问后端；用户输入的服务器地址需要 `http://IP:8765` 格式。明文HTTP仅用于局域网自用；远程访问请自行用HTTPS反代+VPN/鉴权（需改App服务器地址为https并配置证书）。
+
+## 4. 构建方法（可复现）
+
+1. `mobile/` 已含Capacitor7.6.11依赖与Android工程；修改前端后同步：
+   `cd mobile && npm run sync:www && npx cap sync android`（`sync:www` 将 `terminal/` 复制为 `mobile/www/index.html` 与 `mobile/www/assets/*`）。
+2. Android构建需要 JDK21、Android SDK（platforms;android-35、build-tools;35.0.0与34.0.0、platform-tools）、Gradle8.11.1。Gradle仓库已配置阿里云镜像（google/public/gradle-plugin）；distributionUrl指向腾讯镜像。
+3. **重要：Android Gradle Plugin拒绝含中文的工程路径**。源码位于中文桌面路径时，必须先映射ASCII盘符再构建：
+   ```powershell
+   subst Q: "C:\Users\<用户>\Desktop\<项目>"
+   $env:JAVA_HOME='Q:\.toolchains\jdk21\jdk-21.0.13.1+2'
+   $env:ANDROID_HOME='Q:\.toolchains\android-sdk'
+   cd Q:\mobile\android
+   Q:\.toolchains\gradle\gradle-8.11.1\bin\gradle.bat assembleDebug --no-daemon
+   subst Q: /D
+   ```
+   产物在 `mobile/android/app/build/outputs/apk/debug/app-debug.apk`，复制到 `dist/QuantDesk-Mobile-Android.apk`。
+4. 本项目已在 `.toolchains/` 下载JDK/SDK/Gradle（约1GB，已 gitignore）；日常运行APK不需要这些工具链，只需电脑端运行QuantDesk。
+
+## 5. 已做验证与未做
+
+- 已做：APK实际构建成功、`aapt/apkanalyzer`核对包名/版本/权限/资源；手机尺寸390×844布局、条件单工作台、AI线程修复、服务器首次连接弹窗、`?server=`/localStorage连接逻辑、CORS允许壳来源/拒绝外域、桌面EXE启动与健康检查。详见交付日志。
+- 未做：没有Android真机/模拟器可安装实测（本环境`adb devices`为空）；WebView内Capacitor原生桥实际注入、不同厂商WebView版本/字体表现、release签名/应用商店上架、iOS构建需macOS+Xcode，需你在真机按上文验证。
+- 手机端不直接运行QMT终端/不保存券商密码；条件单仍需你在券商官方App设置。手机App可查看并复制清单/导出CSV；CSV下载行为取决于WebView支持（桌面/手机浏览器更稳，APK内也可用复制文本）。
