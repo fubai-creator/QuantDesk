@@ -57,7 +57,7 @@
 - 截图：`screenshots/v3/85–95`（我的超管/成员、抽屉头部、近一年K线、全屏K线、管理后台概览/超管用户/上限设置/普通管理员受限与只读、手机第3台设备登录被拒）；管理端截图已脱敏网络地址，演示账号为本地示例库（林知远/周明/陈研）。
 - 版本：EXE/前端 **3.7.0**、APK **3.7.0(versionCode38)**、SQLite **schema v10**、Service Worker `quantdesk-shell-v3.7.0`。
 - 升级迁移：旧库自动加 `super_admin` 并把最早管理员设为超级管理员；`settings.json` 与对话保留；既有用户无需重注册/改密；默认上限 20 用户 / 每账号 3 台设备，可在“系统设置”调整。
-- **公网部署（2026-12-27 23:05）**：V3.7.0 EXE（schema 10）已覆盖部署到 `C:\Users\Public\QuantDesk` 并重启独立远程窗口（Cloudflare Quick Tunnel；当前地址/口令以远程窗口与 `remote_url.txt`/`access_token.txt` 为准，不写入仓库）。Public 库自动从 schema9 迁移到 schema10，原有账号/对话/消息保留；最早创建的启用中管理员自动成为超级管理员；当前 7 个账号，默认上限 20 用户 / 每账号 3 台设备，自助注册开启（可在“系统设置”调整）。公网验证：外部抓取根页面 200、标题为 V3.7（无 LocalTunnel 拦截页/511）；无口令 401、带口令 200（3.7.0/schema10）；`/api/auth/status` 返回新 limits；未登录 `/api/market` 返回401 `login_required`；`/admin` 登录页可打开；CORS 预检允许 PATCH/DELETE 且放行 Capacitor/局域网来源；公网登录页正确显示 V3.7 登录门（未提交任何生产账号密码）。
+- **公网部署（2026-12-27 23:05）**：V3.7.0 EXE（schema 10）已覆盖部署到 `C:\Users\Public\QuantDesk` 并重启独立远程窗口（Cloudflare Quick Tunnel；当前地址/口令以远程窗口与 `remote_url.txt`/`access_token.txt` 为准，不写入仓库）。Public 库自动从 schema9 迁移到 schema10，原有账号/对话/消息保留；迁移时最早创建的启用中管理员自动获得超级管理员标记，随后已按实际使用通过 `scripts/set_super_admin.py` 将超级管理员指定为当前主用管理员账号（见交付说明，不写入仓库）；当前 7 个账号，默认上限 20 用户 / 每账号 3 台设备，自助注册开启（可在“系统设置”调整）。公网验证：外部抓取根页面 200、标题为 V3.7（无 LocalTunnel 拦截页/511）；无口令 401、带口令 200（3.7.0/schema10）；`/api/auth/status` 返回新 limits；未登录 `/api/market` 返回401 `login_required`；`/admin` 登录页可打开；CORS 预检允许 PATCH/DELETE 且放行 Capacitor/局域网来源；公网登录页正确显示 V3.7 登录门（未提交任何生产账号密码）。
 
 ---
 
