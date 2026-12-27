@@ -16,8 +16,76 @@
   <link rel="stylesheet" href="/assets/v5.css">
 <link rel="stylesheet" href="/assets/v6.css">
 <link rel="stylesheet" href="/assets/v7.css">
+<link rel="stylesheet" href="/assets/v8.css">
 </head>
 <body>
+  <!-- ======================= V3.6 AUTH GATE · first-run setup / login / register ======================= -->
+  <div id="authGate" class="auth-gate" role="dialog" aria-modal="true" aria-labelledby="authGateTitle" hidden>
+    <div class="auth-gate-inner">
+      <section class="auth-gate-hero" aria-label="量策 QuantDesk">
+        <div class="auth-brand">
+          <span class="auth-brand-glyph" aria-hidden="true">
+            <svg viewBox="0 0 40 40"><path d="M8 8h18a7 7 0 0 1 7 7v10a7 7 0 0 1-7 7H15a7 7 0 0 1-7-7V8Z" fill="none" stroke="currentColor" stroke-width="2.3"/><path d="m23 23 9 9" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><path d="M12 20v-3m4 3v-6m4 6v-9m4 9v-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </span>
+          <span class="auth-brand-word"><strong>量策 QuantDesk</strong><small>V3.6 · MULTI-USER RESEARCH TERMINAL</small></span>
+        </div>
+        <div class="auth-hero-copy">
+          <span class="panel-eyebrow">RESEARCH · STRATEGY · DISCIPLINE</span>
+          <h2>把研究、策略与执行，<br>收进同一个作战室。</h2>
+          <p>沪深A股 + 场内基金 · 六因子与订单流深研 · 多对话 AI 策略中枢 · 策略实验室与影子模拟盘。</p>
+        </div>
+        <ul class="auth-hero-points">
+          <li><b>管理员</b><span>全部研究功能 + 实盘账户 / 条件单 / 模型配置 / 管理后台</span></li>
+          <li><b>成员</b><span>行情、选股、因子、自己的 AI 对话与参数；策略实验室只读</span></li>
+        </ul>
+        <p class="auth-hero-foot">本地优先 · SQLite 存储 · 会话 30 天有效 · 双层鉴权（访问口令 + 账号会话）</p>
+      </section>
+      <section class="auth-card">
+        <div class="auth-card-head">
+          <span class="panel-eyebrow" id="authGateEyebrow">ACCOUNT LOGIN</span>
+          <h1 id="authGateTitle">登录</h1>
+          <p id="authGateSubtitle">使用已有账号进入你的研究终端。</p>
+        </div>
+        <div id="authModeTabs" class="auth-mode-tabs" role="tablist" aria-label="登录或注册" hidden>
+          <button type="button" role="tab" id="authTabLogin" data-auth-mode="login" aria-selected="true" tabindex="0">登录</button>
+          <button type="button" role="tab" id="authTabRegister" data-auth-mode="register" aria-selected="false" tabindex="-1">注册</button>
+        </div>
+        <form id="authForm" class="auth-form" novalidate autocomplete="on">
+          <label class="auth-field" data-auth-field="display_name" hidden>
+            <span>显示名称 <em>可选</em></span>
+            <input id="authDisplayName" name="display_name" type="text" maxlength="32" autocomplete="nickname" placeholder="例如：小林 / 投研组长" spellcheck="false">
+          </label>
+          <label class="auth-field">
+            <span>用户名</span>
+            <input id="authUsername" name="username" type="text" maxlength="32" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="2–32 位中英文、数字、下划线、短横线或点" required>
+          </label>
+          <label class="auth-field">
+            <span>密码</span>
+            <input id="authPassword" name="password" type="password" maxlength="72" autocomplete="current-password" placeholder="请输入密码" required>
+          </label>
+          <label class="auth-field" data-auth-field="confirm" hidden>
+            <span>确认密码</span>
+            <input id="authConfirm" name="confirm_password" type="password" maxlength="72" autocomplete="new-password" placeholder="再次输入密码" required>
+          </label>
+          <p class="auth-password-hint" data-auth-field="new_hint" hidden>密码至少 8 位、最多 72 位；请勿使用与用户名相同的密码。</p>
+          <div id="authGateError" class="auth-error" role="alert" aria-live="assertive" hidden></div>
+          <div id="authGateNotice" class="auth-notice" role="status" aria-live="polite" hidden></div>
+          <button type="submit" id="authSubmitBtn" class="btn btn-primary auth-submit">登录</button>
+        </form>
+        <div id="authToggleRow" class="auth-toggle-row" hidden></div>
+        <p id="authSetupNote" class="auth-setup-note" hidden><b>首次初始化说明：</b>第一个账号将成为管理员，并自动接管现有本机的 AI 对话、条件单与策略设置。请妥善保管密码，当前没有自助找回密码入口。</p>
+        <p id="authRegisterNote" class="auth-setup-note" hidden><b>成员权限说明：</b>注册后仅能使用行情/选股/因子/自己的AI对话与参数/策略实验室只读；实盘账户与模型配置仅管理员可用。</p>
+        <p id="authLoginNote" class="auth-setup-note" hidden></p>
+      </section>
+      <section class="auth-gate-meta" aria-label="服务器连接">
+        <div class="auth-server-line"><span class="auth-server-dot" aria-hidden="true"></span><span>当前服务器：<strong id="authServerLabel">本机（同源）</strong></span></div>
+        <button type="button" id="authServerBtn" class="btn btn-outline">服务器连接 / 访问口令</button>
+        <p class="auth-server-note">公网或远程模式已启用访问口令保护：请先在“服务器连接 / 访问口令”填写电脑端显示的访问口令，再登录账号。忘记密码请联系管理员重置。</p>
+      </section>
+    </div>
+    <p class="auth-copyright">量策 QuantDesk V3.6 · 本地优先 · 仅供研究与纪律辅助，不构成投资建议</p>
+  </div>
+
   <div id="app" class="app-shell">
     <aside class="sidebar">
       <button class="logo" type="button" data-view="terminal" aria-label="量策 QuantDesk">
@@ -65,7 +133,7 @@
       <button class="sidebar-gear" id="openStrategySettingsSide" type="button" aria-label="策略参数" title="策略参数">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Zm8.1 4.8.1-.9-.1-1 .1-.3 1.9-1.5-1.9-3.3-2.3.9c-.5-.4-1.1-.8-1.7-1l-.4-2.5h-3.8l-.4 2.5c-.6.2-1.2.6-1.7 1l-2.3-.9-1.9 3.3L7.7 11l.1.3-.1 1 .1.9-.1.3-1.9 1.5 1.9 3.3 2.3-.9c.5.4 1.1.8 1.7 1l.4 2.5h3.8l.4-2.5c.6-.2 1.2-.6 1.7-1l2.3.9 1.9-3.3-1.9-1.5Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" transform="translate(0 -.8) scale(.95)"/></svg>
       </button>
-      <div class="sidebar-version">v3.5 · AI HUB</div>
+      <div class="sidebar-version">v3.6 · ACCOUNTS</div>
     </aside>
 
     <div class="workspace">
@@ -86,7 +154,7 @@
           <button id="serverConfigBtn" class="icon-btn" type="button" title="服务器连接 / 手机接入" aria-label="服务器连接">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13" width="16" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="7.5" cy="7.5" r="1" fill="currentColor"/><circle cx="7.5" cy="16.5" r="1" fill="currentColor"/></svg>
           </button>
-          <button id="refreshBtn" class="btn btn-refresh" type="button">
+          <button id="refreshBtn" class="btn btn-refresh admin-only" type="button">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.2-5.6M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span>刷新全市场</span>
           </button>
@@ -95,6 +163,11 @@
           </button>
           <button id="openStrategySettings" class="icon-btn" type="button" title="策略参数" aria-label="策略参数">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 17h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="9" cy="7" r="2.1" fill="var(--panel-solid)" stroke="currentColor" stroke-width="1.7"/><circle cx="15" cy="17" r="2.1" fill="var(--panel-solid)" stroke="currentColor" stroke-width="1.7"/></svg>
+          </button>
+          <button id="userChip" class="user-chip" type="button" title="账号与安全" aria-label="账号与安全" aria-haspopup="dialog">
+            <span class="user-chip-avatar" id="userChipAvatar" aria-hidden="true">·</span>
+            <span class="user-chip-text"><strong id="userChipName">—</strong><small id="userChipRole">—</small></span>
+            <svg class="user-chip-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
         </div>
       </header>
@@ -202,10 +275,14 @@
 
         <!-- ======================= V3.2 STRATEGY LAB + FORWARD SIMULATION ======================= -->
         <section class="view" id="view-lab">
+          <div id="labReadonlyNotice" class="lab-readonly-notice">
+            <span class="lab-readonly-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.6 12S6.1 5.6 12 5.6 21.4 12 21.4 12 17.9 18.4 12 18.4 2.6 12 2.6 12Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span>
+            <div><strong>只读模式 · 普通成员</strong><span>当前为普通成员，策略实验室为只读：可查看策略/回测/影子盘/每日复盘；回测重算、开新模拟盘、运行回放、防守调整仅管理员可操作。</span></div>
+          </div>
           <div class="panel lab-hero">
             <div class="lab-hero-main">
               <span class="panel-eyebrow">STRATEGY LAB · BACKTEST → FORWARD PAPER · ZERO AUTO-BROKER</span>
-              <h2>先验证规则，再开模拟盘 <span class="lab-version-chip">V3.5</span></h2>
+              <h2>先验证规则，再开模拟盘 <span class="lab-version-chip">V3.6</span></h2>
               <p>你给的截图是同花顺<strong>“AI策略编辑助手/问财策略”的指标买卖条件</strong>（VR上穿60、KDJ超买、获利盘、MACD顶背离…），不是固定价格的条件单。本页用同一套规则语言：把9个截图策略原样翻译，在<strong>116只高流动性A股×约2年日线</strong>上做T+1仿真，并给出2个通过训练/样本外检验的改进候选；再开虚拟模拟盘做前瞻验证，V3.3起对照<strong>次日实际开盘/收盘</strong>做每日复盘、偏差预警与防守模式调整。</p>
               <div class="lab-hero-flow"><span>① 同花顺条件复刻</span><i>→</i><span>② 广泛样本回测</span><i>→</i><span>③ 样本外检验</span><i>→</i><span>④ 前瞻影子模拟盘</span><i>→</i><span>⑤ 每日复盘/防守</span></div>
             </div>
@@ -232,7 +309,7 @@
           <div class="lab-pane" data-lab-pane="sim" hidden>
             <div id="simAccountTabs" class="sim-account-tabs"></div>
             <div id="simAccountDetail"><div class="panel lab-loading">正在加载模拟账户…</div></div>
-            <div class="panel sim-new-panel">
+            <div class="panel sim-new-panel admin-only">
               <div><span class="panel-eyebrow">START ANOTHER SHADOW ACCOUNT</span><h3>再开一个虚拟模拟盘</h3><p>只使用虚拟资金（默认¥100,000），信号在交易日收盘后生成、下一交易日开盘仿真成交。不会连接同花顺或券商。</p></div>
               <div class="sim-new-controls"><select id="simNewStrategy" aria-label="新模拟盘策略"></select><button type="button" id="simNewBtn" class="btn btn-primary">开一个10万模拟盘</button></div>
             </div>
@@ -414,7 +491,7 @@
               </div>
               <div class="panel context-card">
                 <span class="panel-eyebrow">MODEL</span><h3 id="aiContextModel">—</h3><p id="aiContextModelNote" class="context-note">—</p>
-                <button id="aiViewOpenLlm" class="btn btn-outline full-btn" type="button">更换 / 配置模型</button>
+                <button id="aiViewOpenLlm" class="btn btn-outline full-btn admin-only" type="button">更换 / 配置模型</button>
               </div>
             </aside>
           </div>
@@ -422,6 +499,23 @@
 
         <!-- ======================= ACCOUNTS & EXECUTION ======================= -->
         <section class="view" id="view-paper">
+          <div id="paperAdminNotice" class="admin-lock-card">
+            <span class="admin-lock-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="15.4" r="1.5" fill="currentColor"/><path d="M12 16.6v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+            <div class="admin-lock-body">
+              <span class="panel-eyebrow">ADMIN ONLY · 实盘与条件单</span>
+              <h2>交易账户与实盘执行仅管理员可用</h2>
+              <p>当前账号为<b>普通成员</b>：可查看行情、选股、因子、自己的 AI 对话与参数，以及策略实验室的只读回测 / 影子盘 / 每日复盘数据。<b>券商条件单、QMT 实盘账户、下单、自动规则与操作审计</b>属于管理员权限，未向成员开放；本页也不会在后台请求这些接口。</p>
+              <ul class="admin-lock-list">
+                <li>需要实盘账户、条件单清单或模型配置？请联系管理员调整账号角色，或使用管理员账号登录管理后台。</li>
+                <li>成员的 AI 对话、策略参数与管理员完全隔离；在交易账户页不会产生任何管理员接口请求。</li>
+              </ul>
+              <div class="admin-lock-actions">
+                <button type="button" class="btn btn-primary" data-open-admin>进入管理后台</button>
+                <button type="button" class="btn btn-outline" data-open-account>账号与安全</button>
+              </div>
+              <p class="admin-lock-foot">管理后台使用管理员账号登录；普通成员账号无法执行管理操作。</p>
+            </div>
+          </div>
           <div class="exec-mode-bar">
             <div class="exec-mode-tabs" id="execModeTabs" role="tablist">
               <button type="button" class="active" data-exec-mode="conditional">券商条件单工作台 <span class="new-pill">推荐 · 零门槛</span></button>
@@ -572,9 +666,9 @@
   </dialog>
 
   <!-- ======================= CREATE ACCOUNT DIALOG ======================= -->
-  <dialog id="accountDialog" class="modal">
+  <dialog id="brokerAccountDialog" class="modal">
     <form id="accountForm" class="modal-card" method="dialog">
-      <div class="modal-head"><div><span class="panel-eyebrow">CONNECT REAL BROKER</span><h2>连接真实券商账户</h2></div><button type="button" class="modal-close" data-close="accountDialog" aria-label="关闭">×</button></div>
+      <div class="modal-head"><div><span class="panel-eyebrow">CONNECT REAL BROKER</span><h2>连接真实券商账户</h2></div><button type="button" class="modal-close" data-close="brokerAccountDialog" aria-label="关闭">×</button></div>
       <p class="modal-lead">V3 账户中心只登记真实资金账户，不提供模拟默认账户。首选 QMT / miniQMT 官方柜台（xtquant），真实资产、持仓、委托、成交、资金流水写入 SQLite；也可登记真实人工确认账本作为无 QMT 权限时的替代。</p>
       <div class="provider-options">
         <label class="provider-card"><input type="radio" name="account_type" value="qmt_real" checked><span><strong>QMT / miniQMT 官方柜台 · 实盘直连</strong><small>xtquant 接入官方终端；同步真实资产/持仓/委托/成交，限价单与撤单发往券商</small></span><em>真实券商</em></label>
@@ -589,8 +683,47 @@
         <label class="manual-field" hidden><span>初始资金（元，仅人工账本）</span><input name="initial_cash" type="number" min="1000" max="1000000000" step="1000" value="10000"></label>
       </div>
       <div class="modal-callout"><strong id="accountTypeHint">QMT 实盘：需要券商已经为你开通 QMT/miniQMT 程序化权限，官方终端正在运行并登录；未连接时不会产生任何委托，也不会伪造仓位。</strong><span>不采集券商登录密码/验证码，不操控券商App。资金账号与终端路径仅保存于本机 SQLite；QMT 真实委托可能产生实际盈亏，请先小仓核对。</span></div>
-      <div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="accountDialog">取消</button><button type="submit" class="btn btn-primary">登记真实账户</button></div>
+      <div class="modal-actions"><button type="button" class="btn btn-quiet" data-close="brokerAccountDialog">取消</button><button type="submit" class="btn btn-primary">登记真实账户</button></div>
     </form>
+  </dialog>
+
+  <!-- ======================= V3.6 ACCOUNT & SECURITY DIALOG ======================= -->
+  <dialog id="accountDialog" class="modal account-modal">
+    <div class="modal-card account-card">
+      <div class="modal-head"><div><span class="panel-eyebrow">ACCOUNT &amp; SECURITY</span><h2>账号与安全</h2></div><button type="button" class="modal-close" data-close="accountDialog" aria-label="关闭">×</button></div>
+      <div class="account-identity">
+        <span class="account-avatar" id="accountAvatar" aria-hidden="true">·</span>
+        <div class="account-identity-text"><strong id="accountDisplayName">—</strong><span id="accountUsername">@—</span></div>
+        <span class="account-role-badge" id="accountRoleBadge">—</span>
+      </div>
+      <dl class="account-meta">
+        <div><dt>角色权限</dt><dd id="accountRoleDesc">—</dd></div>
+        <div><dt>当前服务器</dt><dd id="accountServer">—</dd></div>
+      </dl>
+      <button type="button" id="accountAdminBtn" class="btn btn-primary account-admin-btn admin-only" data-open-admin>进入管理后台 →</button>
+      <section class="account-section" aria-labelledby="accountPwdTitle">
+        <div class="account-section-head"><h3 id="accountPwdTitle">修改密码</h3><span class="account-section-note">修改后其他设备自动退出</span></div>
+        <form id="passwordForm" class="account-form" novalidate autocomplete="off">
+          <label><span>当前密码</span><input name="current_password" type="password" maxlength="72" autocomplete="current-password" placeholder="请输入当前密码" required></label>
+          <div class="account-form-row">
+            <label><span>新密码</span><input name="new_password" type="password" maxlength="72" autocomplete="new-password" placeholder="至少 8 位" required></label>
+            <label><span>确认新密码</span><input name="confirm_password" type="password" maxlength="72" autocomplete="new-password" placeholder="再次输入新密码" required></label>
+          </div>
+          <p class="account-hint">密码至少 8 位、最多 72 位，请勿使用与用户名相同的密码。保存后当前设备保持登录，其他设备的会话会被撤销。</p>
+          <div id="passwordMsg" class="account-msg" role="status" aria-live="polite" hidden></div>
+          <div class="account-form-actions"><button type="submit" id="passwordSubmitBtn" class="btn btn-primary">保存新密码</button></div>
+        </form>
+      </section>
+      <section class="account-section" aria-labelledby="accountSessionsTitle">
+        <div class="account-section-head"><h3 id="accountSessionsTitle">我的登录设备</h3><button type="button" id="sessionsRefreshBtn" class="btn btn-quiet btn-small">刷新</button></div>
+        <div id="sessionsList" class="sessions-list"><div class="account-empty">正在读取登录设备…</div></div>
+        <p class="account-hint">列表仅显示当前账号仍有效的登录会话。撤销后该设备需要重新登录；当前设备请使用下方“退出登录”。</p>
+      </section>
+      <div class="account-danger">
+        <div class="account-danger-text"><strong>退出登录</strong><small>仅退出当前设备，不会影响其他设备上的登录。</small></div>
+        <button type="button" id="logoutBtn" class="btn btn-danger">退出登录</button>
+      </div>
+    </div>
   </dialog>
 
   <!-- ======================= CONFIRM MANUAL FILL DIALOG ======================= -->
@@ -644,11 +777,18 @@
   <dialog id="mobileSettingsDialog" class="modal mobile-settings-modal">
     <div class="modal-card mobile-menu-card">
       <div class="modal-head"><div><span class="panel-eyebrow">MOBILE QUICK SETTINGS</span><h2>设置与工具</h2></div><button type="button" class="modal-close" data-close="mobileSettingsDialog" aria-label="关闭">×</button></div>
+      <div class="mobile-account-summary" id="mobileAccountSummary">
+        <span class="mobile-account-avatar" id="mobileAccountAvatar" aria-hidden="true">·</span>
+        <span class="mobile-account-text"><strong id="mobileAccountName">—</strong><small id="mobileAccountMeta">—</small></span>
+        <span class="mobile-account-role" id="mobileAccountRole">—</span>
+      </div>
       <div class="mobile-menu-grid">
+        <button type="button" class="mobile-menu-item mobile-menu-account" data-mobile-action="account"><b>账号与安全 / 退出登录</b><small>修改密码、我的登录设备、退出当前账号</small></button>
+        <button type="button" class="mobile-menu-item admin-only" data-mobile-action="admin"><b>管理后台</b><small>用户管理、会话设备、注册开关与操作审计（仅管理员）</small></button>
         <button type="button" class="mobile-menu-item" data-mobile-action="server"><b>服务器连接 / 访问口令</b><small>切换本机、局域网或公网隧道地址</small></button>
         <button type="button" class="mobile-menu-item" data-mobile-action="strategy"><b>策略参数</b><small>本金 / 仓位 / 风险预算 / 盈亏比 / 最低分</small></button>
-        <button type="button" class="mobile-menu-item" data-mobile-action="llm"><b>AI模型设置</b><small>查看当前模型、配置兼容API</small></button>
-        <button type="button" class="mobile-menu-item" data-mobile-action="refresh"><b>刷新全市场</b><small>重新取行情、因子与AI上下文</small></button>
+        <button type="button" class="mobile-menu-item admin-only" data-mobile-action="llm"><b>AI模型设置</b><small>查看当前模型、配置兼容API（仅管理员）</small></button>
+        <button type="button" class="mobile-menu-item admin-only" data-mobile-action="refresh"><b>刷新全市场</b><small>重新取行情、因子与AI上下文（仅管理员）</small></button>
         <button type="button" class="mobile-menu-item" data-mobile-action="about"><b>关于 QuantDesk</b><small>版本、数据库与当前功能说明</small></button>
       </div>
       <p class="mobile-menu-note">量策 QuantDesk · 量化研究/策略验证/模拟交易，不构成投资建议。公网模式请勿泄露访问口令。</p>

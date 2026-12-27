@@ -13,8 +13,11 @@ const assets = join(www, "assets");
 rmSync(www, { recursive: true, force: true });
 mkdirSync(assets, { recursive: true });
 copyFileSync(join(terminalDir, "index.html"), join(www, "index.html"));
+if (existsSync(join(terminalDir, "admin.html"))) {
+  copyFileSync(join(terminalDir, "admin.html"), join(www, "admin.html"));
+}
 for (const entry of readdirSync(terminalDir)) {
-  if (entry === "index.html") continue;
+  if (entry === "index.html" || entry === "admin.html") continue;
   const src = join(terminalDir, entry);
   cpSync(src, join(assets, entry), { recursive: true });
 }

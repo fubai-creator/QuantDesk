@@ -62,6 +62,10 @@
     lastFocus: null,
     polling: false,
     refreshing: false,
+    sessionsLoading: false,
+    sessionRevoking: false,
+    passwordSaving: false,
+    loggingOut: false,
     resizeTimer: null,
   };
 
@@ -70,6 +74,17 @@
   // Server base: empty means same-origin desktop. Packaged Android app stores an explicit LAN URL.
   let API_BASE = "";
   let ACCESS_TOKEN = "";
+  // V3.6 two-layer auth: optional server access token (X-QuantDesk-Token) + per-user session (Authorization: Bearer).
+  const SESSION_TOKEN_KEY = "quantdesk_session_token";
+  const USER_KEY = "quantdesk_user";
+  let SESSION_TOKEN = "";
+  let CURRENT_USER = null;
+  let AUTH_STATUS = null;
+  let AUTH_MODE = "login";
+  let AUTH_BOOTING = true;
+  let AUTH_PENDING = false;
+  let lastExpiryNoticeAt = 0;
+  const isAdmin = () => CURRENT_USER?.role === "admin";
   const isNativeShell = () => Boolean(window.Capacitor?.isNativePlatform?.()) || location.protocol === "capacitor:" || (location.hostname === "localhost" && !location.port);
   function normalizeServerUrl(raw) {
     let v = String(raw || "").trim();
@@ -93,6 +108,7 @@
     const stored = window.localStorage.getItem("quantdesk_api_base") || "";
     API_BASE = normalizeServerUrl(qp || stored) || "";
     ACCESS_TOKEN = String(qt || window.localStorage.getItem("quantdesk_access_token") || "").trim();
+    SESSION_TOKEN = String(window.localStorage.getItem(SESSION_TOKEN_KEY) || "").trim();
     if (qt) {
       try { window.localStorage.setItem("quantdesk_access_token", ACCESS_TOKEN); } catch (_) { /* ignore */ }
       try { params.delete("token"); const qs = params.toString(); history.replaceState(null, "", location.pathname + (qs ? "?" + qs : "") + location.hash); } catch (_) { /* ignore */ }
@@ -100,9 +116,17 @@
     if (isNativeShell()) document.documentElement.classList.add("native-shell");
   } catch (_) { API_BASE = ""; }
   function authHeaders(extra = {}) {
-    // Localtunnel's free tier asks browser fetch calls for this header; harmless for other transports.
-    const h = { "bypass-tunnel-reminder": "true", ...extra };
-    if (ACCESS_TOKEN) h.Authorization = `Bearer ${ACCESS_TOKEN}`;
+    // Layer 1: optional server access token (remote/tunnel mode). Layer 2: per-user session token.
+    // Tunnel warning-skipping headers are harmless for other transports.
+    const h = { "bypass-tunnel-reminder": "true", "ngrok-skip-browser-warning": "true", ...extra };
+    if (ACCESS_TOKEN) h["X-QuantDesk-Token"] = ACCESS_TOKEN;
+    if (SESSION_TOKEN) h.Authorization = `Bearer ${SESSION_TOKEN}`;
+    return h;
+  }
+  // Public auth endpoints (/api/auth/status, login, register): server token if any, never a user session.
+  function authPublicHeaders(extra = {}) {
+    const h = { "bypass-tunnel-reminder": "true", "ngrok-skip-browser-warning": "true", ...extra };
+    if (ACCESS_TOKEN) h["X-QuantDesk-Token"] = ACCESS_TOKEN;
     return h;
   }
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -213,7 +237,13 @@
     const res = await fetch(apiUrl(path), { cache: "no-store", ...options, headers: authHeaders({ "Content-Type": "application/json", ...(options.headers || {}) }) });
     let body = null;
     try { body = await res.json(); } catch (_) { /* ignore */ }
-    if (!res.ok) { const err = new Error(safeApiMessage(body, res.status)); err.status = res.status; throw err; }
+    if (!res.ok) {
+      const err = new Error(safeApiMessage(body, res.status));
+      err.status = res.status; err.code = body?.code || ""; err.body = body || null;
+      // Session invalid/expired (never during a boot, and never for auth endpoints themselves): clear + show login gate.
+      if (res.status === 401 && body?.code === "login_required" && !AUTH_BOOTING && !String(path).startsWith("/api/auth/")) handleSessionExpired();
+      throw err;
+    }
     return body;
   }
   function toast(message, type = "success", ms = 3600) {
@@ -550,7 +580,7 @@
         return `<div class="ai-empty ai-new-empty"><span class="orb-placeholder"></span><strong>新对话已创建</strong><span>直接输入问题开始，AI会基于当前全市场快照、因子、资金流与作战计划回答。也可以点下方快捷问题，或点“重新生成今日策略”生成一份完整作战会议（会另存为新对话，不覆盖当前聊天）。</span></div>`;
       }
       if (S.data?.ai?.analysis) return aiMessageHtml({ role: "assistant", kind: "briefing", content: S.data.ai.analysis, created_at: S.data.ai.created_at, meta: {} }, full);
-      return `<div class="ai-empty"><span class="orb-placeholder"></span><span>${llm.connected ? "点击下方按钮生成今日作战策略，然后可以就任意结论连续追问。" : "内置模型尚未连接，请在模型设置中配置。"}</span></div>`;
+      return `<div class="ai-empty"><span class="orb-placeholder"></span><span>${llm.connected ? "点击下方按钮生成今日作战策略，然后可以就任意结论连续追问。" : (isAdmin() ? "内置模型尚未连接，请在模型设置中配置。" : "内置模型尚未连接，请联系管理员配置模型。")}</span></div>`;
     }
     let html = S.messages.map((m) => aiMessageHtml(m, full)).join("");
     if (S.aiStreaming) {
@@ -624,7 +654,11 @@
       const res = await api("/api/ai/conversations");
       S.conversations = res.conversations || [];
       S.conversationsLoaded = true;
-    } catch (error) { console.warn("loadConversations", error); }
+    } catch (error) {
+      // During boot, let an expired session bubble up so bootAuth can show the login gate cleanly.
+      if (error?.status === 401 && error.code === "login_required" && AUTH_BOOTING) throw error;
+      console.warn("loadConversations", error);
+    }
   }
   async function loadConversation(id = null) {
     try {
@@ -694,7 +728,11 @@
   }
   async function generateAI(question = "") {
     if (S.aiBusy) return;
-    if (!S.data?.llm?.connected) { openLlmDialog(); toast("请先连接内置模型。", "info"); return; }
+    if (!S.data?.llm?.connected) {
+      if (isAdmin()) { openLlmDialog(); toast("请先连接内置模型。", "info"); }
+      else toast("AI 模型尚未连接，请联系管理员配置模型。", "info", 4200);
+      return;
+    }
     S.aiBusy = true;
     renderAI();
     try {
@@ -734,7 +772,11 @@
   async function sendChat(question) {
     const q = String(question || "").trim();
     if (!q || S.aiBusy || S.aiStreaming) return;
-    if (!S.data?.llm?.connected) { openLlmDialog(); toast("请先连接内置模型。", "info"); return; }
+    if (!S.data?.llm?.connected) {
+      if (isAdmin()) { openLlmDialog(); toast("请先连接内置模型。", "info"); }
+      else toast("AI 模型尚未连接，请联系管理员配置模型。", "info", 4200);
+      return;
+    }
     if (!S.conversationLoaded) await loadConversation();
     if (!S.conversationId) { await newConversation(); if (!S.conversationId) return; }
     S.messages.push({ role: "user", kind: "followup", content: q, created_at: new Date().toISOString() });
@@ -747,7 +789,9 @@
       const resp = await fetch(apiUrl("/api/ai/chat"), { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ question: q, conversation_id: S.conversationId }), signal: controller.signal });
       if (!resp.ok) {
         let detail = "";
-        try { const j = await resp.json(); detail = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail || j); } catch (_) { detail = await resp.text().catch(() => ""); }
+        let errBody = null;
+        try { errBody = await resp.json(); detail = typeof errBody.detail === "string" ? errBody.detail : JSON.stringify(errBody.detail || errBody); } catch (_) { detail = await resp.text().catch(() => ""); }
+        if (resp.status === 401 && errBody?.code === "login_required") handleSessionExpired();
         throw new Error(`HTTP ${resp.status}${detail ? " · " + detail.slice(0, 180) : ""}`);
       }
       if (!resp.body) throw new Error("浏览器不支持流式响应");
@@ -860,6 +904,7 @@
       <div class="panel cond-templates"><span class="panel-eyebrow">BROKER CONDITIONAL ORDER TEMPLATES</span><h3>券商常见条件单类型（按你券商实际支持选择）</h3><p class="sub">本页默认只生成“低吸买入 + 止损 + 固定目标止盈”三条；下面这些是券商平台常见的其他自动化类型，可自行设置或作为替代方案。</p><div class="cond-template-grid"><div class="cond-template"><span>01 · BUY DIP</span><strong>到价 / 区间买入</strong><p>到价买入、区间买入、智能买入。适合按计划区间低吸；不追高。本页默认买入规则用法。</p></div><div class="cond-template"><span>02 · STOP / TARGET</span><strong>止盈止损</strong><p>同时设置止损价与目标价，由券商自动卖出保护；多数券商都有，优先使用。本页卖出规则用法。</p></div><div class="cond-template"><span>03 · TRAILING</span><strong>回落卖出 / 移动止盈</strong><p>从阶段最高价回落X%卖出，或达到目标价后启动回落卖出；适合趋势仓，不是每家券商都有。</p></div><div class="cond-template"><span>04 · REBOUND BUY</span><strong>反弹买入</strong><p>从阶段最低价反弹X%买入，避免下跌途中直接接飞刀；本页默认不生成，适合你想等止跌确认时使用。</p></div><div class="cond-template"><span>05 · GRID</span><strong>网格交易</strong><p>设置价格区间、步长、每格股数/金额，自动高抛低吸；适合波动ETF，有破网、资金占用与手续费风险，本页默认不生成。</p></div></div></div>`;
   }
   async function loadConditional(groupId = null) {
+    if (!isAdmin()) { toast("需要管理员权限：条件单工作台仅管理员可用。", "error", 4200); return null; }
     try {
       const q = groupId ? `?group_id=${encodeURIComponent(groupId)}` : "";
       const data = await api(`/api/conditional${q}`);
@@ -881,6 +926,7 @@
     if (aw) aw.hidden = cond;
   }
   async function setExecMode(mode) {
+    if (!isAdmin()) { toast("需要管理员权限：实盘账户与条件单仅管理员可操作。", "error", 4200); return; }
     S.execMode = mode === "accounts" ? "accounts" : "conditional";
     try { window.localStorage.setItem("quantdesk_exec_mode", S.execMode); } catch (_) { /* ignore */ }
     renderExecMode();
@@ -888,6 +934,7 @@
     else await loadAccounts(S.selectedAccountId);
   }
   async function updateCondStatus(legId, status, extra = {}) {
+    if (!isAdmin()) { toast("需要管理员权限：条件单状态仅管理员可更新。", "error", 4200); return null; }
     try {
       const broker = $("condBrokerInput")?.value?.trim() || extra.broker || "";
       if (broker) { try { window.localStorage.setItem("quantdesk_cond_broker", broker); } catch (_) { /* ignore */ } }
@@ -897,6 +944,7 @@
     } catch (error) { toast(`更新条件单状态失败：${error.message}`, "error", 6000); return null; }
   }
   async function regenerateConditional() {
+    if (!isAdmin()) { toast("需要管理员权限：重新生成条件单仅管理员可操作。", "error", 4200); return; }
     if (S.condBusy) return; S.condBusy = true;
     const btn = $("condRegenerateBtn"); if (btn) { btn.disabled = true; btn.textContent = "正在重算…"; }
     try {
@@ -1026,12 +1074,14 @@
     $("auditList").innerHTML = S.auditLogs.length ? S.auditLogs.slice(0, 30).map((l) => `<div class="audit-row"><time>${esc(String(l.ts || "").slice(0, 19).replace("T", " "))}</time><span class="audit-event">${esc(AUDIT_EVENT_LABEL[l.event] || l.event)}</span><span class="audit-payload" title="${esc(auditSummary(l))}">${esc(auditSummary(l))}</span></div>`).join("") : `<div class="news-empty">暂无审计记录。</div>`;
   }
   async function loadAudit() {
+    if (!isAdmin()) return; // defense in depth: /api/audit is admin-only
     try {
       const res = await api(`/api/audit?account_id=${encodeURIComponent(S.selectedAccountId || "")}&limit=40`);
       S.auditLogs = res.logs || []; S.auditChain = res.chain || null; renderAudit();
     } catch (_) { /* non-fatal */ }
   }
   async function loadAccounts(preferredId = null) {
+    if (!isAdmin()) { toast("需要管理员权限：实盘账户仅管理员可用。", "error", 4200); return null; }
     const res = await api("/api/accounts");
     S.accounts = res.accounts || []; S.brokers = res.brokers || []; S.qmtRuntime = res.qmt_runtime || S.brokers?.find((b) => b.id === "qmt_real")?.runtime || null; S.dbMeta = res.db || null; S.auditChain = res.audit_chain || S.auditChain;
     const ids = new Set(S.accounts.map((a) => a.id));
@@ -1191,12 +1241,13 @@
     }
     renderAudit();
   }
-  function openAccountDialog(type = "qmt_real") {
+  function openBrokerAccountDialog(type = "qmt_real") {
+    if (!isAdmin()) { toast("需要管理员权限：实盘账户仅管理员可用。", "error", 4200); return; }
     const f = $("accountForm"); f.reset();
     const radio = f.querySelector(`input[name="account_type"][value="${type}"]`); if (radio) radio.checked = true;
     f.elements.initial_cash.value = S.data?.settings?.capital ?? 10000;
     syncAccountForm();
-    $("accountDialog").showModal();
+    $("brokerAccountDialog").showModal();
   }
   function syncAccountForm() {
     const f = $("accountForm");
@@ -1211,6 +1262,7 @@
   }
   async function submitAccountForm(event) {
     event.preventDefault();
+    if (!isAdmin()) { toast("需要管理员权限：实盘账户仅管理员可用。", "error", 4200); return; }
     const f = $("accountForm"), fd = new FormData(f);
     const typ = String(fd.get("account_type") || "qmt_real");
     const payload = { name: String(fd.get("name") || "").trim(), account_type: typ, initial_cash: typ === "manual_live" ? Number(fd.get("initial_cash")) : 0, broker: String(fd.get("broker") || "").trim(), account_no: String(fd.get("account_no") || "").trim(), qmt_path: String(fd.get("qmt_path") || "").trim(), qmt_account_type: String(fd.get("qmt_account_type") || "STOCK") };
@@ -1218,10 +1270,11 @@
     try {
       const res = await api("/api/accounts", { method: "POST", body: JSON.stringify(payload) });
       S.accounts = res.accounts || S.accounts; S.selectedAccountId = res.account.id; S.autoFormAccount = null;
-      $("accountDialog").close(); renderAccounts(true); await loadAudit(); toast(res.message || "真实账户已登记。", "success", 5200);
+      $("brokerAccountDialog").close(); renderAccounts(true); await loadAudit(); toast(res.message || "真实账户已登记。", "success", 5200);
     } catch (error) { toast(`登记真实账户失败：${error.message}`, "error", 7000); }
   }
   async function syncQmtAccount() {
+    if (!isAdmin()) { toast("需要管理员权限：实盘账户仅管理员可用。", "error", 4200); return; }
     const acc = currentAccount(); if (!acc || acc.account_type !== "qmt_real" || S.accountSyncing) return;
     S.accountSyncing = true; renderAccounts(false);
     try {
@@ -1234,6 +1287,7 @@
     } finally { S.accountSyncing = false; renderAccounts(false); }
   }
   async function cancelOrderUi(orderId) {
+    if (!isAdmin()) { toast("需要管理员权限：订单操作仅管理员可用。", "error", 4200); return; }
     const acc = currentAccount(); const qmt = acc?.account_type === "qmt_real";
     const msg = qmt ? "确定向 QMT 发送撤单请求吗？这将请求撤销真实券商委托；最终是否撤单成功以券商回报为准，已成交部分无法撤销。" : "确定将这笔真实人工待办作废吗？仅影响本地待办，不会向券商发送撤单指令；若已在券商App提交，请到官方App核对/撤单。";
     if (!window.confirm(msg)) return;
@@ -1327,6 +1381,7 @@
     renderAudit();
   }
   async function selectAccount(id) {
+    if (!isAdmin()) { toast("需要管理员权限：实盘账户仅管理员可用。", "error", 4200); return; }
     if (!S.accounts.some((a) => a.id === id)) return;
     S.selectedAccountId = id; S.autoFormAccount = null; S.lastAutoResult = null;
     try { window.localStorage.setItem("quantdesk_account", id); } catch (_) { /* ignore */ }
@@ -1334,10 +1389,11 @@
     await loadAudit();
   }
   function legacyOpenAccountDialog() {
+    if (!isAdmin()) { toast("需要管理员权限：实盘账户仅管理员可用。", "error", 4200); return; }
     const f = $("accountForm"); f.reset();
     f.elements.initial_cash.value = S.data?.settings?.capital ?? 10000;
     syncAccountForm();
-    $("accountDialog").showModal();
+    $("brokerAccountDialog").showModal();
   }
   function legacySyncAccountForm() {
     const typ = $("accountForm").querySelector('input[name="account_type"]:checked')?.value || "paper";
@@ -1346,6 +1402,7 @@
   }
   async function legacySubmitAccountForm(event) {
     event.preventDefault();
+    if (!isAdmin()) { toast("需要管理员权限：实盘账户仅管理员可用。", "error", 4200); return; }
     const f = $("accountForm"), fd = new FormData(f);
     const typ = String(fd.get("account_type") || "paper");
     const payload = { name: String(fd.get("name") || "").trim(), account_type: typ, initial_cash: Number(fd.get("initial_cash")), broker: String(fd.get("broker") || "").trim(), account_no: String(fd.get("account_no") || "").trim() };
@@ -1353,11 +1410,12 @@
     try {
       const res = await api("/api/accounts", { method: "POST", body: JSON.stringify(payload) });
       S.accounts = res.accounts || S.accounts; S.selectedAccountId = res.account.id; S.autoFormAccount = null;
-      $("accountDialog").close(); renderAccounts(true); await loadAudit(); toast(res.message || "账户已创建。");
+      $("brokerAccountDialog").close(); renderAccounts(true); await loadAudit(); toast(res.message || "账户已创建。");
     } catch (error) { toast(`创建账户失败：${error.message}`, "error"); }
   }
   async function saveAutomation(event) {
     event.preventDefault(); const acc = currentAccount(); if (!acc) return;
+    if (!isAdmin()) { toast("需要管理员权限：自动规则仅管理员可操作。", "error", 4200); return; }
     const f = $("autoForm"), fd = new FormData(f);
     const payload = { enabled: f.elements.enabled.checked, allow_risk_off: f.elements.allow_risk_off.checked, max_new_positions: Number(f.elements.max_new_positions.value), max_position_pct: Number(f.elements.max_position_pct.value), risk_pct: Number(f.elements.risk_pct.value), tp_mode: f.elements.tp_mode.value, trail_pct: Number(f.elements.trail_pct.value) };
     try {
@@ -1366,6 +1424,7 @@
     } catch (error) { toast(`保存自动规则失败：${error.message}`, "error"); }
   }
   async function runAutomationOnce() {
+    if (!isAdmin()) { toast("需要管理员权限：自动规则仅管理员可操作。", "error", 4200); return; }
     if (S.autoRunning) return; const acc = currentAccount(); if (!acc) return;
     if (!acc.automation.enabled) { toast("请先勾选“启用自动规则”并保存。", "info"); return; }
     S.autoRunning = true; const btn = $("runAutoBtn"); btn.classList.add("loading"); btn.disabled = true;
@@ -1381,6 +1440,7 @@
     finally { S.autoRunning = false; renderAccounts(false); }
   }
   function openFillDialog(orderId) {
+    if (!isAdmin()) { toast("需要管理员权限：订单回填仅管理员可用。", "error", 4200); return; }
     const acc = currentAccount(); const o = acc?.orders?.find((x) => x.id === orderId); if (!o) return;
     S.confirmOrderId = orderId; const f = $("fillForm");
     $("fillOrderInfo").innerHTML = `待办：<b>${esc(o.name)}（${esc(o.code || o.symbol.slice(-6))}）</b> · ${o.side === "buy" ? "买入" : "卖出"} · 委托 ${Number(o.shares).toLocaleString()} 股 @ ${fmtNum(o.price, 2)} · 来源 ${esc(o.source_label)}。<br>请填入券商官方 App 的<b>真实成交回单</b>，可部分成交分次回填。`;
@@ -1390,6 +1450,7 @@
   }
   async function submitFill(event) {
     event.preventDefault(); if (!S.confirmOrderId) return;
+    if (!isAdmin()) { toast("需要管理员权限：订单回填仅管理员可用。", "error", 4200); return; }
     const f = $("fillForm");
     try {
       const res = await api(`/api/orders/${encodeURIComponent(S.confirmOrderId)}/confirm`, { method: "POST", body: JSON.stringify({ fill_price: Number(f.elements.fill_price.value), fill_shares: Number(f.elements.fill_shares.value), note: f.elements.note.value.trim() }) });
@@ -1397,6 +1458,7 @@
     } catch (error) { toast(`回填失败：${error.message}`, "error", 5200); }
   }
   async function legacyCancelOrderUi(orderId) {
+    if (!isAdmin()) { toast("需要管理员权限：订单操作仅管理员可用。", "error", 4200); return; }
     if (!window.confirm("确定将这笔待人工确认订单撤单/作废吗？仅影响本地待办，不会向券商发送撤单指令。")) return;
     try {
       const res = await api(`/api/orders/${encodeURIComponent(orderId)}/cancel`, { method: "POST", body: JSON.stringify({}) });
@@ -1404,6 +1466,7 @@
     } catch (error) { toast(`作废失败：${error.message}`, "error"); }
   }
   async function resetSelectedAccount() {
+    if (!isAdmin()) { toast("需要管理员权限：实盘账户仅管理员可用。", "error", 4200); return; }
     const acc = currentAccount(); if (!acc || acc.account_type !== "paper") return;
     if (!window.confirm(`确定重置模拟账户「${acc.name}」吗？所有模拟持仓、订单、成交、盈亏将清空，自动规则关闭；初始资金恢复为 ${fmtMoney(acc.initial_cash)}。`)) return;
     try {
@@ -1413,6 +1476,7 @@
   }
   async function submitManualOrder(event) {
     event.preventDefault(); const acc = currentAccount(); if (!acc) return;
+    if (!isAdmin()) { toast("需要管理员权限：实盘下单仅管理员可用。", "error", 4200); return; }
     const f = $("manualOrderForm"), fd = new FormData(f); const btn = f.querySelector("button[type=submit]");
     const payload = { symbol: String(fd.get("symbol") || "").trim(), side: String(fd.get("side") || "buy"), shares: Number(fd.get("shares")), price: Number(fd.get("price")), note: String(fd.get("note") || "") };
     if (btn) btn.disabled = true;
@@ -1481,6 +1545,12 @@
     if (view === "market") renderMarketView();
     if (view === "factors") renderFactorView();
     if (view === "ai") { renderAI(); loadConversations().then(() => renderAI()).catch(() => {}); }
+    if (view === "paper" && !isAdmin()) {
+      // Regular members only see #paperAdminNotice (CSS lock); never request admin-only endpoints here.
+      S.execMode = "conditional";
+      window.scrollTo({ top: 0, behavior: "instant" });
+      return;
+    }
     if (view === "paper") {
       renderExecMode();
       if (S.execMode === "conditional") loadConditional(S.condSelectedGroup).catch((e) => toast(`条件单清单刷新失败：${e.message}`, "error"));
@@ -2019,11 +2089,13 @@
   function handleMobileAction(action) {
     const dlg = $("mobileSettingsDialog"); if (dlg && dlg.open) dlg.close();
     if (action === "server") { openServerDialog().catch(() => {}); return; }
+    if (action === "account") { openAccountDialog(); return; }
+    if (action === "admin") { openAdminConsole(); return; }
     if (action === "strategy") { openStrategyDialog(); return; }
-    if (action === "llm") { openLlmDialog(); return; }
+    if (action === "llm") { if (!isAdmin()) { toast("仅管理员可配置模型", "info"); return; } openLlmDialog(); return; }
     if (action === "refresh") { refreshAll(); return; }
     if (action === "about") {
-      toast("量策 QuantDesk V3.5 · AI策略中枢多对话 · 手机底部7项导航 · 同花顺指标策略回测/影子模拟盘/每日复盘 · SQLite schema v8", "info", 5200);
+      toast("量策 QuantDesk V3.6 · 多用户账号与角色权限 · AI策略中枢多对话 · 手机底部7项导航 · 同花顺指标策略回测/影子模拟盘/每日复盘 · SQLite schema v9", "info", 5200);
       return;
     }
   }
@@ -2054,6 +2126,7 @@
     $("apiFields").hidden = checked !== "openai_compatible";
   }
   function openLlmDialog() {
+    if (!isAdmin()) { toast("仅管理员可配置模型", "info", 3800); return; }
     const llm = S.data.llm;
     const form = $("llmForm");
     const prov = llm.provider === "openai_compatible" ? "openai_compatible" : "dsh_account";
@@ -2079,6 +2152,7 @@
   }
   async function saveLlmConfig(event, closeAfter = true) {
     if (event) event.preventDefault();
+    if (!isAdmin()) { toast("需要管理员权限：仅管理员可配置模型。", "error", 4200); return false; }
     const resultBox = $("llmTestResult");
     try {
       const res = await api("/api/llm/config", { method: "POST", body: JSON.stringify(llmFormPayload()) });
@@ -2092,6 +2166,7 @@
     }
   }
   async function testLlm() {
+    if (!isAdmin()) { toast("需要管理员权限：仅管理员可配置模型。", "error", 4200); return; }
     const box = $("llmTestResult");
     box.hidden = false; box.className = "llm-test-result"; box.textContent = "正在保存并测试模型连接…";
     if (!(await saveLlmConfig(null, false))) return;
@@ -2129,6 +2204,7 @@
 
   // ------------------------- loading / polling / events -------------------------
   async function refreshAll() {
+    if (!isAdmin()) { toast("需要管理员权限：仅管理员可刷新全市场。", "error", 4200); return; }
     if (S.refreshing) return;
     S.refreshing = true;
     const btn = $("refreshBtn");
@@ -2137,7 +2213,7 @@
       const res = await api("/api/refresh", { method: "POST", body: "{}" });
       S.data = res; S.aiDirty = Boolean(res.ai && res.ai.market_fetched_at !== res.meta.fetched_at);
       renderAll();
-      if (S.view === "paper" && !$("autoForm").contains(document.activeElement)) await loadAccounts(S.selectedAccountId);
+      if (isAdmin() && S.view === "paper" && !$("autoForm").contains(document.activeElement)) await loadAccounts(S.selectedAccountId);
       toast(`全市场快照已更新 · ${res.meta.returned_rows} 行 · ${fmtNum(res.meta.elapsed_seconds, 1)} 秒`);
     } catch (error) { toast(`刷新失败：${error.message}（仍展示上次快照）`, "error", 6000); }
     finally { S.refreshing = false; btn.classList.remove("loading"); btn.disabled = false; btn.querySelector("span").textContent = "刷新全市场"; }
@@ -2196,6 +2272,7 @@
     await loadSimAccount(id);
   }
   async function loadReview(run = false) {
+    if (run && !isAdmin()) { toast("需要管理员权限：只有管理员可生成每日复盘。", "error", 4200); return; }
     if (S.reviewBusy) return;
     S.reviewBusy = true; renderLab();
     try {
@@ -2206,6 +2283,7 @@
     finally { S.reviewBusy = false; renderLab(); }
   }
   async function applyDefense(accountId, mode) {
+    if (!isAdmin()) { toast("需要管理员权限：防守模式仅管理员可调整。", "error", 4200); return; }
     if (!accountId || S.reviewBusy) return;
     const reason = { normal: "复盘后恢复常规风控", half: "复盘提醒：新开仓减半", paused: "复盘预警：暂停新开仓" }[mode] || "";
     S.reviewBusy = true; renderLab();
@@ -2223,7 +2301,7 @@
     const rv = S.reviewState;
     const badge = $("labReviewBadge");
     if (badge) badge.textContent = S.reviewBusy ? "…" : String(rv?.accounts?.length || 0);
-    if (!rv) { root.innerHTML = `<div class="panel lab-loading">尚未生成复盘。点击“回放并生成今日复盘”，系统会按实际开盘/收盘价格核对信号偏差、回撤、相对基准与市场环境。</div>`; return; }
+    if (!rv) { root.innerHTML = `<div class="panel lab-loading">尚未生成复盘。${isAdmin() ? "点击“回放并生成今日复盘”，系统会按实际开盘/收盘价格核对信号偏差、回撤、相对基准与市场环境。" : "每日复盘由管理员回放生成；普通成员可在此查看已生成的复盘结果。"}</div>`; return; }
     const accts = rv.accounts || [];
     const mk = rv.market || {};
     const regimeCls = mk.regime === "risk_off" ? "alert" : (mk.regime === "risk_on" ? "healthy" : "watch");
@@ -2239,15 +2317,15 @@
       const flagTxt = (x.flags || []).length ? (x.flags || []).map((f) => ({ open_gap: "开盘跳空", close_reversal: "次日收盘反向", limit_skip: "涨跌停未成交" }[f] || f)).join(" / ") : "—";
       return `<tr><td>${esc(x.signal_date)}</td><td class="name">${esc(x.name)}<small>${esc(x.code)}</small></td><td><span class="lab-verdict ${x.action === "buy" ? "fail" : "pass"}">${x.action === "buy" ? "买入" : "卖出"}</span></td><td class="num">${fmtNum(x.signal_price, 2)}</td><td>${x.next_date ? esc(x.next_date) : "待下一交易日"}<small>${x.next_open == null ? "尚无实际开盘/收盘" : `开${fmtNum(x.next_open, 2)} / 收${fmtNum(x.next_close, 2)}`}</small></td><td class="num ${x.open_gap_pct == null ? "" : Math.abs(x.open_gap_pct) >= 3 ? "up" : ""}">${gapTxt}</td><td class="num ${x.next_close_move_pct == null ? "" : (x.next_close_move_pct > 0 ? "up" : x.next_close_move_pct < 0 ? "down" : "")}">${cmTxt}</td><td class="num ${x.favorable_move_pct == null ? "" : (x.favorable_move_pct > 0 ? "up" : x.favorable_move_pct < 0 ? "down" : "")}">${favTxt}</td><td><span class="rv-exec ${stCls}">${esc(x.status_label)}</span>${flagTxt !== "—" ? `<small class="rv-flag">${esc(flagTxt)}</small>` : ""}${x.order_note ? `<small>${esc(x.order_note)}</small>` : ""}</td></tr>`;
     }).join("");
-    root.innerHTML = `<div class="panel rv-top"><div><span class="panel-eyebrow">DAILY REVIEW · SIGNAL vs ACTUAL · RISK THROTTLE</span><h3>每日复盘与偏差预警 <span class="rv-status ${regimeCls}">市场：${esc(mk.label || "—")}</span></h3><p>复盘把每笔信号价与<b>次日实际开盘/收盘</b>对齐，并对照回测/基准；只给风控建议，不会偷偷改指标参数。${rv.generated_at ? `生成于 ${esc(fmtDateTime(rv.generated_at))} · 数据截至 ${esc(rv.trade_date || "—")}。` : ""}</p></div><div class="rv-top-actions"><button type="button" class="btn btn-primary" data-review-run ${S.reviewBusy ? "disabled" : ""}>${S.reviewBusy ? "正在回放并计算…" : "回放并生成今日复盘"}</button></div></div>
+    root.innerHTML = `<div class="panel rv-top"><div><span class="panel-eyebrow">DAILY REVIEW · SIGNAL vs ACTUAL · RISK THROTTLE</span><h3>每日复盘与偏差预警 <span class="rv-status ${regimeCls}">市场：${esc(mk.label || "—")}</span></h3><p>复盘把每笔信号价与<b>次日实际开盘/收盘</b>对齐，并对照回测/基准；只给风控建议，不会偷偷改指标参数。${rv.generated_at ? `生成于 ${esc(fmtDateTime(rv.generated_at))} · 数据截至 ${esc(rv.trade_date || "—")}。` : ""}</p></div><div class="rv-top-actions"><button type="button" class="btn btn-primary admin-only" data-review-run ${S.reviewBusy ? "disabled" : ""}>${S.reviewBusy ? "正在回放并计算…" : "回放并生成今日复盘"}</button></div></div>
       <div class="panel rv-market"><div class="rv-market-head"><span class="panel-eyebrow">MARKET REGIME · EQUAL-WEIGHT BASKET</span><span class="rv-status ${regimeCls}">${esc(mk.label || "—")}</span></div><div class="rv-market-grid"><div><small>基准指数</small><strong>${fmtNum(mk.benchmark_level, 0)}</strong><span>日涨跌 ${labSigned(mk.benchmark_day_pct ?? 0)}</span></div><div><small>MA20 / MA60</small><strong>${fmtNum(mk.ma20, 0)} / ${fmtNum(mk.ma60, 0)}</strong><span>${mk.below_ma20 ? "跌破MA20" : "站上MA20"} · ${mk.below_ma60 ? "跌破MA60" : "站上MA60"}</span></div><div><small>站上MA20个股</small><strong>${labNum(mk.above_ma20_pct, 1)}%</strong><span>站上MA60 ${labNum(mk.above_ma60_pct, 1)}%</span></div><div><small>20日涨幅中位数</small><strong>${labSigned(mk.median_ret20_pct ?? 0)}</strong><span>${mk.stocks_count || 0}只样本</span></div></div><p class="rv-market-note">${esc(mk.risk_note || "")}</p></div>
       ${accts.length ? accts.map((a) => {
         const sm = a.summary || {}, ex = a.execution || {};
         const mode = a.defense_mode || "normal", sug = a.suggested_defense || {};
         return `<div class="panel rv-card">
-          <div class="rv-card-head"><div><div class="rv-title-line"><h3>${esc(a.name)}</h3><span class="rv-status ${statusCls[a.status] || "warming"}">${esc(a.status_label || a.status)}</span><span class="rv-score" title="复盘健康分（风控触发扣分，不是收益预测）">健康分 ${a.health_score}</span></div><p>${esc(a.strategy_name)} · 数据截至 ${esc(a.trade_date)} · 当前防守：<b>${esc(a.defense_label || modeLabel[mode])}</b></p></div><div class="rv-defense"><span>防守模式</span><div class="rv-defense-btns">${["normal", "half", "paused"].map((m) => `<button type="button" data-defense-account="${esc(a.account_id)}" data-defense-mode="${m}" class="rv-def-btn ${mode === m ? "active" : ""} ${sug.mode === m && mode !== m ? "suggest" : ""}" ${S.reviewBusy ? "disabled" : ""}>${modeLabel[m]}${sug.mode === m && mode !== m ? " · 建议" : ""}</button>`).join("")}</div></div></div>
+          <div class="rv-card-head"><div><div class="rv-title-line"><h3>${esc(a.name)}</h3><span class="rv-status ${statusCls[a.status] || "warming"}">${esc(a.status_label || a.status)}</span><span class="rv-score" title="复盘健康分（风控触发扣分，不是收益预测）">健康分 ${a.health_score}</span></div><p>${esc(a.strategy_name)} · 数据截至 ${esc(a.trade_date)} · 当前防守：<b>${esc(a.defense_label || modeLabel[mode])}</b></p></div><div class="rv-defense admin-only"><span>防守模式</span><div class="rv-defense-btns">${["normal", "half", "paused"].map((m) => `<button type="button" data-defense-account="${esc(a.account_id)}" data-defense-mode="${m}" class="rv-def-btn ${mode === m ? "active" : ""} ${sug.mode === m && mode !== m ? "suggest" : ""}" ${S.reviewBusy ? "disabled" : ""}>${modeLabel[m]}${sug.mode === m && mode !== m ? " · 建议" : ""}</button>`).join("")}</div></div></div>
           <div class="rv-summary-grid"><div><small>虚拟总资产</small><strong>${fmtMoney(sm.total_equity ?? 0, 0)}</strong><span>收益率 ${labSigned(sm.total_return_pct ?? 0)} · 相对基准 ${labSigned(sm.excess_return_pct ?? 0)}</span></div><div><small>当前回撤 / 最大回撤</small><strong class="${(sm.current_drawdown_pct || 0) < 0 ? "down" : ""}">${labNum(sm.current_drawdown_pct ?? 0, 2)}% / ${labNum(sm.max_drawdown_pct ?? 0, 2)}%</strong><span>回测全期最大回撤 ${labNum(sm.backtest_maxdd_pct ?? 0, 2)}%</span></div><div><small>近${sm.rolling_days || 0}日滚动超额</small><strong class="${labCls(sm.rolling_excess_pct)}">${sm.rolling_excess_pct == null ? "—" : labSigned(sm.rolling_excess_pct)}</strong><span>基准同窗口对照</span></div><div><small>近期平仓胜率 / 连亏</small><strong>${sm.recent_win_rate_pct == null ? "—" : labNum(sm.recent_win_rate_pct, 1) + "%"} <span class="rv-small">连亏 ${sm.consecutive_losses ?? 0}笔</span></strong><span>回测胜率 ${sm.backtest_win_rate_pct == null ? "—" : labNum(sm.backtest_win_rate_pct, 1) + "%"} · 回测全期收益 ${labSigned(sm.backtest_full_return_pct ?? 0)}</span></div></div>
-          <div class="rv-suggest"><b>系统建议：</b>${esc(sug.label || "—")} — ${esc(sug.reason || "")} ${mode !== (sug.mode || "normal") ? `<em>（当前与建议不一致，可直接点上方对应防守按钮应用）</em>` : ""}</div>
+          <div class="rv-suggest"><b>系统建议：</b>${esc(sug.label || "—")} — ${esc(sug.reason || "")} ${mode !== (sug.mode || "normal") ? (isAdmin() ? `<em>（当前与建议不一致，可直接点上方对应防守按钮应用）</em>` : `<em>（当前与建议不一致，防守模式调整仅管理员可操作）</em>`) : ""}</div>
           ${(a.triggers || []).length ? `<div class="rv-triggers">${(a.triggers || []).map(triggerHtml).join("")}</div>` : `<div class="rv-ok">当前没有风控触发；继续按规则执行并积累前瞻样本。</div>`}
           ${(a.recommendations || []).length ? `<div class="rv-rec"><h4>复盘结论与调整建议</h4><ul>${a.recommendations.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>${(a.research_notes || []).length ? `<div class="rv-research"><b>研究层候选调整（仅记录假设，不自动应用；须重新回测训练/样本外）：</b><ul>${a.research_notes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}</div>` : ""}
           <div class="rv-exec-head"><h4>信号价 vs 次日实际开盘/收盘 <em>${ex.signals_reviewed || 0}条信号：待验证 ${ex.awaiting || 0} · 已成交 ${ex.filled || 0} · 跳过 ${ex.skipped || 0} · 跳空≥${ex.gap_threshold_pct || 3}% ${ex.gap_events || 0} · 次日收盘反向≥${ex.reversal_threshold_pct || 2}% ${ex.reversal_events || 0}</em></h4><span>“有利变动”：买入看次日收盘相对信号价涨幅；卖出看避免的跌幅。未成交/涨跌停不记为成交。</span></div>
@@ -2380,7 +2458,7 @@
       sel.value = S.simNewStrategy;
     }
     const st = S.simState;
-    if (!st || st.account.id !== S.simSelectedId) { box.innerHTML = `<div class="panel lab-loading">${accounts.length ? "正在加载模拟账户明细…" : "尚无模拟账户；可在下方开一个10万虚拟模拟盘。"}</div>`; return; }
+    if (!st || st.account.id !== S.simSelectedId) { box.innerHTML = `<div class="panel lab-loading">${accounts.length ? "正在加载模拟账户明细…" : (isAdmin() ? "尚无模拟账户；可在下方开一个10万虚拟模拟盘。" : "尚无模拟账户；开新模拟盘仅管理员可操作。")}</div>`; return; }
     const a = st.account, m = st.metrics || {}, pos = st.positions || [], pend = st.pending_orders || [], trades = st.trades || [], eq = st.equity || [];
     const strat = st.strategy || {};
     const pendingRows = pend.length ? `<div class="lab-table-wrap" style="margin-bottom:7px"><table class="lab-table"><thead><tr><th>方向</th><th>股票</th><th>信号日</th><th class="num">信号收盘价</th><th>触发原因</th><th>执行安排</th></tr></thead><tbody>${pend.map((o) => `<tr><td><span class="lab-verdict ${o.side === "buy" ? "fail" : "pass"}">${o.side === "buy" ? "买入" : "卖出"}</span></td><td class="name">${esc(o.name)}<small>${esc(o.code)}</small></td><td>${esc(o.signal_date)}</td><td class="num">${fmtNum(o.signal_price, 2)}</td><td>${esc(o.reason || "")}</td><td>下一交易日开盘价仿真${o.side === "buy" ? "；按名单顺序，仓位满5只后其余跳过" : "；先卖后买"}</td></tr>`).join("")}</tbody></table></div><p class="sim-pending-note"><b>这是模拟挂单，不是券商委托。</b>下一交易日开盘按开盘价±滑点模拟成交；开盘涨停不买、开盘跌停不卖；T+1、100股整数倍、佣金0.03%（最低¥5）、卖出印花税0.05%。</p>` : `<div class="lab-empty">当前没有待成交信号。${a.last_signal_date ? `最近已评估 ${esc(a.last_signal_date)} 收盘信号。` : ""}<br>下一个交易日 15:05 后再点“运行/回放模拟盘”，才会用当日收盘数据生成新的次日信号。</div>`;
@@ -2390,7 +2468,7 @@
     const chartHtml = eq.length >= 2 ? `<canvas id="simEquityCanvas" class="lab-equity-canvas" aria-label="模拟盘净值曲线"></canvas>` : `<div class="lab-empty" style="border:1px dashed #2b435a;border-radius:8px">净值曲线将从首个已回放的交易日开始记录。当前只有起点 ¥100,000；周一收盘后运行回放，即出现第2个净值点。</div>`;
     box.innerHTML = `<div class="panel sim-panel" style="padding:14px 15px">
       <div class="sim-top"><div><span class="panel-eyebrow">SHADOW PAPER ACCOUNT · VIRTUAL MONEY ONLY</span><h3>${esc(a.name)} <span class="lab-badge green">模拟中 · 虚拟资金</span></h3><p>跟随策略：${esc(a.strategy_name)} · 开始 ${esc(a.started_at?.slice(0, 10) || "")} · 最近运行 ${esc(fmtDateTime(a.last_run_at))}</p></div>
-        <div class="sim-actions"><button type="button" class="btn btn-outline" data-lab-tab="guide">同花顺怎么对照？</button><button type="button" class="btn btn-primary" id="simRunBtn" data-sim-run ${S.simBusy ? "disabled" : ""}>${S.simBusy ? "正在回放…" : "运行 / 回放模拟盘"}</button></div></div>
+        <div class="sim-actions"><button type="button" class="btn btn-outline" data-lab-tab="guide">同花顺怎么对照？</button><button type="button" class="btn btn-primary admin-only" id="simRunBtn" data-sim-run ${S.simBusy ? "disabled" : ""}>${S.simBusy ? "正在回放…" : "运行 / 回放模拟盘"}</button></div></div>
       <div class="sim-metrics">
         <div class="sim-metric"><small>总资产（虚拟）</small><strong>${fmtMoney(a.total_equity, 0)}</strong><span>初始 ¥${nf(0, 0).format(a.initial_cash)}</span></div>
         <div class="sim-metric"><small>累计盈亏</small><strong class="${labCls(a.total_pnl)}">${fmtMoneySigned(a.total_pnl, 0)}</strong><span>收益率 ${labSigned(a.total_return_pct)}</span></div>
@@ -2453,7 +2531,7 @@
     $("labUniverseAsOf").textContent = `成交额前${S.labData.universe?.count ?? "—"}非ST A股 · ${S.labData.universe?.as_of ? fmtDateTime(S.labData.universe.as_of) : ""}`;
     const sum = simAccountSummary();
     if (sum) { $("labSimEquityHero").textContent = fmtMoney(sum.account.total_equity, 0); $("labSimHeroNote").textContent = `${sum.account.name} · ${labSigned(sum.account.total_return_pct)}`; }
-    else { $("labSimEquityHero").textContent = "未开户"; $("labSimHeroNote").textContent = "可在模拟交易页开一个10万虚拟盘"; }
+    else { $("labSimEquityHero").textContent = "未开户"; $("labSimHeroNote").textContent = isAdmin() ? "可在模拟交易页开一个10万虚拟盘" : "影子模拟盘由管理员统一维护"; }
     $("labStratCount").textContent = String(items.length);
     $("labSimCount").textContent = String(S.labData.simAccounts?.length || 0);
     if (S.labTab === "strategies") renderLabStrategies();
@@ -2471,6 +2549,7 @@
     toast(ok ? `${label}已复制。请到同花顺AI策略编辑助手/问财策略粘贴核对；本页不会自动操作同花顺。` : "复制失败，请手动选择文本。", ok ? "success" : "error", 4800);
   }
   async function runSimAccount() {
+    if (!isAdmin()) { toast("需要管理员权限：运行 / 回放模拟盘仅管理员可操作。", "error", 4200); return; }
     if (S.simBusy || !S.simSelectedId) return;
     S.simBusy = true; renderLab();
     try {
@@ -2483,6 +2562,7 @@
     finally { S.simBusy = false; renderLab(); }
   }
   async function createSimAccount() {
+    if (!isAdmin()) { toast("需要管理员权限：开新模拟盘仅管理员可操作。", "error", 4200); return; }
     if (S.simBusy) return;
     const sid = $("simNewStrategy")?.value || "v2_ma_trend";
     S.simNewStrategy = sid; S.simBusy = true; renderLab();
@@ -2504,12 +2584,12 @@
         S.data = fresh;
         if (previousAi && fresh.ai && previousAi.id === fresh.ai.id) S.data.ai = fresh.ai;
         if (!document.querySelector("dialog[open]")) renderAll();
-        if (S.view === "paper" && !$("autoForm").contains(document.activeElement)) await loadAccounts(S.selectedAccountId);
+        if (isAdmin() && S.view === "paper" && !$("autoForm").contains(document.activeElement)) await loadAccounts(S.selectedAccountId);
         toast("实时行情已更新。", "info", 1800);
       } else if (fresh.market_status.state !== S.data.market_status.state || fresh.summary.selected_count !== S.data.summary.selected_count) {
         S.data = fresh;
         if (!document.querySelector("dialog[open]")) renderAll();
-        if (S.view === "paper" && !$("autoForm").contains(document.activeElement)) await loadAccounts(S.selectedAccountId);
+        if (isAdmin() && S.view === "paper" && !$("autoForm").contains(document.activeElement)) await loadAccounts(S.selectedAccountId);
       }
     } catch (_) { /* silent on a transient poll failure; manual refresh reports errors */ }
     finally { S.polling = false; }
@@ -2618,9 +2698,9 @@
       if (condReset) { await updateCondStatus(condReset.dataset.condReset, "draft", { broker: "", broker_ref: "", note: "" }); return; }
       const accountItem = event.target.closest("[data-account-id]");
       if (accountItem) { selectAccount(accountItem.dataset.accountId); return; }
-      if (event.target.closest("#openCreateAccountBtn")) { openAccountDialog(); return; }
-      if (event.target.closest("#onboardQmtBtn")) { openAccountDialog("qmt_real"); return; }
-      if (event.target.closest("#onboardManualBtn")) { openAccountDialog("manual_live"); return; }
+      if (event.target.closest("#openCreateAccountBtn")) { openBrokerAccountDialog(); return; }
+      if (event.target.closest("#onboardQmtBtn")) { openBrokerAccountDialog("qmt_real"); return; }
+      if (event.target.closest("#onboardManualBtn")) { openBrokerAccountDialog("manual_live"); return; }
       if (event.target.closest("#accountSyncBtn")) { syncQmtAccount(); return; }
       if (event.target.closest("#accountResetBtn")) { resetSelectedAccount(); return; }
       if (event.target.closest("#runAutoBtn")) { runAutomationOnce(); return; }
@@ -2641,9 +2721,20 @@
       if (event.target.closest("#mobileSettingsBtn")) { const md = $("mobileSettingsDialog"); if (md) md.showModal(); return; }
       const mobileAction = event.target.closest("[data-mobile-action]");
       if (mobileAction) { handleMobileAction(mobileAction.dataset.mobileAction); return; }
+      if (event.target.closest("#userChip")) { openAccountDialog(); return; }
+      const openAccountBtn = event.target.closest("[data-open-account]");
+      if (openAccountBtn) { openAccountDialog(); return; }
+      const openAdminBtn = event.target.closest("[data-open-admin]");
+      if (openAdminBtn) { openAdminConsole({ allowNonAdmin: Boolean(openAdminBtn.closest("#paperAdminNotice")) }); return; }
+      const revokeBtn = event.target.closest("[data-revoke-session]");
+      if (revokeBtn) { revokeSession(revokeBtn.dataset.revokeSession, revokeBtn); return; }
+      if (event.target.closest("[data-sessions-retry]")) { loadSessionsList({ force: true }); return; }
       if (event.target.closest("#refreshBtn")) { refreshAll(); return; }
       if (event.target.closest("#openStrategySettings, #openStrategySettingsSide")) { openStrategyDialog(); return; }
-      if (event.target.closest("#llmPill, #aiViewOpenLlm")) { openLlmDialog(); return; }
+      if (event.target.closest("#llmPill, #aiViewOpenLlm")) {
+        if (!isAdmin()) { toast("仅管理员可配置模型", "info", 3800); return; }
+        openLlmDialog(); return;
+      }
       if (event.target.closest("#serverConfigBtn")) { openServerDialog().catch(() => {}); return; }
       const closeBtn = event.target.closest("[data-close]");
       if (closeBtn) { $(closeBtn.dataset.close).close(); return; }
@@ -2672,6 +2763,7 @@
     });
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && S.detailSymbol) { closeDrawer(); return; }
+      if ($("authGate") && !$("authGate").hidden) return; // login gate is modal: keep app shortcuts inert
       const tgt = event.target;
       if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(tgt?.tagName) && !tgt?.isContentEditable) { event.preventDefault(); $("globalSearch").focus(); return; }
       const row = tgt?.closest?.("tr[data-symbol]");
@@ -2753,6 +2845,7 @@
         }
       }, 180);
     });
+    bindAuthEvents();
     window.setInterval(updateClock, 1000);
     window.setInterval(pollMarket, 20000);
   }
@@ -2761,7 +2854,10 @@
     const ctrl = new AbortController(); const timer = window.setTimeout(() => ctrl.abort(), 9000);
     try {
       const tk = String(token || "").trim();
-      const res = await fetch((base || "") + "/api/health", { cache: "no-store", signal: ctrl.signal, headers: tk ? { Authorization: `Bearer ${tk}`, "bypass-tunnel-reminder": "true" } : { "bypass-tunnel-reminder": "true" } });
+      // Server access token goes in X-QuantDesk-Token (never as a user session Bearer token); /api/health needs no session.
+      const headers = { "bypass-tunnel-reminder": "true", "ngrok-skip-browser-warning": "true" };
+      if (tk) headers["X-QuantDesk-Token"] = tk;
+      const res = await fetch((base || "") + "/api/health", { cache: "no-store", signal: ctrl.signal, headers });
       if (res.status === 401) throw new Error("访问口令错误或缺失（HTTP 401）");
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const health = await res.json();
@@ -2823,6 +2919,557 @@
       serverResult(false, `连接失败：${esc(msg)}。${netHint}<br>同一Wi-Fi：电脑运行 <code>start-quantdesk-lan.cmd</code>，地址 <code>http://电脑局域网IP:8765</code>。<br>不同网络/4G/5G：电脑运行 <code>start-quantdesk-remote.cmd</code>，填窗口显示的<b>当前</b>公网地址 + 访问口令；电脑必须保持开机联网。访问口令错误会显示 HTTP 401。`);
     }
   }
+  // ==========================================================================
+  // V3.6 · Auth gate (first-run setup / login / register), account security & role UI
+  // ==========================================================================
+  const AUTH_COPY = {
+    setup: { eyebrow: "FIRST-RUN SETUP", title: "初始化管理员账号", subtitle: "首次启动：创建第一个管理员账号，开始使用量策 QuantDesk。", submit: "创建管理员并进入", pending: "正在创建管理员…" },
+    login: { eyebrow: "ACCOUNT LOGIN", title: "登录", subtitle: "使用已有账号进入你的研究终端。", submit: "登录", pending: "正在登录…" },
+    register: { eyebrow: "CREATE ACCOUNT", title: "注册成员账号", subtitle: "创建你的个人账号，拥有独立的 AI 对话与策略参数。", submit: "注册并进入", pending: "正在注册…" },
+  };
+  function isAccessTokenError(body) { return Boolean(body && typeof body.detail === "string" && body.detail.includes("访问口令")); }
+  function storeAuthSession(payload) {
+    SESSION_TOKEN = String(payload?.token || "");
+    CURRENT_USER = payload?.user || null;
+    try {
+      if (SESSION_TOKEN) window.localStorage.setItem(SESSION_TOKEN_KEY, SESSION_TOKEN);
+      if (CURRENT_USER) window.localStorage.setItem(USER_KEY, JSON.stringify(CURRENT_USER));
+    } catch (_) { /* ignore */ }
+  }
+  function clearAuthSession() {
+    SESSION_TOKEN = "";
+    CURRENT_USER = null;
+    try { window.localStorage.removeItem(SESSION_TOKEN_KEY); window.localStorage.removeItem(USER_KEY); } catch (_) { /* ignore */ }
+    applyRoleUi();
+  }
+  function resetClientStateForAuth() {
+    try { S.aiStreamController?.abort(); } catch (_) { /* ignore */ }
+    S.data = null; S.accounts = []; S.brokers = []; S.selectedAccountId = null; S.qmtRuntime = null;
+    S.auditLogs = []; S.auditChain = null; S.dbMeta = null;
+    S.conditional = null; S.condSelectedGroup = null; S.pendingCondLegId = null;
+    S.conversations = []; S.conversationId = null; S.messages = []; S.conversationLoaded = false; S.conversationsLoaded = false;
+    S.aiBusy = false; S.aiStreaming = false; S.aiStreamText = ""; S.aiStreamController = null;
+    S.labData = null; S.labDetail = null; S.labLoaded = false; S.labBusy = false; S.labDetailBusy = false;
+    S.simSelectedId = null; S.simState = null; S.simBusy = false;
+    S.reviewState = null; S.reviewBusy = false; S.reviewLoaded = false;
+    S.detail = null; S.detailSymbol = null; S.searchResults = []; S.searchFocus = -1;
+    try { $("searchDropdown").hidden = true; } catch (_) { /* ignore */ }
+  }
+  function userRoleLabel(user = CURRENT_USER) { return user?.role === "admin" ? "管理员" : "成员"; }
+  function userInitial(user = CURRENT_USER) {
+    const name = String(user?.display_name || user?.username || "?").trim();
+    return Array.from(name)[0] || "?";
+  }
+  function applyRoleUi() {
+    const admin = isAdmin();
+    document.documentElement.classList.toggle("is-admin", admin);
+    const u = CURRENT_USER;
+    if (!u) return;
+    const name = u.display_name || u.username || "用户";
+    const role = userRoleLabel(u);
+    const initial = userInitial(u);
+    const set = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+    set("userChipAvatar", initial); set("userChipName", name); set("userChipRole", role);
+    set("accountAvatar", initial); set("accountDisplayName", name); set("accountUsername", `@${u.username || "—"}`);
+    set("accountRoleBadge", role);
+    set("accountRoleDesc", admin ? "管理员 · 全部研究功能 + 实盘账户 / 条件单 / 模型配置 / 管理后台" : "普通成员 · 行情 / 选股 / 因子 / 自己的 AI 与参数；策略实验室只读");
+    set("accountServer", API_BASE || "本机（同源）");
+    set("mobileAccountAvatar", initial); set("mobileAccountName", name);
+    set("mobileAccountMeta", `@${u.username || "—"} · ${API_BASE || "本机（同源）"}`);
+    set("mobileAccountRole", role);
+    const chip = $("userChip");
+    if (chip) { chip.title = `${name} · @${u.username || ""} · ${role}`; chip.setAttribute("aria-label", `账号与安全：${name}，${role}`); }
+    const pill = $("llmPill");
+    if (pill) pill.title = admin ? "配置内置大模型" : "查看当前模型（仅管理员可配置）";
+  }
+  function updateAuthGateServerLabel() {
+    const el = $("authServerLabel");
+    if (el) el.textContent = API_BASE || "本机（同源）";
+  }
+  function setAuthGateMessage(kind, message) {
+    const err = $("authGateError"), notice = $("authGateNotice");
+    if (err) { err.hidden = !(kind === "error" && message); err.textContent = kind === "error" ? (message || "") : ""; }
+    if (notice) { notice.hidden = !(kind === "notice" && message); notice.textContent = kind === "notice" ? (message || "") : ""; }
+  }
+  function clearAuthFieldErrors() {
+    $$("#authForm .auth-field").forEach((f) => f.classList.remove("is-invalid"));
+    $$("#authForm input").forEach((i) => i.removeAttribute("aria-invalid"));
+  }
+  function setAuthMode(mode, options = {}) {
+    const allowReg = AUTH_STATUS ? Boolean(AUTH_STATUS.allow_registration) : true;
+    let target = ["setup", "login", "register"].includes(mode) ? mode : "login";
+    if (target === "setup" && AUTH_STATUS && !AUTH_STATUS.needs_setup) target = "login";
+    if (target === "register" && !allowReg) target = "login";
+    AUTH_MODE = target;
+    const gate = $("authGate");
+    if (!gate) return;
+    const copy = AUTH_COPY[target];
+    const set = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+    set("authGateEyebrow", copy.eyebrow); set("authGateTitle", copy.title); set("authGateSubtitle", copy.subtitle);
+    const btn = $("authSubmitBtn");
+    if (btn && !btn.classList.contains("is-busy")) btn.textContent = copy.submit;
+    const isNew = target !== "login";
+    $$("#authForm [data-auth-field]").forEach((el) => { el.hidden = !isNew; });
+    if ($("authConfirm")) $("authConfirm").required = isNew;
+    if ($("authDisplayName")) $("authDisplayName").required = false;
+    if ($("authPassword")) $("authPassword").autocomplete = isNew ? "new-password" : "current-password";
+    if ($("authConfirm")) $("authConfirm").autocomplete = "new-password";
+    const tabs = $("authModeTabs");
+    const showTabs = target !== "setup" && allowReg;
+    if (tabs) {
+      tabs.hidden = !showTabs;
+      ["login", "register"].forEach((m) => {
+        const b = tabs.querySelector(`[data-auth-mode="${m}"]`);
+        if (!b) return;
+        const on = m === target;
+        b.setAttribute("aria-selected", on ? "true" : "false");
+        b.tabIndex = on ? 0 : -1;
+        b.classList.toggle("active", on);
+      });
+    }
+    const toggle = $("authToggleRow");
+    if (toggle) {
+      if (target === "login" && allowReg) { toggle.hidden = false; toggle.innerHTML = `<span>没有账号？</span><button type="button" class="auth-link" data-auth-mode="register">注册</button>`; }
+      else if (target === "register") { toggle.hidden = false; toggle.innerHTML = `<span>已有账号？</span><button type="button" class="auth-link" data-auth-mode="login">返回登录</button>`; }
+      else { toggle.hidden = true; toggle.innerHTML = ""; }
+    }
+    const setupNote = $("authSetupNote"), regNote = $("authRegisterNote"), loginNote = $("authLoginNote");
+    if (setupNote) setupNote.hidden = target !== "setup";
+    if (regNote) regNote.hidden = target !== "register";
+    if (loginNote) {
+      if (target === "login" && !allowReg) {
+        loginNote.hidden = false; loginNote.classList.add("is-warn");
+        loginNote.innerHTML = `<b>自助注册已关闭：</b>管理员已关闭自助注册，请联系管理员创建账号。`;
+      } else { loginNote.hidden = true; loginNote.innerHTML = ""; loginNote.classList.remove("is-warn"); }
+    }
+    if (!options.keepMessage) setAuthGateMessage("none", "");
+    clearAuthFieldErrors();
+    if ($("authForm")) $("authForm").setAttribute("data-mode", target);
+  }
+  function showAuthGate(mode = "login", options = {}) {
+    hideLoading();
+    AUTH_BOOTING = false; AUTH_PENDING = false;
+    $$("dialog[open]").forEach((d) => { if (d.id !== "serverDialog") { try { d.close(); } catch (_) { /* ignore */ } } });
+    S.lastFocus = null;
+    if ($("stockDrawer")?.classList.contains("open")) closeDrawer();
+    const wb = $("warningBanner"); if (wb) wb.hidden = true;
+    document.documentElement.classList.add("auth-locked");
+    const app = $("app"); if (app) { app.inert = true; app.setAttribute("aria-hidden", "true"); }
+    const gate = $("authGate"); if (gate) gate.hidden = false;
+    updateAuthGateServerLabel();
+    setAuthGateMessage(options.error ? "error" : (options.notice ? "notice" : "none"), options.error || options.notice || "");
+    setAuthMode(mode, { keepMessage: true });
+    const focusTarget = AUTH_MODE === "login" ? $("authUsername") : ($("authDisplayName") || $("authUsername"));
+    window.setTimeout(() => { const g = $("authGate"); if (g && !g.hidden) { try { focusTarget?.focus?.({ preventScroll: true }); } catch (_) { focusTarget?.focus?.(); } } }, 80);
+  }
+  function hideAuthGate() {
+    const gate = $("authGate"); if (gate) gate.hidden = true;
+    document.documentElement.classList.remove("auth-locked");
+    const app = $("app"); if (app) { app.inert = false; app.removeAttribute("aria-hidden"); }
+  }
+  function handleSessionExpired(message = "登录已过期，请重新登录") {
+    if (AUTH_BOOTING) return;
+    if ($("authGate") && !$("authGate").hidden) return;
+    clearAuthSession();
+    resetClientStateForAuth();
+    showAuthGate("login", { notice: message });
+    const now = Date.now();
+    if (now - lastExpiryNoticeAt > 1500) { lastExpiryNoticeAt = now; toast(message, "info", 4200); }
+  }
+  function authFieldFail(input, message) {
+    if (input) {
+      const field = input.closest(".auth-field");
+      if (field) field.classList.add("is-invalid");
+      input.setAttribute("aria-invalid", "true");
+      try { input.focus({ preventScroll: false }); } catch (_) { input.focus(); }
+    }
+    setAuthGateMessage("error", message);
+  }
+  async function submitAuthForm(event) {
+    event?.preventDefault?.();
+    if (AUTH_PENDING) return;
+    clearAuthFieldErrors();
+    setAuthGateMessage("none", "");
+    const mode = AUTH_MODE;
+    const allowReg = AUTH_STATUS ? Boolean(AUTH_STATUS.allow_registration) : true;
+    if (mode === "register" && !allowReg) { setAuthMode("login"); setAuthGateMessage("error", "管理员已关闭自助注册，请联系管理员创建账号。"); return; }
+    const displayName = $("authDisplayName")?.value.trim() || "";
+    const username = $("authUsername")?.value.trim() || "";
+    const password = $("authPassword")?.value || "";
+    const confirm = $("authConfirm")?.value || "";
+    if (!username) { authFieldFail($("authUsername"), "请输入用户名。"); return; }
+    if (mode !== "login" && !/^[A-Za-z0-9_.\-\u4e00-\u9fff]{2,32}$/.test(username)) { authFieldFail($("authUsername"), "用户名需为 2–32 位，仅支持中英文、数字、下划线、短横线和点。"); return; }
+    if (!password) { authFieldFail($("authPassword"), "请输入密码。"); return; }
+    if (mode !== "login") {
+      if (password.length < 8) { authFieldFail($("authPassword"), "密码至少需要 8 位。"); return; }
+      if (password.length > 72) { authFieldFail($("authPassword"), "密码不能超过 72 位。"); return; }
+      if (password.toLowerCase() === username.toLowerCase()) { authFieldFail($("authPassword"), "密码不能与用户名相同。"); return; }
+      if (!confirm) { authFieldFail($("authConfirm"), "请再次输入密码进行确认。"); return; }
+      if (password !== confirm) { authFieldFail($("authConfirm"), "两次输入的密码不一致，请重新确认。"); return; }
+    }
+    AUTH_PENDING = true;
+    const copy = AUTH_COPY[mode];
+    const btn = $("authSubmitBtn");
+    if (btn) { btn.disabled = true; btn.classList.add("is-busy"); btn.textContent = copy.pending; btn.setAttribute("aria-busy", "true"); }
+    try {
+      const path = mode === "login" ? "/api/auth/login" : "/api/auth/register";
+      const payload = mode === "login" ? { username, password } : { username, password, ...(displayName ? { display_name: displayName } : {}) };
+      const res = await fetch(apiUrl(path), { method: "POST", cache: "no-store", headers: authPublicHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload) });
+      let body = null; try { body = await res.json(); } catch (_) { /* ignore */ }
+      if (!res.ok) {
+        const msg = safeApiMessage(body, res.status);
+        if (res.status === 401 && isAccessTokenError(body)) {
+          setAuthGateMessage("error", `${msg} 请点击下方“服务器连接 / 访问口令”，填写电脑端显示的访问口令后重试。`);
+        } else if (res.status === 401 && mode === "login") {
+          authFieldFail($("authPassword"), msg);
+        } else if (res.status === 409) {
+          authFieldFail($("authUsername"), msg);
+        } else {
+          setAuthGateMessage("error", msg);
+        }
+        return;
+      }
+      if (!body?.token || !body?.user) { setAuthGateMessage("error", "服务器响应异常：未返回会话信息，请稍后重试。"); return; }
+      storeAuthSession(body);
+      if (btn) btn.textContent = mode === "login" ? "登录成功，正在进入…" : (mode === "setup" ? "管理员已创建，正在进入…" : "注册成功，正在进入…");
+      window.location.reload();
+    } catch (error) {
+      const msg = String(error?.message || error || "");
+      if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+        setAuthGateMessage("error", "无法连接服务器（Failed to fetch）。请检查服务器地址，或点击下方“服务器连接 / 访问口令”重新连接。");
+      } else {
+        setAuthGateMessage("error", `请求失败：${msg}`);
+      }
+    } finally {
+      AUTH_PENDING = false;
+      if (btn) { btn.disabled = false; btn.classList.remove("is-busy"); btn.removeAttribute("aria-busy"); if (AUTH_MODE === mode) btn.textContent = copy.submit; }
+    }
+  }
+  function bindAuthEvents() {
+    $("authForm")?.addEventListener("submit", submitAuthForm);
+    $("authForm")?.addEventListener("input", (event) => {
+      const field = event.target.closest?.(".auth-field");
+      if (field) field.classList.remove("is-invalid");
+      event.target.removeAttribute?.("aria-invalid");
+      const err = $("authGateError"); if (err && !err.hidden) { err.hidden = true; err.textContent = ""; }
+    });
+    $("authServerBtn")?.addEventListener("click", () => { openServerDialog().catch(() => {}); });
+    $("authModeTabs")?.addEventListener("click", (event) => { const b = event.target.closest("[data-auth-mode]"); if (b) setAuthMode(b.dataset.authMode); });
+    $("authModeTabs")?.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      if (!$("authModeTabs") || $("authModeTabs").hidden) return;
+      event.preventDefault();
+      if (AUTH_MODE === "login") { setAuthMode("register"); $("authTabRegister")?.focus(); }
+      else { setAuthMode("login"); $("authTabLogin")?.focus(); }
+    });
+    $("authToggleRow")?.addEventListener("click", (event) => { const b = event.target.closest("[data-auth-mode]"); if (b) setAuthMode(b.dataset.authMode); });
+    // Keep keyboard focus inside the fixed auth gate while it is open.
+    $("authGate")?.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab") return;
+      const gate = $("authGate"); if (!gate || gate.hidden) return;
+      const items = $$('button:not([disabled]), input:not([disabled]), a[href]', gate).filter((el) => el.getClientRects().length > 0 && !el.closest("[hidden]"));
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    });
+    $("passwordForm")?.addEventListener("submit", submitPasswordChange);
+    $("sessionsRefreshBtn")?.addEventListener("click", () => { loadSessionsList({ force: true }); });
+    $("logoutBtn")?.addEventListener("click", logoutCurrent);
+  }
+  async function fetchAuthMeRaw() {
+    const res = await fetch(apiUrl("/api/auth/me"), { cache: "no-store", headers: authHeaders() });
+    let body = null; try { body = await res.json(); } catch (_) { /* ignore */ }
+    return { res, body };
+  }
+  async function bootAuth() {
+    AUTH_BOOTING = true;
+    showLoading("正在验证账号与会话…", "双层鉴权：服务器访问口令 + 账号会话 · 本地优先进入你的研究终端");
+    if (isNativeShell() && !API_BASE) {
+      hideLoading();
+      AUTH_BOOTING = false;
+      await openServerDialog().catch(() => {});
+      return;
+    }
+    let status = null;
+    try {
+      const res = await fetch(apiUrl("/api/auth/status"), { cache: "no-store", headers: authPublicHeaders() });
+      let body = null; try { body = await res.json(); } catch (_) { /* ignore */ }
+      if (!res.ok) {
+        hideLoading();
+        AUTH_BOOTING = false;
+        if (res.status === 401) {
+          $("warningBanner").hidden = true;
+          await openServerDialog().catch(() => {});
+          const msg = isAccessTokenError(body) ? safeApiMessage(body, 401) : "需要访问口令：当前电脑端启用了公网/远程访问保护（HTTP 401）。";
+          serverResult(false, `${esc(msg)} 请输入电脑端 <code>start-quantdesk-remote.cmd</code> 窗口显示的访问口令，再点“测试并连接”。本机无口令模式请留空。`);
+          return;
+        }
+        throw Object.assign(new Error(safeApiMessage(body, res.status)), { status: res.status, body: body || null });
+      }
+      status = body || {};
+    } catch (error) {
+      hideLoading();
+      AUTH_BOOTING = false;
+      const msg = String(error?.message || error || "");
+      if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+        $("warningBanner").hidden = true;
+        await openServerDialog().catch(() => {});
+        serverResult(false, `无法连接已保存的服务器 <code>${esc(API_BASE || "当前地址")}</code>：<b>Failed to fetch</b>。免费隧道重启后公网地址会变化，或电脑远程窗口/QuantDesk已关闭。请到电脑远程窗口抄<b>当前最新公网地址</b>填入上方，再点“测试并连接”。`);
+        return;
+      }
+      $("warningBanner").textContent = `终端初始化失败：${msg}。请确认本地服务正在运行并刷新页面。`;
+      $("warningBanner").hidden = false;
+      return;
+    }
+    AUTH_STATUS = status || {};
+    if (AUTH_STATUS.needs_setup) { showAuthGate("setup"); return; }
+    if (!SESSION_TOKEN) { clearAuthSession(); showAuthGate("login"); return; }
+    let me = null;
+    try { me = await fetchAuthMeRaw(); }
+    catch (error) {
+      hideLoading();
+      AUTH_BOOTING = false;
+      const msg = String(error?.message || error || "");
+      if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+        $("warningBanner").hidden = true;
+        await openServerDialog().catch(() => {});
+        serverResult(false, `无法连接已保存的服务器 <code>${esc(API_BASE || "当前地址")}</code>：<b>Failed to fetch</b>。免费隧道重启后公网地址会变化，或电脑远程窗口/QuantDesk已关闭。请到电脑远程窗口抄<b>当前最新公网地址</b>填入上方，再点“测试并连接”。`);
+        return;
+      }
+      $("warningBanner").textContent = `终端初始化失败：${msg}。请确认本地服务正在运行并刷新页面。`;
+      $("warningBanner").hidden = false;
+      return;
+    }
+    const { res: meRes, body: meBody } = me;
+    if (!meRes.ok || !meBody?.user) {
+      hideLoading();
+      AUTH_BOOTING = false;
+      if (meRes.status === 401 && isAccessTokenError(meBody)) {
+        $("warningBanner").hidden = true;
+        await openServerDialog().catch(() => {});
+        serverResult(false, `${esc(safeApiMessage(meBody, 401))} 请输入电脑端 <code>start-quantdesk-remote.cmd</code> 窗口显示的访问口令，再点“测试并连接”。`);
+        return;
+      }
+      if (meRes.status === 401 || !meBody?.user) {
+        // Expired / revoked session stored in localStorage: clear it and show the login gate (never a broken app).
+        clearAuthSession(); resetClientStateForAuth();
+        showAuthGate("login", { notice: "登录已过期，请重新登录" });
+        toast("登录已过期，请重新登录", "info", 4200);
+        return;
+      }
+      $("warningBanner").textContent = `终端初始化失败：${safeApiMessage(meBody, meRes.status)}。请刷新页面重试。`;
+      $("warningBanner").hidden = false;
+      return;
+    }
+    CURRENT_USER = meBody.user;
+    try { window.localStorage.setItem(USER_KEY, JSON.stringify(CURRENT_USER)); } catch (_) { /* ignore */ }
+    try {
+      await bootApp();
+    } catch (error) {
+      hideLoading();
+      AUTH_BOOTING = false;
+      if (error?.status === 401) {
+        if (error.code === "login_required") {
+          clearAuthSession(); resetClientStateForAuth();
+          showAuthGate("login", { notice: "登录已过期，请重新登录" });
+          toast("登录已过期，请重新登录", "info", 4200);
+          return;
+        }
+        if (isAccessTokenError(error.body)) {
+          $("warningBanner").hidden = true;
+          await openServerDialog().catch(() => {});
+          serverResult(false, `${esc(safeApiMessage(error.body, 401))} 请输入电脑端 <code>start-quantdesk-remote.cmd</code> 窗口显示的访问口令，再点“测试并连接”。`);
+          return;
+        }
+      }
+      const msg = String(error?.message || error || "");
+      if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+        $("warningBanner").hidden = true;
+        await openServerDialog().catch(() => {});
+        serverResult(false, `无法连接已保存的服务器 <code>${esc(API_BASE || "当前地址")}</code>：<b>Failed to fetch</b>。免费隧道重启后公网地址会变化，或电脑远程窗口/QuantDesk已关闭。请到电脑远程窗口抄<b>当前最新公网地址</b>填入上方，再点“测试并连接”。`);
+        return;
+      }
+      $("warningBanner").textContent = `终端初始化失败：${msg}。请确认本地服务正在运行并刷新页面。`;
+      $("warningBanner").hidden = false;
+    }
+  }
+  async function loadInitialData() {
+    const admin = isAdmin();
+    showLoading("正在接入沪深A股与场内基金行情…", "沪深A股快照 + 场内基金列表 → 六因子初筛 → 订单流/大单成本获利/热力/情绪深研 → 基金独立模型");
+    let market;
+    if (admin) {
+      // Admins keep the full V3.5 boot: market + real broker accounts in parallel.
+      const [m, accountPayload] = await Promise.all([api("/api/market"), api("/api/accounts")]);
+      market = m;
+      S.accounts = accountPayload.accounts || []; S.brokers = accountPayload.brokers || []; S.qmtRuntime = accountPayload.qmt_runtime || S.brokers.find((b) => b.id === "qmt_real")?.runtime || null; S.dbMeta = accountPayload.db || null; S.auditChain = accountPayload.audit_chain || null;
+      let remembered = null; try { remembered = window.localStorage.getItem("quantdesk_account"); } catch (_) { /* ignore */ }
+      S.selectedAccountId = S.accounts.some((a) => a.id === remembered) ? remembered : (S.accounts[0]?.id || null);
+      let savedMode = null; try { savedMode = window.localStorage.getItem("quantdesk_exec_mode"); } catch (_) { /* ignore */ }
+      S.execMode = savedMode === "accounts" ? "accounts" : "conditional";
+    } else {
+      // Regular members: NEVER call admin-only endpoints here (/api/accounts, /api/audit, /api/conditional).
+      market = await api("/api/market");
+      S.accounts = []; S.brokers = []; S.qmtRuntime = null; S.dbMeta = null; S.auditChain = null; S.auditLogs = [];
+      S.selectedAccountId = null; S.execMode = "conditional";
+    }
+    S.data = market;
+    await loadConversations();
+    // loadConversation() with no id opens the latest conversation; skip it when there are none so a
+    // brand-new member does not get an auto-created blank conversation just by logging in.
+    if (S.conversations.length) await loadConversation();
+    renderAll();
+    renderExecMode();
+    hideLoading();
+    AUTH_BOOTING = false;
+    if (admin) {
+      await loadAudit();
+      if (S.execMode === "conditional") loadConditional().catch(() => {});
+    }
+    if (!isNativeShell() && "serviceWorker" in navigator) { try { navigator.serviceWorker.register("/assets/sw.js").catch(() => {}); } catch (_) { /* PWA optional */ } }
+  }
+  async function bootApp() {
+    applyRoleUi();
+    hideAuthGate();
+    try { await loadInitialData(); }
+    finally { AUTH_BOOTING = false; }
+  }
+
+  // ---------- account & security dialog ----------
+  function openAdminConsole(options = {}) {
+    if (!isAdmin() && !options.allowNonAdmin) { toast("需要管理员权限：请使用管理员账号登录管理后台。", "error", 4200); return; }
+    const dlg = $("accountDialog"); if (dlg?.open) dlg.close();
+    const md = $("mobileSettingsDialog"); if (md?.open) md.close();
+    if (isNativeShell()) { window.location.href = "/admin.html"; return; }
+    const url = API_BASE ? `${API_BASE}/admin` : "/admin";
+    try { window.open(url, "_blank", "noopener"); } catch (_) { window.location.href = url; }
+  }
+  function openAccountDialog() {
+    if (!CURRENT_USER) return;
+    applyRoleUi();
+    const dlg = $("accountDialog"); if (!dlg) return;
+    if (!dlg.open) dlg.showModal();
+    const msg = $("passwordMsg"); if (msg) { msg.hidden = true; msg.textContent = ""; msg.className = "account-msg"; }
+    const form = $("passwordForm"); if (form) { form.reset(); $$("#passwordForm input").forEach((i) => i.classList.remove("is-invalid")); }
+    loadSessionsList({ force: true });
+  }
+  function parseSessionDevice(ua) {
+    const s = String(ua || "");
+    let os = "未知设备", kind = "other";
+    if (/iPhone|iPad|iPod/i.test(s)) { os = "iOS"; kind = "phone"; }
+    else if (/Android/i.test(s)) { os = "Android"; kind = "phone"; }
+    else if (/Windows/i.test(s)) { os = "Windows"; kind = "desktop"; }
+    else if (/Mac OS X|Macintosh/i.test(s)) { os = "macOS"; kind = "desktop"; }
+    else if (/Linux/i.test(s)) { os = "Linux"; kind = "desktop"; }
+    let browser = "";
+    if (/Capacitor|QuantDeskApp/i.test(s)) browser = "量策 App";
+    else if (/Edg\//i.test(s)) browser = "Edge";
+    else if (/OPR\//i.test(s)) browser = "Opera";
+    else if (/Chrome\//i.test(s)) browser = "Chrome";
+    else if (/Firefox\//i.test(s)) browser = "Firefox";
+    else if (/Safari\//i.test(s)) browser = "Safari";
+    else if (/Python|urllib|requests|curl|node|axios|Go-http/i.test(s)) { browser = "脚本 / API 客户端"; kind = "script"; }
+    else if (!s) browser = "未知客户端";
+    else browser = "浏览器";
+    return { os, browser, kind, label: `${os} · ${browser}` };
+  }
+  function sessionDeviceIcon(kind) {
+    if (kind === "phone") return `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.8" width="10" height="18.4" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.6 18.2h2.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+    if (kind === "script") return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8.5 8-4 4 4 4m7-8 4 4-4 4M13.6 5.4l-3.2 13.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.4" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8.6 20h6.8M12 16.6V20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+  }
+  function renderSessions(sessions) {
+    const box = $("sessionsList"); if (!box) return;
+    const list = (sessions || []).filter((x) => x && x.active !== false);
+    if (!list.length) { box.innerHTML = `<div class="account-empty">当前没有有效的登录设备记录。</div>`; return; }
+    const sorted = list.slice().sort((a, b) => Number(Boolean(b.current)) - Number(Boolean(a.current)) || String(b.last_seen_at || "").localeCompare(String(a.last_seen_at || "")));
+    box.innerHTML = sorted.map((s) => {
+      const dev = parseSessionDevice(s.user_agent);
+      return `<div class="session-item ${s.current ? "current" : ""}" data-session-id="${esc(s.id)}">
+        <span class="session-device-icon" aria-hidden="true">${sessionDeviceIcon(dev.kind)}</span>
+        <div class="session-body">
+          <div class="session-title">${esc(dev.label)}${s.current ? `<span class="session-current-badge">当前设备</span>` : ""}</div>
+          <div class="session-meta">${s.ip ? `IP <b>${esc(s.ip)}</b> · ` : ""}最近活动 <b>${esc(fmtDateTime(s.last_seen_at))}</b> · 登录于 ${esc(fmtDateTime(s.created_at))} · 有效至 ${esc(fmtDateTime(s.expires_at))}</div>
+        </div>
+        ${s.current ? "" : `<button type="button" class="btn btn-danger btn-small session-revoke" data-revoke-session="${esc(s.id)}">退出该设备</button>`}
+      </div>`;
+    }).join("");
+  }
+  async function loadSessionsList(options = {}) {
+    const box = $("sessionsList"); if (!box || !CURRENT_USER) return;
+    if (S.sessionsLoading) return;
+    S.sessionsLoading = true;
+    if (options.force || !box.querySelector(".session-item")) box.innerHTML = `<div class="account-empty">正在读取登录设备…</div>`;
+    try {
+      const res = await api("/api/auth/sessions");
+      renderSessions(res.sessions || []);
+    } catch (error) {
+      if (error?.status !== 401) box.innerHTML = `<div class="account-empty">登录设备读取失败：${esc(error.message)}<br><button type="button" class="btn btn-quiet btn-small" data-sessions-retry style="margin-top:8px">重试</button></div>`;
+    } finally { S.sessionsLoading = false; }
+  }
+  async function revokeSession(sessionId, button) {
+    if (!sessionId || S.sessionRevoking) return;
+    if (!window.confirm("确定让该设备退出登录吗？\n\n该设备需要重新输入账号密码；不会影响当前设备。")) return;
+    S.sessionRevoking = true;
+    const oldText = button?.textContent || "退出该设备";
+    if (button) { button.disabled = true; button.textContent = "正在退出…"; }
+    try {
+      const res = await api(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+      renderSessions(res.sessions || []);
+      toast("已退出该设备。", "success", 3200);
+    } catch (error) {
+      if (error?.status !== 401) toast(`退出设备失败：${error.message}`, "error", 4800);
+      if (button && button.isConnected) { button.disabled = false; button.textContent = oldText; }
+    } finally { S.sessionRevoking = false; }
+  }
+  async function submitPasswordChange(event) {
+    event?.preventDefault?.();
+    if (!CURRENT_USER || S.passwordSaving) return;
+    const form = $("passwordForm"), msg = $("passwordMsg"), btn = $("passwordSubmitBtn");
+    if (!form) return;
+    const current = form.elements.current_password.value;
+    const next = form.elements.new_password.value;
+    const confirm = form.elements.confirm_password.value;
+    const show = (text, kind = "error") => { if (!msg) return; msg.hidden = false; msg.className = `account-msg ${kind}`; msg.textContent = text; };
+    const mark = (name) => { const el = form.elements[name]; el?.classList.add("is-invalid"); try { el?.focus(); } catch (_) { /* ignore */ } };
+    $$("#passwordForm input").forEach((i) => i.classList.remove("is-invalid"));
+    if (!current) { mark("current_password"); show("请输入当前密码。"); return; }
+    if (!next) { mark("new_password"); show("请输入新密码。"); return; }
+    if (next.length < 8) { mark("new_password"); show("新密码至少需要 8 位。"); return; }
+    if (next.length > 72) { mark("new_password"); show("新密码不能超过 72 位。"); return; }
+    if (CURRENT_USER.username && next.toLowerCase() === String(CURRENT_USER.username).toLowerCase()) { mark("new_password"); show("新密码不能与用户名相同。"); return; }
+    if (next === current) { mark("new_password"); show("新密码不能与当前密码相同。"); return; }
+    if (!confirm) { mark("confirm_password"); show("请再次输入新密码进行确认。"); return; }
+    if (next !== confirm) { mark("confirm_password"); show("两次输入的新密码不一致，请重新确认。"); return; }
+    S.passwordSaving = true;
+    if (btn) { btn.disabled = true; btn.textContent = "正在保存…"; }
+    try {
+      const res = await api("/api/auth/change-password", { method: "POST", body: JSON.stringify({ current_password: current, new_password: next }) });
+      form.reset();
+      const extra = Number(res.revoked_other_sessions || 0);
+      show(`${res.message || "密码已修改。"}${extra ? `（已撤销 ${extra} 个其他设备会话）` : ""}`, "success");
+      toast("密码已修改。", "success", 3600);
+      loadSessionsList({ force: true });
+    } catch (error) {
+      if (error?.status !== 401) {
+        show(`修改失败：${error.message}`);
+        if (/当前密码/.test(String(error.message))) mark("current_password");
+        else if (/新密码|密码至少|密码不能|密码过于简单/.test(String(error.message))) mark("new_password");
+      }
+    } finally { S.passwordSaving = false; if (btn) { btn.disabled = false; btn.textContent = "保存新密码"; } }
+  }
+  async function logoutCurrent() {
+    if (S.loggingOut) return;
+    S.loggingOut = true;
+    const btn = $("logoutBtn"); if (btn) { btn.disabled = true; btn.textContent = "正在退出…"; }
+    try { if (SESSION_TOKEN) await api("/api/auth/logout", { method: "POST", body: "{}" }); }
+    catch (_) { /* session may already be invalid; still clear locally and return to the login gate */ }
+    clearAuthSession();
+    resetClientStateForAuth();
+    try { window.localStorage.removeItem("quantdesk_account"); } catch (_) { /* ignore */ }
+    window.location.reload();
+  }
+
   async function init() {
     bindEvents(); updateClock();
     window.addEventListener("resize", () => {
@@ -2830,45 +3477,7 @@
       if (S.labTab === "strategies" && S.labDetail?.id === S.labSelectedId) drawLabEquityChart("labEquityCanvas", S.labDetail.full?.equity || []);
       if (S.labTab === "sim" && S.simState?.equity?.length >= 2) drawLabEquityChart("simEquityCanvas", S.simState.equity);
     });
-    showLoading("正在接入沪深A股与场内基金行情…", "沪深A股快照 + 场内基金列表 → 六因子初筛 → 订单流/大单成本获利/热力/情绪深研 → 基金独立模型");
-    if (isNativeShell() && !API_BASE) {
-      hideLoading();
-      openServerDialog().catch(() => {});
-      return;
-    }
-    try {
-      const [market, accountPayload] = await Promise.all([api("/api/market"), api("/api/accounts")]);
-      S.data = market;
-      S.accounts = accountPayload.accounts || []; S.brokers = accountPayload.brokers || []; S.qmtRuntime = accountPayload.qmt_runtime || S.brokers.find((b) => b.id === "qmt_real")?.runtime || null; S.dbMeta = accountPayload.db || null; S.auditChain = accountPayload.audit_chain || null;
-      let remembered = null; try { remembered = window.localStorage.getItem("quantdesk_account"); } catch (_) { /* ignore */ }
-      S.selectedAccountId = S.accounts.some((a) => a.id === remembered) ? remembered : (S.accounts[0]?.id || null);
-      let savedMode = null; try { savedMode = window.localStorage.getItem("quantdesk_exec_mode"); } catch (_) { /* ignore */ }
-      S.execMode = savedMode === "accounts" ? "accounts" : "conditional";
-      await loadConversation();
-      await loadConversations();
-      renderAll();
-      renderExecMode();
-      hideLoading();
-      await loadAudit();
-      if (S.execMode === "conditional") loadConditional().catch(() => {});
-      if (!isNativeShell() && "serviceWorker" in navigator) { try { navigator.serviceWorker.register("/assets/sw.js").catch(() => {}); } catch (_) { /* PWA optional */ } }
-    } catch (error) {
-      hideLoading();
-      if (error?.status === 401) {
-        $("warningBanner").hidden = true;
-        await openServerDialog().catch(() => {});
-        serverResult(false, "需要访问口令：当前电脑端启用了公网/远程访问保护（HTTP 401）。请输入电脑端 <code>start-quantdesk-remote.cmd</code> 窗口显示的访问口令，再点“测试并连接”。本机无口令模式请留空。");
-        return;
-      }
-      if (/Failed to fetch|NetworkError|Load failed/i.test(String(error?.message || ""))) {
-        $("warningBanner").hidden = true;
-        await openServerDialog().catch(() => {});
-        serverResult(false, `无法连接已保存的服务器 <code>${esc(API_BASE || "当前地址")}</code>：<b>Failed to fetch</b>。免费隧道重启后公网地址会变化，或电脑远程窗口/QuantDesk已关闭。请到电脑远程窗口抄<b>当前最新公网地址</b>填入上方，再点“测试并连接”。`);
-        return;
-      }
-      $("warningBanner").textContent = `终端初始化失败：${error.message}。请确认本地服务正在运行并刷新页面。`;
-      $("warningBanner").hidden = false;
-    }
+    await bootAuth();
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });

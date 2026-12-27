@@ -1,6 +1,6 @@
 /* QuantDesk V3 PWA app-shell cache. Market data and real broker APIs are NEVER served from cache. */
-const CACHE = "quantdesk-shell-v3.5.0";
-const SHELL = ["/", "/assets/style.css", "/assets/v3.css", "/assets/v4.css", "/assets/v5.css", "/assets/v6.css", "/assets/v7.css", "/assets/app.js", "/assets/manifest.webmanifest", "/assets/favicon.svg", "/assets/icon-192.png", "/assets/icon-512.png"];
+const CACHE = "quantdesk-shell-v3.6.0";
+const SHELL = ["/", "/assets/style.css", "/assets/v3.css", "/assets/v4.css", "/assets/v5.css", "/assets/v6.css", "/assets/v7.css", "/assets/v8.css", "/assets/app.js", "/assets/admin.css", "/assets/admin.js", "/assets/manifest.webmanifest", "/assets/favicon.svg", "/assets/icon-192.png", "/assets/icon-512.png"];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()).catch(() => self.skipWaiting()));
 });
