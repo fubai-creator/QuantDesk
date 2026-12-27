@@ -69,20 +69,22 @@ function Start-PublicTunnel {
       if ($p.HasExited) { break }
     }
     if ($url -and $registered -and -not $p.HasExited) {
-      # quick edge self-check (up to ~9s)
+      # Best-effort local self-check. On Windows with a proxy/TUN (fake-IP DNS), this PC often cannot
+      # reach *.trycloudflare.com even though the tunnel registered and external clients can reach it.
+      # Cloudflare has no browser reminder/interstitial, whereas LocalTunnel may return 511 outside.
+      # Therefore keep the registered Cloudflare tunnel; only fall back when registration failed.
       $edgeOk = $false
       for ($i = 0; $i -lt 9; $i++) {
         try { $ph = Invoke-RestMethod -Uri "$url/api/health" -Headers @{ Authorization = "Bearer $env:QUANTDESK_ACCESS_TOKEN" } -TimeoutSec 3; if ($ph.ok) { $edgeOk = $true; break } } catch { Start-Sleep -Milliseconds 800 }
       }
-      if ($edgeOk) { return @{ Process = $p; Provider = "cloudflare"; Url = $url; OutLog = $cfOut; ErrLog = $cfErr; Stable = $false } }
-      Write-Step "Cloudflare 隧道已拿到地址但边缘自检未通过，尝试切换备用隧道..."
-      try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { }
+      if (-not $edgeOk) { Write-Step "Cloudflare 隧道已注册并取得地址；本机自检未通过（本机代理/DNS fake-IP 常导致），但隧道本身已注册，保留 Cloudflare，不再切换到 LocalTunnel。请用手机4G/5G或外部网络实测。" }
+      return @{ Process = $p; Provider = "cloudflare"; Url = $url; OutLog = $cfOut; ErrLog = $cfErr; Stable = $false; EdgeOk = $edgeOk }
     } else {
       $why = "未注册/超时"
       if ($p.HasExited) { $why = "cloudflared退出($($p.ExitCode))" }
       $errTail = ""
       if (Test-Path $cfErr) { $errTail = ((Get-Content -LiteralPath $cfErr -ErrorAction SilentlyContinue | Where-Object { $_ -match "429|failed|ERR|rate" } | Select-Object -Last 1) -replace "`r","") }
-      Write-Step "Cloudflare Quick Tunnel 不可用：$why $errTail；切换备用 Serveo SSH 隧道..."
+      Write-Step "Cloudflare Quick Tunnel 不可用：$why $errTail；尝试备用 LocalTunnel/Serveo 隧道..."
       try { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } } catch { }
     }
     if ($Provider -eq "cloudflare") { throw "Cloudflare Quick Tunnel 不可用（可能被临时限流/网络受限）。请去掉 -Provider cloudflare 重试，或等待后再试。" }
@@ -219,6 +221,7 @@ try {
   for ($i = 0; $i -lt 6; $i++) {
     try { $ph = Invoke-RestMethod -Uri "$publicUrl/api/health" -Headers $headers -TimeoutSec 4; if ($ph.ok) { $edgeOk = $true; break } } catch { Start-Sleep -Milliseconds 900 }
   }
+  $reachText = if ($edgeOk) { "True" } elseif ($activeProvider -eq "cloudflare") { "本机自检未通过（可能为本机代理/DNS；外网/手机请实测）" } else { "False" }
   $providerLabel = if ($activeProvider -eq "cloudflare") { "Cloudflare Quick Tunnel (HTTP/2)" } elseif ($activeProvider -eq "localtunnel") { "LocalTunnel（备用，稳定子域名）" } else { "Serveo SSH Tunnel（备用）" }
   Write-Host ""
   Write-Host "======================================================================" -ForegroundColor Cyan
@@ -229,7 +232,7 @@ try {
   Write-Host "  访问口令 : $token"
   Write-Host "  手机连接 : 任意网络(4G/5G/其他Wi-Fi) → 服务器连接 → 服务器地址填公网地址，访问口令填上面口令 → 测试并连接"
   Write-Host "  本机打开 : http://127.0.0.1:$port/?token=$token"
-  Write-Host "  验证结果 : 公共入口可达=$edgeOk · 无口令被拒(401)=$protected"
+  Write-Host "  验证结果 : 公共入口可达=$reachText · 无口令被拒(401)=$protected"
   if ($activeProvider -eq "serveo") {
     Write-Host "  注意     : 备用Serveo隧道下，手机APP（内置界面，走API）可直接连接；若用手机/电脑浏览器直接打开公网地址，会先出现 Serveo Warning，点 Continue to Site 即可。" -ForegroundColor Yellow
   }
@@ -240,7 +243,10 @@ try {
   Write-Host "  重要限制 : 仍需电脑开机、联网；免费隧道地址每次重启可能变化（重启后请用窗口里的新地址）；长期稳定请迁 Oracle/Railway。" -ForegroundColor Yellow
   Write-Host "======================================================================" -ForegroundColor Cyan
   Write-Host ""
-  if (-not $edgeOk) { Write-Step "警告：公网地址自检暂未通过（可能刚建立需多等几秒或本机网络受限）；请稍等后用手机重试。服务窗口保持打开。" }
+  if (-not $edgeOk) {
+    if ($activeProvider -eq "cloudflare") { Write-Step "提示：Cloudflare 隧道已注册，但本机无法完成公网自检（本机代理/DNS fake-IP 常见）；请用手机4G/5G/其他网络实测公网地址。服务窗口保持打开。" }
+    else { Write-Step "警告：公网地址自检暂未通过（可能刚建立需多等几秒或本机网络受限）；请稍等后用手机重试。服务窗口保持打开。" }
+  }
   if (-not $protected) { Write-Step "警告：未确认到无口令 401（口令保护可能未生效）；请勿把地址给别人。" }
   if (-not $NoBrowser) { try { Start-Process "http://127.0.0.1:$port/?token=$token" | Out-Null } catch { } }
 

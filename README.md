@@ -2,7 +2,7 @@
 > **QuantDesk (量策)** is a local-first A-share & on-exchange fund research terminal: multi-factor screening, deep order-flow/cost analytics, a streaming AI strategy hub with persistent multi-conversation memory, broker-native conditional-order worklists, QMT gateway, strategy backtest lab, virtual shadow portfolios, daily review, and a Capacitor Android app. Built with FastAPI + SQLite + vanilla JS; tested with pytest + Playwright.
 >
 > **GitHub 仓库：[fubai-creator/QuantDesk](https://github.com/fubai-creator/QuantDesk)**　｜　**运行地址：[http://127.0.0.1:8765](http://127.0.0.1:8765)**　｜　Python 3.13 / FastAPI / SQLite WAL / 原生前端 / Capacitor Android / PyInstaller
-> **V3.6 新增（2026-12-27晚，账号体系/多用户/管理端）：** ① **SQLite 账号体系（schema v9）**：注册/登录/退出、PBKDF2-SHA256 密码（24万次迭代+随机盐）、30天会话（DB只存token哈希）、登录限流、改密/我的设备/管理员重置密码、本地管理员恢复脚本；首个账号自动为管理员并**认领 V3.5 旧 AI 对话与策略参数**。② **独立用户识别**：AI对话/消息与策略参数按用户隔离（跨用户404、不复制全局AI报告）；每台手机登录都是独立会话，可在账号/管理端逐设备撤销。③ **角色权限**：普通成员可用行情/选股/深研/AI/自己的参数与只读策略库/影子盘/复盘；实盘账户、条件单、审计、模型配置、刷新、回测/模拟写操作、管理端仅管理员（中间件403 + 前端锁定/隐藏）。④ **独立管理后台 `/admin`**：概览统计、用户管理（新增/编辑/重置密码/停用/删除/撤销会话）、在线会话/设备、自助注册开关、操作日志；APK内置 `/admin.html`。⑤ **公网地址**：明确免费隧道不保证永久地址，启动器优先固定子域名并显示地址类型、重连期间保留原URL；永久固定需 ngrok静态域名/Cloudflare Named Tunnel/Tailscale Funnel/云主机（见[ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)）。⑥ V3.5 的手机安全区/底部7项导航/AI多对话与V3.0–V3.5策略/影子盘/复盘全部保留。
+> **V3.6 新增（2026-12-27晚，账号体系/多用户/管理端）：** ① **SQLite 账号体系（schema v9）**：注册/登录/退出、PBKDF2-SHA256 密码（24万次迭代+随机盐）、30天会话（DB只存token哈希）、登录限流、改密/我的设备/管理员重置密码、本地管理员恢复脚本；首个账号自动为管理员并**认领 V3.5 旧 AI 对话与策略参数**。② **独立用户识别**：AI对话/消息与策略参数按用户隔离（跨用户404、不复制全局AI报告）；每台手机登录都是独立会话，可在账号/管理端逐设备撤销。③ **角色权限**：普通成员可用行情/选股/深研/AI/自己的参数与只读策略库/影子盘/复盘；实盘账户、条件单、审计、模型配置、刷新、回测/模拟写操作、管理端仅管理员（中间件403 + 前端锁定/隐藏）。④ **独立管理后台 `/admin`**：概览统计、用户管理（新增/编辑/重置密码/停用/删除/撤销会话）、在线会话/设备、自助注册开关、操作日志；APK内置 `/admin.html`。⑤ **公网地址/跨网连接**：免费隧道不保证永久固定地址；启动器优先保留 Cloudflare Quick Tunnel（无外网拦截页、跨网络更可靠；本机自检失败也不会丢弃已注册隧道），Cloudflare 不可用时才回退 LocalTunnel（固定子域名优先）/Serveo；重连期间保留原URL并显示新地址；永久固定需 ngrok静态域名/Cloudflare Named Tunnel/Tailscale Funnel/云主机（见[ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)）。⑥ V3.5 的手机安全区/底部7项导航/AI多对话与V3.0–V3.5策略/影子盘/复盘全部保留。
 
 ![量策 QuantDesk V3.6 · 登录与多用户入口](screenshots/v3/72-desktop-login-1440.png)
 ![量策 QuantDesk V3.6 · 独立管理后台](screenshots/v3/75-admin-console-overview-1440.png)
@@ -47,7 +47,7 @@
 
 ### 0.5 公网地址为什么一直变 / 哪里看最新地址
 - 免费临时隧道（Cloudflare Quick Tunnel / LocalTunnel / Serveo）**不保证永久固定地址**。重启电脑、关闭远程窗口、网络波动/隧道重连，都会导致地址变化；旧地址自然登不上。
-- V3.6 启动器：优先申请固定 LocalTunnel 子域名（成功时窗口显示“固定地址：已获取固定子域名”，随机地址会明确提示）；重连期间保留旧 `remote_url.txt` 直到新地址确认；请只开一个远程窗口，重复启动会停掉旧实例，避免互相清理导致URL连续变化。
+- V3.6 启动器：优先保留 **Cloudflare Quick Tunnel**（没有 LocalTunnel 的“Tunnel website ahead”外网拦截页；即使本机因代理/DNS fake-IP 自检失败，只要隧道已注册就保留），Cloudflare 不可用时才回退 LocalTunnel（优先固定子域名，随机地址会明确提示）→ Serveo。重连期间保留旧 `remote_url.txt` 直到新地址确认；请只开一个远程窗口，重复启动会停掉旧实例，避免互相清理导致URL连续变化。
 - **以远程窗口当前显示或 `C:\Users\Public\QuantDesk\data\quant\remote_url.txt` 为准**；地址/口令不写入仓库。若自动重连完成，窗口会打印 `[新公网地址 · localtunnel] ...`，手机端到“服务器连接”更新地址即可（口令一般不变）。
 - 永久固定地址需要额外方案：ngrok 免费静态域名、Cloudflare Named Tunnel + 自有域名、Tailscale Funnel、或云主机部署（需你的账号/授权，V3.6未擅自开通）；具体步骤见 [docs/ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md#8-公网地址为什么变--怎么稳定)。
 
@@ -95,7 +95,7 @@
 - **桌面**：1440px AI三栏列宽 `248/822/268px`；决策终端AI入口卡在首屏可见（top=366）；桌面无JS错误。
 - **测试与构建**：pytest **50 passed**（原30 + V3.5新20）；EXE/前端 **3.5.0**、APK **3.5.0(versionCode36)**；Service Worker缓存 `quantdesk-shell-v3.5.0`（含`v7.css`）；公开静态资源/接口已按GitHub脱敏规则处理（真实口令、公网URL、邮箱、本机路径不写入仓库）。
 - **公网实测（V3.5 EXE部署后）**：`start-quantdesk-remote.cmd` 以 Cloudflare→LocalTunnel→Serveo 自动回退启动；无口令401、带口令200（3.5.0 / schema 8）；`scripts/verify.py --url <公网> --token <口令>` 全PASS；`/api/market` 完整6.58MB约4.5秒；CORS预检允许PATCH/DELETE；公网创建→置顶→删除临时对话成功，清理后仍为1个对话；APK等价跨域加载（390px）23.1s，版本栏`v3.5 · AI HUB`、7项导航、AI策略中枢1个对话/5条消息、docOverflow=0、无JS错误。真实地址与口令仅在远程窗口/`remote_url.txt`/`access_token.txt`，文档不硬编码。
-- **V3.6 公网部署（2026-12-27 20:48）**：EXE/前端 3.6.0（schema 9）已部署。Public 库自动迁移，原有 2 个对话/1 条消息与策略参数保留；无口令401、带服务器口令200（3.6.0/schema 9）；`/api/auth/status` 为 `needs_setup=true`；主页面与 `/admin` 均正确显示“初始化管理员账号”，未初始化前 `/api/market` 返回401 `login_required`、不加载业务数据；`verify.py` 提示先初始化管理员。**首次管理员需由你在页面创建**（我没有替你设定密码）；创建后旧对话/参数自动归属该管理员，之后可创建成员账号。完整账号/多用户/管理端/多端链路在独立测试库通过 83 pytest + 主应用284项 + 管理端112/112 + 移动44/44 + 连接34/34 + 远程口令45/45。本次 LocalTunnel 固定子域名仍被占用，故为随机地址（窗口已明确提示“本次为随机地址”）；永久固定方案见上。
+- **V3.6 公网部署与跨网修复（2026-12-27 21:10）**：EXE/前端 3.6.0（schema 9）已部署；Public 库自动迁移并已由你初始化管理员/成员（当前2用户，原有对话/参数保留并归属）。**跨局域网连不上的根因**：Cloudflare隧道注册成功但本机自检失败时，旧启动器错误地杀掉它并回退 LocalTunnel；LocalTunnel 对来自外网的请求会插入 511“Tunnel website ahead”拦截页，外部网络/浏览器因此连不上。现改为：Cloudflare 注册成功即保留，只有 Cloudflare 不可用（如429限流）才回退 LocalTunnel（固定子域名优先）/Serveo。当前实例已切换到 Cloudflare Quick Tunnel（随机临时地址，以远程窗口/`remote_url.txt`为准）；外部抓取服务实测根页面200、无拦截页；无口令API 401、带服务器口令200（3.6.0/schema 9）；从 `http://localhost` 模拟 Capacitor 跨域请求 `/api/auth/status` 返回200。**请把手机App“服务器连接”的地址更新为远程窗口当前地址（访问口令不变）并重新登录。** 永久固定方案见上。
 - **GitHub**：[fubai-creator/QuantDesk](https://github.com/fubai-creator/QuantDesk)。仓库只提交源码/测试/脚本/文档/移动端工程源文件与展示截图；`data/`（数据库/settings/llm_config）、`dist/`、`build/`、`.toolchains/`、`mobile/node_modules`、APK/EXE二进制、个人微信截图目录全部通过 `.gitignore` 排除，凭据不进入版本历史。
 
 ---

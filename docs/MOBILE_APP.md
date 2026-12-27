@@ -9,7 +9,7 @@
 3. **多手机/多用户不冲突**：不同账号各自独立 AI 对话、独立策略参数、独立会话；同一账号多设备共享对话/参数但各有独立会话，可在“我的登录设备”或管理端单独撤销。实盘账户、条件单、模型配置、全局刷新/回测/模拟写操作仅管理员；普通成员打开“交易账户”看到权限说明，策略实验室为只读。
 4. **管理后台**：桌面访问 `/admin`（管理员在右上角头像或手机“设置与工具→管理后台”进入；APK内置 `/admin.html`，与主应用共享登录）。包含概览统计、用户管理（新增/编辑/重置密码/停用/删除/撤销会话）、登录会话/设备、注册开关、操作日志。普通成员无法访问。
 5. **双层鉴权**：远程访问口令（`X-QuantDesk-Token`）+ 用户会话（`Authorization: Bearer`）。手机App连接服务器仍需填写公网/LAN地址+访问口令，然后登录自己的账号；换服务器/口令不需要重装App。
-6. **远程地址提醒**：免费隧道（Cloudflare Quick Tunnel / LocalTunnel / Serveo）不保证永久固定地址；当前启动器优先申请固定 LocalTunnel 子域名，成功时窗口显示“固定地址：已获取固定子域名”，失败才临时用随机地址。**请以远程窗口当前显示或 `remote_url.txt` 为准**；重启、断网或关闭远程窗口后旧地址可能失效。需要永久固定地址请用 ngrok 静态域名 / Cloudflare Named Tunnel / Tailscale Funnel / 云主机（见 [ACCOUNTS_AND_ADMIN.md](ACCOUNTS_AND_ADMIN.md) 第8节）。
+6. **远程地址提醒**：免费隧道（Cloudflare Quick Tunnel / LocalTunnel / Serveo）不保证永久固定地址；当前启动器优先保留 **Cloudflare Quick Tunnel**（无外网拦截页，跨网络更可靠），Cloudflare 不可用时才回退 LocalTunnel（固定子域名优先）/Serveo。**请以远程窗口当前显示或 `remote_url.txt` 为准**；重启、断网或关闭远程窗口后旧地址可能失效。若“同一局域网可用、不同局域网连不上”，请确认手机填的是远程窗口当前的 `*.trycloudflare.com` 地址（旧 LocalTunnel 地址可能被外网拦截/已失效）。需要永久固定地址请用 ngrok 静态域名 / Cloudflare Named Tunnel / Tailscale Funnel / 云主机（见 [ACCOUNTS_AND_ADMIN.md](ACCOUNTS_AND_ADMIN.md) 第8节）。
 7. **管理员忘记密码**：本地执行 `python scripts/reset_admin_password.py --username admin` 重置（会撤销该管理员旧会话）。
 
 > V3.5及更早说明保留如下，作为历史记录。

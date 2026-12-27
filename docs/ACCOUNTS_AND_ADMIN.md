@@ -96,7 +96,9 @@ python scripts/reset_admin_password.py --username admin
 QuantDesk 默认只在本机 `127.0.0.1:8765` 提供；手机外网访问通过免费临时隧道（Cloudflare Quick Tunnel / LocalTunnel / Serveo 自动回退）。**免费临时隧道本身不保证永久固定地址**：
 
 - 更换网络、重启电脑、关闭远程窗口、隧道被限流/断开重连，都可能换地址；旧地址会 502/无法访问。
-- 当前启动器会优先申请固定子域名（LocalTunnel `quantdesk-<随机前缀>`，由本机访问口令派生），成功时窗口会显示“固定地址：已获取固定子域名”；如果旧连接仍占用该名字或服务不可用，会临时使用随机地址，窗口会显示“本次为随机地址”。
+- 当前启动器优先 **Cloudflare Quick Tunnel**（无 LocalTunnel 的外网拦截页，跨网络更可靠；即使本机因代理/DNS fake-IP 自检失败，只要隧道已注册就保留）；Cloudflare 不可用（如429限流）时才回退 LocalTunnel（优先固定子域名 `quantdesk-<随机前缀>`，成功时窗口显示“固定地址：已获取固定子域名”，否则随机地址）→ Serveo。重连期间保留旧 `remote_url.txt`，新地址确认后覆盖。
+- **LocalTunnel 的跨网限制**：部分外网客户端/浏览器会先收到 LocalTunnel 提醒页/HTTP 511（`Tunnel website ahead`），所以它只作备用；遇到“同一局域网可用、不同局域网连不上”时，先确认远程窗口当前是否为 Cloudflare 地址（`*.trycloudflare.com`）。本机自检失败≠外网不可用。
+- **固定地址**：官方免费 Quick Tunnel 重启仍会换地址；若必须固定，请选择下方长期方案。
 - 启动器会尽量保持当前地址并自动重连；重连期间旧地址可能短暂不可用，**请以远程窗口当前显示或 `C:\Users\Public\QuantDesk\data\quant\remote_url.txt` 为准**。为了保持固定地址：只运行一个远程窗口、重启后等待重连完成、不要频繁强制关闭。
 - 如果必须“永久固定地址”，需要以下之一（都需要你提供账号/授权，V3.6未擅自开通）：
   1. **ngrok 免费静态域名**：注册 ngrok → 领取 1 个免费 static domain + authtoken → 固定 `https://xxx.ngrok-free.app`；
