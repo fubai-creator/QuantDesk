@@ -1,0 +1,14 @@
+{
+  "appId": "cn.quantdesk.mobile",
+  "appName": "量策 QuantDesk",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#08111d",
+    "adjustMarginsForEdgeToEdge": "auto"
+  }
+}

@@ -1,0 +1,57 @@
+/* QuantDesk V3 — streaming AI thread, smart-money tables, real-broker onboarding */
+.ai-thread { display: flex; flex-direction: column; flex: none; gap: 11px; padding-bottom: 12px; min-height: 0; }
+.ai-thread.ai-scroll { height: 398px; min-height: 398px; max-height: 398px; overflow-y: auto; margin-top: 9px; padding-right: 6px; scrollbar-color: #2b455e transparent; scrollbar-width: thin; }
+.ai-thread.ai-full-scroll { height: 476px; min-height: 476px; max-height: 476px; overflow-y: auto; padding: 6px 8px 8px 0; scrollbar-color: #2b455e transparent; scrollbar-width: thin; }
+/* Every message must keep its intrinsic height inside the scroll flex column.
+   Without flex-shrink:0, narrow/single-column layouts shrink messages and text overlaps. */
+.ai-thread > .ai-msg { display: flex; flex-direction: column; flex: 0 0 auto; gap: 4px; min-height: max-content; overflow: visible; }
+.ai-thread .ai-msg.user { align-items: flex-end; }
+.ai-thread .ai-msg-label { font-size: 8px; letter-spacing: .12em; color: #607e9a; text-transform: uppercase; padding: 0 3px; }
+.ai-thread .ai-msg.user .ai-bubble { max-width: 90%; padding: 8px 11px; border-radius: 11px 11px 3px 11px; background: linear-gradient(145deg, rgba(40,116,174,.38), rgba(25,68,105,.42)); border: 1px solid rgba(83,168,230,.34); color: #e6f2fc; font-size: 11px; line-height: 1.75; white-space: pre-wrap; word-break: break-word; }
+.ai-thread .ai-msg.assistant .ai-md { width: 100%; flex: none; height: auto; max-height: none; overflow: visible; }
+.ai-thread .ai-msg.assistant .ai-md.ai-full-scroll { height: auto; overflow: visible; padding: 0; font-size: 12.5px; line-height: 1.9; }
+.ai-thread .ai-msg.assistant .ai-md.ai-scroll { height: auto; overflow: visible; margin: 0; padding: 0; }
+.ai-thread .ai-msg-briefing { border-bottom: 1px dashed rgba(90,128,164,.22); padding-bottom: 11px; }
+.ai-thread .ai-msg-briefing .ai-full-scroll { height: auto; }
+.ai-thread .ai-msg.followup .ai-md { border-left: 2px solid rgba(79,190,236,.38); padding-left: 11px; }
+.ai-thread .ai-msg.followup.user + .ai-msg.assistant .ai-md { animation: aiFadeIn .22s ease-out; }
+.ai-thread .ai-msg.streaming .ai-md:after { content: "▍"; display: inline-block; margin-left: 2px; color: #65ccff; animation: aiCursor 1s steps(2) infinite; }
+.ai-thread .ai-msg-meta { color: #607f9d; font-size: 8.5px; padding: 0 3px; letter-spacing: .01em; }
+.ai-thread .ai-msg.error .ai-bubble { border-color: rgba(255,109,121,.36); background: rgba(255,109,121,.07); color: #ffb7be; }
+.ai-thread .ai-thinking { display: flex; align-items: center; gap: 8px; color: #7fb3d6; font-size: 10px; padding: 6px 3px; }
+.ai-thread .ai-thinking i { width: 5px; height: 5px; border-radius: 50%; background: #5dbdf5; animation: aiDots 1.15s infinite ease-in-out; }
+.ai-thread .ai-thinking i:nth-child(2) { animation-delay: .15s; }.ai-thread .ai-thinking i:nth-child(3) { animation-delay: .3s; }
+.ai-thread .ai-empty { min-height: 240px; }
+.ai-thread .ai-table-wrap { overflow-x:auto; margin:8px 0 10px; border:1px solid #1e354c; border-radius:7px; }
+.ai-thread .ai-table { width:100%; border-collapse:collapse; font-size:10px; line-height:1.65; min-width:420px; }
+.ai-thread .ai-table th { text-align:left; padding:6px 8px; color:#b9d6ec; background:#102235; border-bottom:1px solid #26435f; font-weight:600; white-space:nowrap; }
+.ai-thread .ai-table td { padding:6px 8px; color:#a7c0d7; border-bottom:1px solid rgba(42,68,94,.55); vertical-align:top; }
+.ai-thread .ai-table tr:last-child td { border-bottom:none; }
+.ai-thread .ai-table td:first-child { color:#d6e7f6; white-space:nowrap; }
+.ai-full-scroll .ai-table { font-size:11px; }
+.ai-thread .ai-md ol { margin:4px 0 8px; padding-left:21px; color:#b4c4d9; font-size:inherit; line-height:1.85; list-style:decimal; }
+.ai-thread .ai-md ol li { position:relative; margin:3px 0; padding-left:2px; list-style:decimal; }
+.ai-thread .ai-md ol li::before { display:none !important; content:none !important; }
+@keyframes aiDots { 0%,80%,100% { opacity:.25; transform:translateY(0); } 40% { opacity:1; transform:translateY(-3px); } }
+@keyframes aiCursor { 0%,45% { opacity:1; } 50%,100% { opacity:.15; } }
+@keyframes aiFadeIn { from { opacity:.4; transform:translateY(3px); } to { opacity:1; transform:none; } }
+.ai-quick button:disabled, .ai-compose button:disabled { opacity:.38; cursor:wait; }
+.ai-compose input:disabled { opacity:.5; }
+.ai-meta .chat-count { color:#6e8fae; }.ai-meta .stream-state { color:#4fd0a0; }
+.deep-pillars { grid-template-columns: repeat(5, minmax(0,1fr)); }
+.deep-table { min-width: 1180px; }
+.deep-table.smart-table { min-width: 1280px; }
+.smart-positive { color:#2ad3a1; }.smart-negative { color:#ff6472; }.smart-cost { color:#f1be62; }
+.auto-qmt-box { padding: 8px 9px; border:1px solid #28435d; border-radius:6px; background:rgba(10,23,38,.55); color:#9bbad3; font-size:9.5px; line-height:1.75; margin-bottom:9px; }
+.auto-qmt-box b { color:#e1edf7; }.auto-qmt-box code { color:#77d3ff; font-family:var(--mono); font-size:8.5px; word-break:break-all; }
+.qmt-status-line { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:7px; }
+.account-onboarding { padding:22px 20px; text-align:center; border:1px dashed #2d4d6c; border-radius:10px; background:rgba(11,25,40,.55); margin-bottom:12px; }
+.account-onboarding h3 { margin:0 0 5px; color:#dcebf8; font-size:14px; }.account-onboarding p { margin:0 auto 11px; max-width:560px; color:#8ca9c3; font-size:10.5px; line-height:1.8; }
+.account-onboarding .onboard-actions { display:flex; gap:8px; justify-content:center; flex-wrap:wrap; }
+.account-main.is-empty .account-main-grid, .account-main.is-empty .account-bottom-grid, .account-main.is-empty .paper-stats, .account-main.is-empty .audit-panel { display:none; }
+.broker-item.ready { border-color:rgba(42,211,161,.26); }.broker-badge.ready { color:#54d8af; }.broker-item.missing { opacity:.9; }
+.qmt-runtime { font-size:9px; color:#7c9bb6; line-height:1.65; margin:4px 0 0; }
+.fill-note-field { margin-bottom:8px; }
+@media (max-width:1200px){ .deep-pillars { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (max-width:800px){ .deep-pillars { grid-template-columns: repeat(2,minmax(0,1fr)); } .ai-thread.ai-scroll { height:360px; min-height:360px; max-height:360px; } .ai-thread.ai-full-scroll { height:440px; min-height:440px; max-height:440px; } }
+@media (max-width:520px){ .ai-thread.ai-full-scroll { height:400px; min-height:400px; max-height:400px; } }

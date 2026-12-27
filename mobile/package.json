@@ -1,0 +1,19 @@
+{
+  "name": "quantdesk-mobile",
+  "version": "3.5.0",
+  "private": true,
+  "description": "量策 QuantDesk Android companion shell (Capacitor). Bundles the terminal UI and connects to the PC QuantDesk server over trusted LAN.",
+  "scripts": {
+    "sync:www": "node scripts/sync-www.mjs",
+    "sync": "npm run sync:www && cap sync android",
+    "add:android": "cap add android",
+    "open:android": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "7.6.11",
+    "@capacitor/core": "7.6.11"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "7.6.11"
+  }
+}
