@@ -8,6 +8,7 @@ import json
 import os
 import socket
 import hmac
+import time
 from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Any, Literal
@@ -21,6 +22,7 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from . import __version__
 from . import accounts as acct
+from . import auth
 from . import broker_qmt as qmt
 from . import broker_service
 from . import conditional_orders
@@ -99,15 +101,104 @@ def _required_access_token() -> str:
     return os.environ.get("QUANTDESK_ACCESS_TOKEN", "").strip()
 
 
+PUBLIC_API_PATHS = {"/api/health", "/api/network", "/api/auth/status", "/api/auth/login", "/api/auth/register"}
+
+
+def _bearer_token(request: Request) -> str:
+    raw = request.headers.get("authorization", "").strip()
+    return raw[7:].strip() if raw.lower().startswith("bearer ") else ""
+
+
+def _is_admin_only(request: Request) -> bool:
+    path = request.url.path
+    method = request.method.upper()
+    if path.startswith(("/api/admin/", "/api/accounts", "/api/orders", "/api/conditional", "/api/automation")):
+        return True
+    if path in {"/api/audit", "/api/db/stats", "/api/refresh", "/api/llm/config", "/api/llm/test"}:
+        return True
+    if path == "/api/strategies/backtest" or path == "/api/review/run":
+        return method != "GET"
+    if path.startswith("/api/sim/") and method != "GET":
+        return True
+    return False
+
+
 @app.middleware("http")
 async def _access_guard(request: Request, call_next):
+    """Two-layer auth: optional server access token + per-user session; admin-only paths enforced here."""
+
+    if request.method == "OPTIONS" or not request.url.path.startswith("/api/"):
+        return await call_next(request)
     token = _required_access_token()
-    if token and request.url.path.startswith("/api/") and request.method != "OPTIONS":
-        auth = request.headers.get("authorization", "").strip()
-        supplied = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("x-quantdesk-token", "").strip()
+    if token:
+        supplied = request.headers.get("x-quantdesk-token", "").strip()
+        if not supplied:
+            # Backward compatibility: legacy clients sent the server token as Authorization Bearer.
+            supplied = _bearer_token(request)
         if not supplied or not hmac.compare_digest(supplied, token):
             return JSONResponse({"detail": "需要访问口令：请在“服务器连接”里填写电脑端显示的访问口令。"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
+    if request.url.path not in PUBLIC_API_PATHS:
+        info = auth.get_session_user(_bearer_token(request))
+        if not info:
+            return JSONResponse({"detail": "请先登录账号（会话无效或已过期）。", "code": "login_required"}, status_code=401)
+        request.state.user = info["user"]
+        request.state.session = info["session"]
+        if _is_admin_only(request) and info["user"].get("role") != "admin":
+            return JSONResponse({"detail": "需要管理员权限：该功能仅管理员可用。"}, status_code=403)
     return await call_next(request)
+
+
+def _current_user(request: Request) -> dict[str, Any]:
+    user = getattr(request.state, "user", None)
+    if not user:
+        raise HTTPException(status_code=401, detail="请先登录账号。")
+    return user
+
+
+def _current_admin(request: Request) -> dict[str, Any]:
+    user = _current_user(request)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限。")
+    return user
+
+
+def _current_session(request: Request) -> dict[str, Any]:
+    return getattr(request.state, "session", None) or {}
+
+
+def _settings_for(request: Request) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    user = getattr(request.state, "user", None)
+    if user:
+        return auth.get_user_settings(user["id"]), user
+    return load_settings(), None
+
+
+def _client_meta(request: Request) -> tuple[str, str]:
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    ip = forwarded or (request.client.host if request.client else "")
+    return ip[:120], request.headers.get("user-agent", "")[:400]
+
+
+_AUTH_THROTTLE: dict[str, list[float]] = {}
+_AUTH_THROTTLE_LOCK = threading.Lock()
+
+
+def _throttle_allowed(key: str, *, limit: int = 10, window_seconds: int = 300) -> bool:
+    """Small in-process brute-force guard for public auth endpoints."""
+
+    now = time.time()
+    with _AUTH_THROTTLE_LOCK:
+        recent = [t for t in _AUTH_THROTTLE.get(key, []) if now - t < window_seconds]
+        if len(recent) >= limit:
+            _AUTH_THROTTLE[key] = recent
+            return False
+        recent.append(now)
+        _AUTH_THROTTLE[key] = recent
+        if len(_AUTH_THROTTLE) > 2000:
+            for old_key in list(_AUTH_THROTTLE.keys())[:500]:
+                if old_key != key:
+                    _AUTH_THROTTLE.pop(old_key, None)
+    return True
 
 
 # Packaged mobile shell (Capacitor Android/iOS WebView) loads bundled assets from localhost
@@ -116,7 +207,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"^(https?://localhost(:\d+)?|capacitor://localhost|ionic://localhost|https?://127\.0\.0\.1(:\d+)?)$",
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "X-QuantDesk-Token", "Bypass-Tunnel-Reminder"],
+    allow_headers=["Content-Type", "Authorization", "X-QuantDesk-Token", "Bypass-Tunnel-Reminder", "Ngrok-Skip-Browser-Warning"],
     allow_credentials=False,
 )
 # Public tunnel/mobile links benefit heavily from compressing the multi-megabyte /api/market JSON.
@@ -153,6 +244,40 @@ class AIConversationCreateRequest(BaseModel):
 class AIConversationUpdateRequest(BaseModel):
     title: str | None = Field(None, max_length=60)
     pinned: bool | None = None
+
+
+class RegisterRequest(BaseModel):
+    username: str = ""
+    password: str = ""
+    display_name: str | None = None
+
+
+class LoginRequest(BaseModel):
+    username: str = ""
+    password: str = ""
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = ""
+    new_password: str = ""
+
+
+class AdminUserCreateRequest(BaseModel):
+    username: str = ""
+    password: str = ""
+    display_name: str | None = None
+    role: str = "user"
+
+
+class AdminUserUpdateRequest(BaseModel):
+    display_name: str | None = None
+    role: str | None = None
+    status: str | None = None
+    password: str | None = None
+
+
+class AdminSettingsRequest(BaseModel):
+    allow_registration: bool | None = None
 
 
 class LLMConfigRequest(BaseModel):
@@ -262,9 +387,12 @@ def _normalize_symbol(raw: str) -> str:
     raise HTTPException(status_code=400, detail="请输入沪深交易所 6 位代码：A股如 000088/603383/688256，场内基金如 510300/159915/161725。北交所、B股、港股通、可转债不在当前范围。")
 
 
-def _payload() -> dict[str, Any]:
+def _payload(http_request: Request | None = None) -> dict[str, Any]:
     try:
-        return get_service().build_market_payload(load_settings())
+        if http_request is None:
+            return get_service().build_market_payload(load_settings())
+        settings, user = _settings_for(http_request)
+        return get_service().build_market_payload(settings, user_id=user["id"] if user else None)
     except QuantServiceError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -313,6 +441,15 @@ def _map_action(fn):
 @app.get("/", include_in_schema=False)
 def index() -> FileResponse:
     return FileResponse(WEB_DIR / "index.html", media_type="text/html; charset=utf-8")
+
+
+@app.get("/admin", include_in_schema=False)
+@app.get("/admin.html", include_in_schema=False)
+def admin_page() -> FileResponse:
+    path = WEB_DIR / "admin.html"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="管理端页面尚未安装。")
+    return FileResponse(path, media_type="text/html; charset=utf-8")
 
 
 @app.get("/api/health")
@@ -383,6 +520,13 @@ def network_info() -> dict[str, Any]:
                 public_url = p.read_text(encoding="utf-8").strip().splitlines()[0].strip()
         except OSError:
             public_url = ""
+    provider = ""
+    try:
+        pp = DATA_DIR / "remote_provider.txt"
+        if pp.exists():
+            provider = pp.read_text(encoding="utf-8").strip().splitlines()[0].strip()
+    except OSError:
+        provider = ""
     auth_required = bool(_required_access_token())
     if public_url:
         public_url = public_url.rstrip("/")
@@ -392,44 +536,308 @@ def network_info() -> dict[str, Any]:
     return {
         "bind_host": bind_host, "port": port, "lan_enabled": lan_enabled, "local_url": f"http://127.0.0.1{port_part}",
         "lan_urls": lan_urls, "public_url": public_url or None, "auth_required": auth_required,
-        "tunnel": "cloudflare_quick_tunnel" if public_url and "trycloudflare.com" in public_url else ("public_url" if public_url else None),
+        "provider": provider or None,
+        "tunnel": provider or ("cloudflare_quick_tunnel" if public_url and "trycloudflare.com" in public_url else ("public_url" if public_url else None)),
         "notice": notice,
     }
 
 
+def _auth_http(exc: auth.AuthError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+# ---------------------------------------------------------------------------
+# V3.6 Accounts: registration / login / sessions (DB-backed)
+# ---------------------------------------------------------------------------
+@app.get("/api/auth/status")
+def auth_status_api() -> JSONResponse:
+    data = auth.auth_status()
+    data.update({"version": __version__, "schema": db_module.SCHEMA_VERSION})
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/auth/register")
+def auth_register(payload: RegisterRequest, http_request: Request) -> JSONResponse:
+    ip, _ = _client_meta(http_request)
+    if not _throttle_allowed(f"register:{ip}", limit=20, window_seconds=300):
+        raise HTTPException(status_code=429, detail="注册尝试过于频繁，请稍后再试。")
+    try:
+        user, bootstrap = auth.register_user(payload.username, payload.password, payload.display_name)
+    except auth.AuthError as exc:
+        raise _auth_http(exc) from exc
+    ip, ua = _client_meta(http_request)
+    token, session = auth.create_session(user["id"], user_agent=ua, ip=ip)
+    if not bootstrap:
+        auth.log_admin_event(user, "user.register", target_user=user, detail={"source": "self"})
+    return JSONResponse(
+        {"ok": True, "token": token, "user": user, "setup": bootstrap, "session": {**session, "current": True}},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/auth/login")
+def auth_login(payload: LoginRequest, http_request: Request) -> JSONResponse:
+    ip, _ = _client_meta(http_request)
+    throttle_key = f"login:{ip}:{str(payload.username or '').strip().lower()[:64]}"
+    if not _throttle_allowed(throttle_key, limit=10, window_seconds=300):
+        raise HTTPException(status_code=429, detail="登录尝试次数过多，请 5 分钟后再试。")
+    try:
+        user = auth.authenticate(payload.username, payload.password)
+    except auth.AuthError as exc:
+        raise _auth_http(exc) from exc
+    ip, ua = _client_meta(http_request)
+    token, session = auth.create_session(user["id"], user_agent=ua, ip=ip)
+    return JSONResponse(
+        {"ok": True, "token": token, "user": user, "session": {**session, "current": True}},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/auth/me")
+def auth_me(http_request: Request) -> JSONResponse:
+    return JSONResponse(
+        {"user": _current_user(http_request), "session": _current_session(http_request)},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/auth/logout")
+def auth_logout(http_request: Request) -> JSONResponse:
+    revoked = auth.revoke_session_by_token(_bearer_token(http_request))
+    return JSONResponse({"ok": True, "revoked": revoked}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/auth/change-password")
+def auth_change_password(payload: ChangePasswordRequest, http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
+    session = _current_session(http_request)
+    try:
+        revoked = auth.change_password(user["id"], payload.current_password, payload.new_password, keep_session_id=session.get("id"))
+    except auth.AuthError as exc:
+        raise _auth_http(exc) from exc
+    return JSONResponse(
+        {"ok": True, "revoked_other_sessions": revoked, "message": "密码已修改，其他设备已退出登录。"},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/auth/sessions")
+def auth_own_sessions(http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
+    session = _current_session(http_request)
+    return JSONResponse({"sessions": auth.list_own_sessions(user["id"], session.get("id"))}, headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/api/auth/sessions/{session_id}")
+def auth_own_session_revoke(session_id: str, http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
+    session = _current_session(http_request)
+    ok = auth.revoke_own_session(user["id"], session_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="会话不存在或已失效。")
+    return JSONResponse(
+        {"ok": True, "sessions": auth.list_own_sessions(user["id"], session.get("id"))},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+# ---------------------------------------------------------------------------
+# V3.6 Admin console APIs (admin-only enforced in middleware + handler)
+# ---------------------------------------------------------------------------
+@app.get("/api/admin/overview")
+def admin_overview(http_request: Request) -> JSONResponse:
+    _current_admin(http_request)
+    session = _current_session(http_request)
+    stats = auth.overview_counts()
+    try:
+        db_stat = db_module.db_stats()
+    except Exception as exc:  # noqa: BLE001
+        db_stat = {"error": str(exc), "counts": {}, "size_bytes": 0, "schema_version": db_module.SCHEMA_VERSION}
+    stats["db_size_mb"] = round(float(db_stat.get("size_bytes") or 0) / 1048576.0, 2)
+    stats["allow_registration"] = auth.allow_registration()
+    try:
+        net = network_info()
+    except Exception:  # noqa: BLE001
+        net = {}
+    stats["public_url"] = net.get("public_url")
+    llm = llm_status()
+    server = {
+        "version": __version__,
+        "schema": db_module.SCHEMA_VERSION,
+        "public_url": net.get("public_url"),
+        "lan_urls": net.get("lan_urls", []),
+        "bind_host": net.get("bind_host"),
+        "port": net.get("port"),
+        "auth_required": bool(_required_access_token()),
+        "llm_model": llm.get("model_display") or llm.get("model") or "未配置",
+        "llm_connected": bool(llm.get("connected")),
+        "provider": net.get("tunnel"),
+    }
+    return JSONResponse(
+        {
+            "version": __version__,
+            "schema": db_module.SCHEMA_VERSION,
+            "stats": stats,
+            "server": server,
+            "db": {"size_bytes": db_stat.get("size_bytes"), "path": db_stat.get("path"), "counts": db_stat.get("counts") or {}},
+            "users": auth.list_users()[:8],
+            "sessions": auth.list_admin_sessions(session.get("id"))[:8],
+            "events": auth.list_admin_events(12),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/admin/users")
+def admin_users(q: str | None = None) -> JSONResponse:
+    users = auth.list_users(q)
+    return JSONResponse({"users": users, "total": len(users)}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/admin/users")
+def admin_user_create(payload: AdminUserCreateRequest, http_request: Request) -> JSONResponse:
+    actor = _current_admin(http_request)
+    if payload.role not in {"admin", "user"}:
+        raise HTTPException(status_code=400, detail="角色只能是 admin 或 user。")
+    try:
+        user, _ = auth.register_user(payload.username, payload.password, payload.display_name, role=payload.role, created_by=actor["id"])
+    except auth.AuthError as exc:
+        raise _auth_http(exc) from exc
+    auth.log_admin_event(actor, "user.create", target_user=user, detail={"role": user["role"]})
+    return JSONResponse({"ok": True, "user": user, "users": auth.list_users()}, headers={"Cache-Control": "no-store"})
+
+
+@app.patch("/api/admin/users/{user_id}")
+def admin_user_update(user_id: str, payload: AdminUserUpdateRequest, http_request: Request) -> JSONResponse:
+    actor = _current_admin(http_request)
+    fields = payload.model_dump(exclude_unset=True)
+    try:
+        user = auth.update_user(
+            actor,
+            user_id,
+            display_name=fields.get("display_name"),
+            role=fields.get("role"),
+            status=fields.get("status"),
+            password=fields.get("password"),
+        )
+    except auth.AuthError as exc:
+        raise _auth_http(exc) from exc
+    action = "user.reset_password" if fields.get("password") is not None else "user.update"
+    detail = {k: v for k, v in fields.items() if k != "password"}
+    if fields.get("password") is not None:
+        detail["password_reset"] = True
+    auth.log_admin_event(actor, action, target_user=user, detail=detail)
+    return JSONResponse({"ok": True, "user": user, "users": auth.list_users()}, headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/api/admin/users/{user_id}")
+def admin_user_delete(user_id: str, http_request: Request) -> JSONResponse:
+    actor = _current_admin(http_request)
+    try:
+        target = auth.get_user(user_id)
+        username = auth.delete_user(actor, user_id)
+    except auth.AuthError as exc:
+        raise _auth_http(exc) from exc
+    auth.log_admin_event(actor, "user.delete", target_user=target or {"id": user_id, "username": username}, detail={})
+    return JSONResponse({"ok": True, "deleted": user_id, "username": username, "users": auth.list_users()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/admin/users/{user_id}/revoke-sessions")
+def admin_user_revoke_sessions(user_id: str, http_request: Request) -> JSONResponse:
+    actor = _current_admin(http_request)
+    target = auth.get_user(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="用户不存在。")
+    revoked = auth.revoke_user_sessions(user_id)
+    auth.log_admin_event(actor, "user.revoke_sessions", target_user=target, detail={"revoked": revoked})
+    session = _current_session(http_request)
+    return JSONResponse(
+        {"ok": True, "revoked": revoked, "sessions": auth.list_admin_sessions(session.get("id"))},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/admin/sessions")
+def admin_sessions(http_request: Request) -> JSONResponse:
+    session = _current_session(http_request)
+    sessions = auth.list_admin_sessions(session.get("id"))
+    return JSONResponse({"sessions": sessions, "total": len(sessions)}, headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/api/admin/sessions/{session_id}")
+def admin_session_revoke(session_id: str, http_request: Request) -> JSONResponse:
+    actor = _current_admin(http_request)
+    current = _current_session(http_request)
+    if session_id == current.get("id"):
+        raise HTTPException(status_code=400, detail="当前会话请在右上角“退出登录”；不能在这里撤销自己。")
+    ok = auth.revoke_admin_session(session_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="会话不存在或已失效。")
+    auth.log_admin_event(actor, "session.revoke", detail={"session_id": session_id})
+    return JSONResponse({"ok": True, "sessions": auth.list_admin_sessions(current.get("id"))}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/admin/settings")
+def admin_settings_get() -> JSONResponse:
+    return JSONResponse({"allow_registration": auth.allow_registration()}, headers={"Cache-Control": "no-store"})
+
+
+@app.patch("/api/admin/settings")
+def admin_settings_update(payload: AdminSettingsRequest, http_request: Request) -> JSONResponse:
+    actor = _current_admin(http_request)
+    if payload.allow_registration is None:
+        raise HTTPException(status_code=400, detail="请提供 allow_registration。")
+    enabled = auth.set_allow_registration(bool(payload.allow_registration))
+    auth.log_admin_event(actor, "settings.update", detail={"allow_registration": enabled})
+    return JSONResponse({"ok": True, "allow_registration": enabled}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/admin/events")
+def admin_events(limit: int = 50) -> JSONResponse:
+    return JSONResponse({"events": auth.list_admin_events(limit)}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/market")
-def market() -> JSONResponse:
-    return JSONResponse(_payload(), headers={"Cache-Control": "no-store"})
+def market(http_request: Request) -> JSONResponse:
+    return JSONResponse(_payload(http_request), headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/refresh")
-def refresh_market() -> JSONResponse:
+def refresh_market(http_request: Request) -> JSONResponse:
     service = get_service()
     try:
         service.refresh(force=True)
     except Exception as exc:  # noqa: BLE001
         if service.cache is None:
             raise HTTPException(status_code=503, detail=f"全市场刷新失败：{exc}") from exc
-    payload = _payload()
+    payload = _payload(http_request)
     if service.last_error:
         payload["warning"] = f"刷新异常，仍展示上次快照：{service.last_error}"
     return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/settings")
-def save_strategy_settings(request: SettingsRequest) -> JSONResponse:
+def save_strategy_settings(request: SettingsRequest, http_request: Request) -> JSONResponse:
     try:
         clean = clean_settings(request.model_dump())
-        save_settings(clean)
+        user = _current_user(http_request)
+        auth.save_user_settings(user["id"], clean)
+        # Keep the legacy global settings file in sync with the admin's parameters so the
+        # background automation worker (system-level QMT/manual-live rules) uses the same plan.
+        if user.get("role") == "admin":
+            save_settings(clean)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return JSONResponse(_payload(), headers={"Cache-Control": "no-store"})
+    return JSONResponse(_payload(http_request), headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/settings/reset")
-def reset_strategy_settings() -> JSONResponse:
-    save_settings(DEFAULT_SETTINGS)
-    return JSONResponse(_payload(), headers={"Cache-Control": "no-store"})
+def reset_strategy_settings(http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
+    auth.save_user_settings(user["id"], DEFAULT_SETTINGS)
+    if user.get("role") == "admin":
+        save_settings(DEFAULT_SETTINGS)
+    return JSONResponse(_payload(http_request), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/db/stats")
@@ -441,9 +849,9 @@ def db_stats() -> dict[str, Any]:
 # Stock detail + AI
 # ---------------------------------------------------------------------------
 @app.get("/api/stock/{symbol}")
-def stock_detail(symbol: str) -> JSONResponse:
+def stock_detail(symbol: str, http_request: Request) -> JSONResponse:
     try:
-        detail = get_service().get_stock_detail(_normalize_symbol(symbol), load_settings())
+        detail = get_service().get_stock_detail(_normalize_symbol(symbol), _settings_for(http_request)[0])
         return JSONResponse(detail, headers={"Cache-Control": "no-store"})
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -452,11 +860,12 @@ def stock_detail(symbol: str) -> JSONResponse:
 
 
 @app.post("/api/ai/analyze")
-def ai_market_analysis(request: AIRequest) -> JSONResponse:
+def ai_market_analysis(request: AIRequest, http_request: Request) -> JSONResponse:
     service = get_service()
+    user = _current_user(http_request)
     try:
         service.ensure_cache()
-        record = service.analyze_market(load_settings(), question=request.question)
+        record = service.analyze_market(_settings_for(http_request)[0], question=request.question, user_id=user["id"])
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -465,9 +874,9 @@ def ai_market_analysis(request: AIRequest) -> JSONResponse:
 
 
 @app.post("/api/stock/{symbol}/ai")
-def ai_stock_analysis(symbol: str, request: AIRequest) -> JSONResponse:
+def ai_stock_analysis(symbol: str, request: AIRequest, http_request: Request) -> JSONResponse:
     try:
-        record = get_service().analyze_stock(_normalize_symbol(symbol), load_settings(), question=request.question)
+        record = get_service().analyze_stock(_normalize_symbol(symbol), _settings_for(http_request)[0], question=request.question)
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -478,14 +887,16 @@ def ai_stock_analysis(symbol: str, request: AIRequest) -> JSONResponse:
 
 
 @app.get("/api/ai/latest")
-def ai_latest() -> JSONResponse:
-    return JSONResponse({"ai": get_service().get_ai_latest()}, headers={"Cache-Control": "no-store"})
+def ai_latest(http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
+    return JSONResponse({"ai": get_service().get_ai_latest_for_user(user["id"])}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/ai/conversation")
-def ai_conversation(conversation_id: str | None = None) -> JSONResponse:
+def ai_conversation(http_request: Request, conversation_id: str | None = None) -> JSONResponse:
     try:
-        return JSONResponse(get_service().get_ai_conversation(conversation_id), headers={"Cache-Control": "no-store"})
+        user = _current_user(http_request)
+        return JSONResponse(get_service().get_ai_conversation(conversation_id, user_id=user["id"]), headers={"Cache-Control": "no-store"})
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
     except QuantServiceError as exc:
@@ -493,27 +904,30 @@ def ai_conversation(conversation_id: str | None = None) -> JSONResponse:
 
 
 @app.get("/api/ai/conversations")
-def ai_conversations_list() -> JSONResponse:
+def ai_conversations_list(http_request: Request) -> JSONResponse:
     """All saved conversations (for multi-chat history / keep / delete)."""
 
-    return JSONResponse({"conversations": get_service().list_ai_conversations()}, headers={"Cache-Control": "no-store"})
+    user = _current_user(http_request)
+    return JSONResponse({"conversations": get_service().list_ai_conversations(user_id=user["id"])}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/ai/conversations")
-def ai_conversations_create(request: AIConversationCreateRequest | None = None) -> JSONResponse:
+def ai_conversations_create(http_request: Request, request: AIConversationCreateRequest | None = None) -> JSONResponse:
     try:
-        data = get_service().create_ai_conversation(request.title if request else None)
-        return JSONResponse({"ok": True, "data": data, "conversation": data["conversation"], "messages": data["messages"], "conversations": get_service().list_ai_conversations()})
+        user = _current_user(http_request)
+        data = get_service().create_ai_conversation(request.title if request else None, user_id=user["id"])
+        return JSONResponse({"ok": True, "data": data, "conversation": data["conversation"], "messages": data["messages"], "conversations": get_service().list_ai_conversations(user_id=user["id"])})
     except Exception as exc:  # noqa: BLE001
         LOG.exception("Create AI conversation failed")
         raise HTTPException(status_code=500, detail=f"新建对话失败：{exc}") from exc
 
 
 @app.patch("/api/ai/conversations/{conversation_id}")
-def ai_conversations_update(conversation_id: str, request: AIConversationUpdateRequest) -> JSONResponse:
+def ai_conversations_update(conversation_id: str, request: AIConversationUpdateRequest, http_request: Request) -> JSONResponse:
     try:
-        data = get_service().update_ai_conversation(conversation_id, title=request.title, pinned=request.pinned)
-        return JSONResponse({"ok": True, "data": data, "conversation": data["conversation"], "conversations": get_service().list_ai_conversations()})
+        user = _current_user(http_request)
+        data = get_service().update_ai_conversation(conversation_id, title=request.title, pinned=request.pinned, user_id=user["id"])
+        return JSONResponse({"ok": True, "data": data, "conversation": data["conversation"], "conversations": get_service().list_ai_conversations(user_id=user["id"])})
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
     except Exception as exc:  # noqa: BLE001
@@ -522,9 +936,10 @@ def ai_conversations_update(conversation_id: str, request: AIConversationUpdateR
 
 
 @app.delete("/api/ai/conversations/{conversation_id}")
-def ai_conversations_delete(conversation_id: str) -> JSONResponse:
+def ai_conversations_delete(conversation_id: str, http_request: Request) -> JSONResponse:
     try:
-        return JSONResponse({"ok": True, **get_service().delete_ai_conversation(conversation_id)})
+        user = _current_user(http_request)
+        return JSONResponse({"ok": True, **get_service().delete_ai_conversation(conversation_id, user_id=user["id"])})
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc).strip("'")) from exc
     except Exception as exc:  # noqa: BLE001
@@ -533,14 +948,16 @@ def ai_conversations_delete(conversation_id: str) -> JSONResponse:
 
 
 @app.post("/api/ai/chat")
-def ai_chat(request: AIChatRequest):
+def ai_chat(request: AIChatRequest, http_request: Request):
     """SSE streaming follow-up chat with persistent SQLite conversation memory."""
 
     service = get_service()
+    user = _current_user(http_request)
+    settings = _settings_for(http_request)[0]
 
     def event_stream():
         try:
-            for ev in service.stream_ai_chat(request.question, request.conversation_id, load_settings()):
+            for ev in service.stream_ai_chat(request.question, request.conversation_id, settings, user_id=user["id"]):
                 yield "data: " + json.dumps(ev, ensure_ascii=False, default=str) + "\n\n"
         except LLMError as exc:
             yield "data: " + json.dumps({"type": "error", "message": str(exc)}, ensure_ascii=False) + "\n\n"
@@ -585,8 +1002,8 @@ def llm_test() -> JSONResponse:
 # Accounts / broker capability registry
 # ---------------------------------------------------------------------------
 @app.get("/api/conditional")
-def conditional_workspace(group_id: str | None = None) -> JSONResponse:
-    payload = _payload()
+def conditional_workspace(http_request: Request, group_id: str | None = None) -> JSONResponse:
+    payload = _payload(http_request)
     try:
         data = conditional_orders.workspace(payload, group_id)
         return JSONResponse(_json_accounts(data), headers={"Cache-Control": "no-store"})
@@ -595,8 +1012,8 @@ def conditional_workspace(group_id: str | None = None) -> JSONResponse:
 
 
 @app.post("/api/conditional/generate")
-def conditional_generate(request: ConditionalGenerateRequest) -> JSONResponse:
-    payload = _payload()
+def conditional_generate(request: ConditionalGenerateRequest, http_request: Request) -> JSONResponse:
+    payload = _payload(http_request)
     try:
         conditional_orders.ensure_package(payload, force=request.force)
         data = conditional_orders.workspace(payload)
@@ -606,10 +1023,10 @@ def conditional_generate(request: ConditionalGenerateRequest) -> JSONResponse:
 
 
 @app.post("/api/conditional/legs/{leg_id}/status")
-def conditional_leg_status(leg_id: str, request: ConditionalStatusRequest) -> JSONResponse:
+def conditional_leg_status(leg_id: str, request: ConditionalStatusRequest, http_request: Request) -> JSONResponse:
     try:
         conditional_orders.update_leg_status(leg_id, status=request.status, broker=request.broker, broker_ref=request.broker_ref, note=request.note)
-        payload = _payload()
+        payload = _payload(http_request)
         data = conditional_orders.workspace(payload)
         return JSONResponse(_json_accounts({**data, "message": f"本地状态已更新为「{conditional_orders.STATUS_LABEL[request.status]}」；仅记录本地跟踪，不会改变券商端条件单。", "audit_chain": db_module.verify_audit_chain()}))
     except KeyError as exc:
@@ -619,10 +1036,10 @@ def conditional_leg_status(leg_id: str, request: ConditionalStatusRequest) -> JS
 
 
 @app.get("/api/conditional/export")
-def conditional_export(group_id: str | None = None, format: str = "txt") -> Response:
+def conditional_export(http_request: Request, group_id: str | None = None, format: str = "txt") -> Response:
     fmt = "csv" if str(format).lower() == "csv" else "txt"
     try:
-        text, media, filename = conditional_orders.export_group(_payload(), group_id=group_id, fmt=fmt)
+        text, media, filename = conditional_orders.export_group(_payload(http_request), group_id=group_id, fmt=fmt)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     from urllib.parse import quote

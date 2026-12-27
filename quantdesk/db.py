@@ -15,7 +15,7 @@ from .config import DB_PATH
 from .market import iso_now
 
 WRITE_LOCK = threading.RLock()
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 def _connect() -> sqlite3.Connection:
@@ -305,6 +305,7 @@ CREATE TABLE IF NOT EXISTS broker_connections (
 -- ------------------------- AI conversation memory -------------------------
 CREATE TABLE IF NOT EXISTS ai_conversations (
     id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT '',
     title TEXT NOT NULL DEFAULT '今日作战会议',
     model TEXT NOT NULL DEFAULT '',
     model_display TEXT NOT NULL DEFAULT '',
@@ -324,6 +325,53 @@ CREATE TABLE IF NOT EXISTS ai_messages (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ai_messages_conv ON ai_messages(conversation_id,id);
+-- ------------------------- V3.6 Accounts, sessions, per-user settings & admin audit -------------------------
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('admin','user')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_login_at TEXT,
+    created_by TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users(lower(username));
+CREATE TABLE IF NOT EXISTS user_sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    ip TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, revoked_at, expires_at);
+CREATE TABLE IF NOT EXISTS user_settings (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    settings_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS system_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS admin_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_user_id TEXT,
+    actor_username TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    target_user_id TEXT,
+    target_username TEXT NOT NULL DEFAULT '',
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_events_time ON admin_events(id DESC);
 -- ------------------------- Broker-native conditional order rule packs (user enters on broker app) -------------------------
 CREATE TABLE IF NOT EXISTS conditional_rules (
     id TEXT PRIMARY KEY,
@@ -500,6 +548,10 @@ def init_db() -> None:
                 cols = {r[1] for r in conn.execute("PRAGMA table_info(ai_conversations)").fetchall()}
                 if "pinned" not in cols:
                     conn.execute("ALTER TABLE ai_conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+                # V3.6: per-user conversation ownership (legacy rows keep '' until the first admin claims them).
+                if "user_id" not in cols:
+                    conn.execute("ALTER TABLE ai_conversations ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_ai_conversations_user ON ai_conversations(user_id, pinned DESC, updated_at DESC)")
             except sqlite3.Error:
                 pass
             conn.execute("INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES (?,?)", (SCHEMA_VERSION, _now()))

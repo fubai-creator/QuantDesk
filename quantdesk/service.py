@@ -605,7 +605,7 @@ class QuantService:
         return self.cache
 
     # ---------------- Strategy plan over current snapshot ----------------
-    def build_market_payload(self, settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    def build_market_payload(self, settings: dict[str, Any] | None = None, user_id: str | None = None) -> dict[str, Any]:
         with self.lock:
             cache = self.ensure_cache()
             settings = clean_settings(settings or load_settings())
@@ -717,7 +717,7 @@ class QuantService:
                     "fund_model": cache.get("fund_model") or {},
                     "universe": cache["universe"],
                     "llm": llm_status(),
-                    "ai": self.get_ai_latest(),
+                    "ai": self.get_ai_latest_for_user(user_id) if user_id is not None else self.get_ai_latest(),
                 }
             )
             try:
@@ -995,7 +995,7 @@ class QuantService:
             "## 开盘检查表\n可勾选的短清单；若条件不满足则如何降低/取消交易。\n"
         )
 
-    def analyze_market(self, settings: dict[str, Any], question: str = "") -> dict[str, Any]:
+    def analyze_market(self, settings: dict[str, Any], question: str = "", user_id: str | None = None) -> dict[str, Any]:
         settings = clean_settings(settings or load_settings())
         context = self._market_context_for_ai(settings)
         user = (
@@ -1022,7 +1022,7 @@ class QuantService:
         }
         _write_json(AI_CACHE_PATH, record)
         try:
-            self._create_conversation_from_report(record)
+            self._create_conversation_from_report(record, user_id=user_id)
         except Exception as exc:  # noqa: BLE001
             LOG.warning("AI conversation persistence failed: %s", exc)
         return _json_safe(record)
@@ -1030,13 +1030,51 @@ class QuantService:
     def get_ai_latest(self) -> dict[str, Any] | None:
         return _read_json(AI_CACHE_PATH)
 
+    def get_ai_latest_for_user(self, user_id: str | None) -> dict[str, Any] | None:
+        """Latest briefing owned by a user (never falls back to another user's/global cache)."""
+
+        if not user_id:
+            return self.get_ai_latest()
+        with db_module.read_conn() as conn:
+            row = conn.execute(
+                "SELECT c.id AS conv_id, c.model, c.model_display, c.market_fetched_at, c.base_report_id, "
+                "m.content, m.meta_json, m.created_at "
+                "FROM ai_conversations c JOIN ai_messages m ON m.conversation_id=c.id "
+                "WHERE c.user_id=? AND m.kind='briefing' ORDER BY m.id DESC LIMIT 1",
+                (user_id,),
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            meta = json.loads(row["meta_json"] or "{}")
+        except ValueError:
+            meta = {}
+        model = row["model"] or meta.get("model") or ""
+        display = row["model_display"] or meta.get("model_display") or model
+        return _json_safe(
+            {
+                "id": meta.get("report_id") or row["base_report_id"] or ("ai_" + str(row["conv_id"]).replace("conv_", "")),
+                "created_at": row["created_at"],
+                "market_fetched_at": row["market_fetched_at"],
+                "question": "",
+                "analysis": row["content"],
+                "provider": meta.get("provider"),
+                "model": model,
+                "model_display": display,
+                "elapsed_seconds": meta.get("elapsed_seconds"),
+                "usage": meta.get("usage"),
+                "source_note": meta.get("source_note"),
+            }
+        )
+
     # ---------------- AI conversation memory + streaming follow-ups ----------------
-    def _create_conversation_from_report(self, record: dict[str, Any]) -> str:
+    def _create_conversation_from_report(self, record: dict[str, Any], user_id: str | None = None) -> str:
         conv_id = "conv_" + uuid.uuid4().hex[:12]
         now = iso_now()
+        owner = user_id or ""
         meta = {"report_id": record.get("id"), "elapsed_seconds": record.get("elapsed_seconds"), "usage": record.get("usage"), "provider": record.get("provider"), "model": record.get("model")}
         with db_module.write_conn() as conn:
-            conn.execute("INSERT INTO ai_conversations(id,title,model,model_display,base_report_id,market_fetched_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)", (conv_id, "今日作战会议", record.get("model") or "", record.get("model_display") or "", record.get("id") or "", record.get("market_fetched_at") or "", now, now))
+            conn.execute("INSERT INTO ai_conversations(id,user_id,title,model,model_display,base_report_id,market_fetched_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)", (conv_id, owner, "今日作战会议", record.get("model") or "", record.get("model_display") or "", record.get("id"), record.get("market_fetched_at"), now, now))
             conn.execute("INSERT INTO ai_messages(conversation_id,role,content,kind,meta_json,created_at) VALUES (?,?,?,?,?,?)", (conv_id, "assistant", record["analysis"], "briefing", json.dumps(meta, ensure_ascii=False), now))
         return conv_id
 
@@ -1049,15 +1087,19 @@ class QuantService:
             d["meta"] = {}
         return d
 
-    def list_ai_conversations(self) -> list[dict[str, Any]]:
-        """All saved AI conversations, pinned first then most recently updated."""
+    def list_ai_conversations(self, user_id: str | None = None) -> list[dict[str, Any]]:
+        """Saved AI conversations; scoped to ``user_id`` when provided, pinned first then most recent."""
 
+        base = (
+            "SELECT c.*, (SELECT COUNT(*) FROM ai_messages m WHERE m.conversation_id=c.id) AS message_count, "
+            "(SELECT content FROM ai_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_message "
+            "FROM ai_conversations c"
+        )
         with db_module.read_conn() as conn:
-            rows = conn.execute(
-                "SELECT c.*, (SELECT COUNT(*) FROM ai_messages m WHERE m.conversation_id=c.id) AS message_count, "
-                "(SELECT content FROM ai_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_message "
-                "FROM ai_conversations c ORDER BY c.pinned DESC, c.updated_at DESC, c.rowid DESC"
-            ).fetchall()
+            if user_id is None:
+                rows = conn.execute(base + " ORDER BY c.pinned DESC, c.updated_at DESC, c.rowid DESC").fetchall()
+            else:
+                rows = conn.execute(base + " WHERE c.user_id=? ORDER BY c.pinned DESC, c.updated_at DESC, c.rowid DESC", (user_id,)).fetchall()
         out: list[dict[str, Any]] = []
         for r in rows:
             d = dict(r)
@@ -1074,22 +1116,26 @@ class QuantService:
             out.append(_json_safe(d))
         return out
 
-    def create_ai_conversation(self, title: str | None = None) -> dict[str, Any]:
+    def create_ai_conversation(self, title: str | None = None, user_id: str | None = None) -> dict[str, Any]:
         cid = "conv_" + uuid.uuid4().hex[:12]
         now = iso_now()
+        owner = user_id or ""
         default_title = "新对话 · " + datetime.now().strftime("%m-%d %H:%M")
         clean_title = (title or "").strip()[:60] or default_title
         with db_module.write_conn() as conn:
             conn.execute(
-                "INSERT INTO ai_conversations(id,title,model,model_display,created_at,updated_at,pinned) VALUES (?,?,?,?,?,?,0)",
-                (cid, clean_title, "", "", now, now),
+                "INSERT INTO ai_conversations(id,user_id,title,model,model_display,created_at,updated_at,pinned) VALUES (?,?,?,?,?,?,?,0)",
+                (cid, owner, clean_title, "", "", now, now),
             )
-        return self.get_ai_conversation(cid)
+        return self.get_ai_conversation(cid, user_id=user_id)
 
-    def update_ai_conversation(self, conversation_id: str, *, title: str | None = None, pinned: bool | None = None) -> dict[str, Any]:
+    def update_ai_conversation(self, conversation_id: str, *, title: str | None = None, pinned: bool | None = None, user_id: str | None = None) -> dict[str, Any]:
         now = iso_now()
         with db_module.write_conn() as conn:
-            row = conn.execute("SELECT id FROM ai_conversations WHERE id=?", (conversation_id,)).fetchone()
+            if user_id is None:
+                row = conn.execute("SELECT id FROM ai_conversations WHERE id=?", (conversation_id,)).fetchone()
+            else:
+                row = conn.execute("SELECT id FROM ai_conversations WHERE id=? AND user_id=?", (conversation_id, user_id)).fetchone()
             if not row:
                 raise KeyError(f"对话不存在: {conversation_id}")
             if title is not None:
@@ -1098,45 +1144,58 @@ class QuantService:
                     conn.execute("UPDATE ai_conversations SET title=?, updated_at=? WHERE id=?", (clean, now, conversation_id))
             if pinned is not None:
                 conn.execute("UPDATE ai_conversations SET pinned=?, updated_at=? WHERE id=?", (1 if pinned else 0, now, conversation_id))
-        return self.get_ai_conversation(conversation_id)
+        return self.get_ai_conversation(conversation_id, user_id=user_id)
 
-    def delete_ai_conversation(self, conversation_id: str) -> dict[str, Any]:
+    def delete_ai_conversation(self, conversation_id: str, user_id: str | None = None) -> dict[str, Any]:
         with db_module.write_conn() as conn:
-            row = conn.execute("SELECT id FROM ai_conversations WHERE id=?", (conversation_id,)).fetchone()
+            if user_id is None:
+                row = conn.execute("SELECT id FROM ai_conversations WHERE id=?", (conversation_id,)).fetchone()
+            else:
+                row = conn.execute("SELECT id FROM ai_conversations WHERE id=? AND user_id=?", (conversation_id, user_id)).fetchone()
             if not row:
                 raise KeyError(f"对话不存在: {conversation_id}")
             conn.execute("DELETE FROM ai_messages WHERE conversation_id=?", (conversation_id,))
             conn.execute("DELETE FROM ai_conversations WHERE id=?", (conversation_id,))
-        return {"deleted": conversation_id, "conversations": self.list_ai_conversations()}
+        return {"deleted": conversation_id, "conversations": self.list_ai_conversations(user_id)}
 
-    def _ensure_conversation(self, conversation_id: str | None = None) -> dict[str, Any]:
+    def _ensure_conversation(self, conversation_id: str | None = None, user_id: str | None = None) -> dict[str, Any]:
         with db_module.read_conn() as conn:
             if conversation_id is not None:
-                conv = conn.execute("SELECT * FROM ai_conversations WHERE id=?", (conversation_id,)).fetchone()
+                if user_id is None:
+                    conv = conn.execute("SELECT * FROM ai_conversations WHERE id=?", (conversation_id,)).fetchone()
+                else:
+                    conv = conn.execute("SELECT * FROM ai_conversations WHERE id=? AND user_id=?", (conversation_id, user_id)).fetchone()
             else:
-                conv = conn.execute("SELECT * FROM ai_conversations ORDER BY updated_at DESC, rowid DESC LIMIT 1").fetchone()
+                if user_id is None:
+                    conv = conn.execute("SELECT * FROM ai_conversations ORDER BY updated_at DESC, rowid DESC LIMIT 1").fetchone()
+                else:
+                    conv = conn.execute("SELECT * FROM ai_conversations WHERE user_id=? ORDER BY updated_at DESC, rowid DESC LIMIT 1", (user_id,)).fetchone()
         if conv:
             return dict(conv)
         if conversation_id is not None:
             raise KeyError(f"对话不存在: {conversation_id}")
-        latest = self.get_ai_latest()
-        if latest and latest.get("analysis"):
-            cid = self._create_conversation_from_report(latest)
-            with db_module.read_conn() as conn:
-                return dict(conn.execute("SELECT * FROM ai_conversations WHERE id=?", (cid,)).fetchone())
+        # Legacy single-user fallback: seed from the global cached briefing.
+        # For an authenticated user, never copy another user's/global briefing into their history.
+        if user_id is None:
+            latest = self.get_ai_latest()
+            if latest and latest.get("analysis"):
+                cid = self._create_conversation_from_report(latest)
+                with db_module.read_conn() as conn:
+                    return dict(conn.execute("SELECT * FROM ai_conversations WHERE id=?", (cid,)).fetchone())
         now = iso_now()
         cid = "conv_" + uuid.uuid4().hex[:12]
+        owner = user_id or ""
         with db_module.write_conn() as conn:
-            conn.execute("INSERT INTO ai_conversations(id,title,model,model_display,created_at,updated_at) VALUES (?,?,?,?,?,?)", (cid, "今日作战会议", "", "", now, now))
+            conn.execute("INSERT INTO ai_conversations(id,user_id,title,model,model_display,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", (cid, owner, "今日作战会议", "", "", now, now))
         with db_module.read_conn() as conn:
             return dict(conn.execute("SELECT * FROM ai_conversations WHERE id=?", (cid,)).fetchone())
 
-    def get_ai_conversation(self, conversation_id: str | None = None) -> dict[str, Any]:
-        conv = self._ensure_conversation(conversation_id)
+    def get_ai_conversation(self, conversation_id: str | None = None, user_id: str | None = None) -> dict[str, Any]:
+        conv = self._ensure_conversation(conversation_id, user_id)
         with db_module.read_conn() as conn:
             rows = conn.execute("SELECT * FROM ai_messages WHERE conversation_id=? ORDER BY id ASC", (conv["id"],)).fetchall()
         messages = [self._row_to_message(r) for r in rows]
-        latest = self.get_ai_latest()
+        latest = self.get_ai_latest_for_user(user_id) if user_id is not None else self.get_ai_latest()
         return _json_safe({"conversation": {**conv, "pinned": bool(conv.get("pinned")), "message_count": len(messages)}, "messages": messages, "latest_report": latest, "llm": llm_status()})
 
     def _chat_system(self, context: str) -> str:
@@ -1151,7 +1210,7 @@ class QuantService:
             "【当前事实数据快照】\n" + context
         )
 
-    def stream_ai_chat(self, question: str, conversation_id: str | None = None, settings: dict[str, Any] | None = None):
+    def stream_ai_chat(self, question: str, conversation_id: str | None = None, settings: dict[str, Any] | None = None, user_id: str | None = None):
         """Generator of events for SSE follow-up chat: meta → delta* → done | error."""
 
         q = (question or "").strip()
@@ -1162,7 +1221,7 @@ class QuantService:
             q = q[:1500]
         settings = clean_settings(settings or load_settings())
         try:
-            conv = self._ensure_conversation(conversation_id)
+            conv = self._ensure_conversation(conversation_id, user_id)
         except KeyError as exc:
             yield {"type": "error", "message": str(exc).strip("'")}
             return

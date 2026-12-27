@@ -193,15 +193,25 @@ def test_llm_config_masks_key_and_preserves_it(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(not MARKET_CACHE_PATH.exists(), reason="requires a generated full-market cache")
-def test_live_cache_api_and_action_plan_contract():
+def test_live_cache_api_and_action_plan_contract(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
+    from quantdesk import auth, db
     from quantdesk.main import app
+
+    # V3.6: APIs require a user session. Use a temp auth DB so the real project DB stays untouched;
+    # the first admin claims the real settings.json and market cache is still read from disk.
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "live_contract_auth.db")
+    db.init_db()
+    admin, _ = auth.register_user("contract_admin", "Contract-Test-2026!")
+    session_token, _ = auth.create_session(admin["id"], user_agent="pytest-contract")
+    headers = {"Authorization": f"Bearer {session_token}"}
 
     with TestClient(app) as client:
         health = client.get("/api/health").json()
         assert health["ok"] is True and health["universe_count"] > 5_000 and health["advanced_count"] == 60
-        payload = client.get("/api/market").json()
+        assert client.get("/api/market").status_code == 401
+        payload = client.get("/api/market", headers=headers).json()
         meta, summary, plan = payload["meta"], payload["summary"], payload["action_plan"]
         assert meta["returned_rows"] == 5_585 and meta["universe_count"] == len(payload["universe"])
         assert meta["eligible_count"] > 1_000 and len(payload["advanced"]) == 60
@@ -242,7 +252,7 @@ def test_live_cache_api_and_action_plan_contract():
         fund_row = next(x for x in payload["universe"] if x["asset_class"] == "fund")
         assert fund_row["pe_ttm"] is None and fund_row["factors"]["valuation"] is None
         # Fund detail is served by the fund branch and does not fabricate an A-share plan.
-        fd = client.get("/api/stock/" + payload["fund_advanced"][0]["code"]).json()
+        fd = client.get("/api/stock/" + payload["fund_advanced"][0]["code"], headers=headers).json()
         assert fd["asset_class"] == "fund" and fd["stock"]["asset_class"] == "fund" and fd["stock"].get("plan") is None
         assert len(fd["history"]) == 160 and fd["stock"]["deep"]["chip"]["heatmap"]["available"] is True
         # Search scope: exchange ETF/LOF/REITs are in the same universe; BSE / B shares / CBs are not.
@@ -271,17 +281,17 @@ def test_live_cache_api_and_action_plan_contract():
         assert all(k in payload["advanced"][0]["factors"] for k in FACTOR_WEIGHTS)
         # Stock detail: 160 bars for MA60 warm-up and a complete plan for a selected name.
         detail_symbol = plan[0]["code"] if plan else payload["advanced"][0]["code"]
-        detail = client.get(f"/api/stock/{detail_symbol}").json()
+        detail = client.get(f"/api/stock/{detail_symbol}", headers=headers).json()
         assert len(detail["history"]) == 160
         assert detail["stock"]["technicals"]["technical_score"] > 0
         assert detail["stock"]["deep"]["order_flow"]["score"] is not None
         if plan:
             assert detail["stock"]["plan"]["shares"] == plan[0]["plan"]["shares"]
         # Unknown / malformed symbols are rejected cleanly.
-        assert client.get("/api/stock/000000").status_code == 404
-        assert client.get("/api/stock/not-a-stock").status_code == 400
+        assert client.get("/api/stock/000000", headers=headers).status_code == 404
+        assert client.get("/api/stock/not-a-stock", headers=headers).status_code == 400
         # Built-in model status never exposes credentials; configured account is connected.
-        llm_state = client.get("/api/llm").json()
+        llm_state = client.get("/api/llm", headers=headers).json()
         assert llm_state["connected"] in {True, False}
         text = json.dumps(payload, ensure_ascii=False) + json.dumps(llm_state, ensure_ascii=False)
         assert "x-dsh-auth-token" not in text and "sk-test-secret" not in text

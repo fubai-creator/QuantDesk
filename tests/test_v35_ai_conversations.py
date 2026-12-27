@@ -1,4 +1,4 @@
-"""V3.5 multi-conversation backend tests (SQLite schema v8).
+"""V3.5/V3.6 multi-conversation backend tests (SQLite schema >= v8).
 
 Everything runs offline against a per-test ``tmp_path`` database. Market/LLM
 helpers used by the streaming chat and report paths are stubbed, and the
@@ -131,8 +131,8 @@ def _install_fake_llm(monkeypatch, *answers: str) -> list[dict]:
 
 
 def test_fresh_schema_v8_has_pinned_and_init_db_is_idempotent(env):
-    assert db.SCHEMA_VERSION == 8
-    assert db.db_stats()["schema_version"] == 8
+    assert db.SCHEMA_VERSION >= 8
+    assert db.db_stats()["schema_version"] == db.SCHEMA_VERSION
 
     def snapshot():
         with db.read_conn() as conn:
@@ -148,13 +148,14 @@ def test_fresh_schema_v8_has_pinned_and_init_db_is_idempotent(env):
     assert pinned[2].upper() == "INTEGER"
     assert pinned[3] == 1  # NOT NULL
     assert str(pinned[4]) == "0"  # DEFAULT 0
-    assert [m[0] for m in migrations] == [8]
+    assert "user_id" in by_name  # V3.6 per-user ownership
+    assert [m[0] for m in migrations] == [db.SCHEMA_VERSION]
 
     # The fixture already initialized once; two more calls must not drift.
     db.init_db()
     db.init_db()
     assert snapshot() == (columns, migrations, tables)
-    assert db.db_stats()["schema_version"] == 8
+    assert db.db_stats()["schema_version"] == db.SCHEMA_VERSION
     assert _count_rows("ai_conversations") == 0
 
 
@@ -210,11 +211,11 @@ def test_init_db_migrates_legacy_ai_conversations_and_is_idempotent(tmp_path, mo
     assert "pinned" in by_name
     pinned = by_name["pinned"]
     assert pinned[2].upper() == "INTEGER" and pinned[3] == 1 and str(pinned[4]) == "0"
-    assert [m[0] for m in migrations] == [7, 8]
+    assert [m[0] for m in migrations] == [7, db.SCHEMA_VERSION]
 
     with db.read_conn() as conn:
-        legacy = conn.execute("SELECT id,title,pinned FROM ai_conversations WHERE id='conv_legacy'").fetchone()
-        assert tuple(legacy) == ("conv_legacy", "旧对话", 0)
+        legacy = conn.execute("SELECT id,title,pinned,user_id FROM ai_conversations WHERE id='conv_legacy'").fetchone()
+        assert tuple(legacy) == ("conv_legacy", "旧对话", 0, "")
         assert conn.execute("SELECT content FROM ai_messages WHERE conversation_id='conv_legacy'").fetchone()[0] == "旧消息"
 
     db.init_db()
@@ -223,7 +224,7 @@ def test_init_db_migrates_legacy_ai_conversations_and_is_idempotent(tmp_path, mo
     with db.read_conn() as conn:
         assert conn.execute("SELECT COUNT(*) FROM ai_conversations WHERE id='conv_legacy'").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM ai_messages WHERE conversation_id='conv_legacy'").fetchone()[0] == 1
-    assert db.db_stats()["schema_version"] == 8
+    assert db.db_stats()["schema_version"] == db.SCHEMA_VERSION
 
 
 # ---------------------------------------------------------------------------
