@@ -1,0 +1,99 @@
+# ============================================================================
+# QuantDesk .gitignore — based on the 2026-12-27 tree
+# Do NOT add *.jar: mobile/android/gradle/wrapper/gradle-wrapper.jar is required.
+# Do NOT ignore docs/*.md, screenshots/v3/, mobile/android/app/src/main/**,
+# mobile/capacitor.config.json, or the Gradle wrapper files.
+# ============================================================================
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.venv/
+venv/
+
+# ---- OS / editors ----
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.iml
+*.swp
+
+# ---- Secrets / local credentials ----
+.env
+.env.*
+!.env.example
+*.local
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+mobile/android/app/google-services.json
+# Runtime files written by the launchers / LLM UI. Keep out of history.
+access_token.txt
+remote_url.txt
+remote_provider.txt
+llm_config.json
+*.credentials.yaml
+
+# ---- Local runtime data, private research, personal material ----
+/data/
+/.aktools-data/
+/docs/archive/
+/交易规则&策略图（举例）/
+
+# ---- Databases & logs ----
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+
+# ---- Build / release / toolchains ----
+/build/
+/dist/
+/.toolchains/
+*.exe
+*.apk
+*.aab
+
+# ---- Node / Capacitor / Android generated ----
+node_modules/
+/mobile/www/
+/mobile/android/.gradle/
+/mobile/android/.cxx/
+/mobile/android/build/
+/mobile/android/app/build/
+/mobile/android/local.properties
+/mobile/android/capacitor-cordova-android-plugins/
+/mobile/android/app/src/main/assets/public/
+/mobile/android/app/src/main/assets/capacitor.config.json
+/mobile/android/app/src/main/assets/capacitor.plugins.json
+/mobile/android/app/src/main/res/xml/config.xml
+# Belt-and-braces: keep the Gradle wrapper even if someone adds *.jar later.
+!mobile/android/gradle/wrapper/gradle-wrapper.jar
+
+# ---- Temporary/debug screenshots ----
+/screenshots/debug-*
+/screenshots/**/debug-*
+# Old screenshots exposing a real LAN address/stale copy, obsolete error/old-UI shots.
+# Replaced by the sanitized V3.5 screenshots (60, 62-69) and 37-auth-required.
+/screenshots/v3/19-server-connect-dialog-1440.png
+/screenshots/v3/24-mobile-server-dialog-390.png
+/screenshots/v3/41-public-tunnel-review-1440.png
+/screenshots/v3/42-mobile-remote-review-390.png
+/screenshots/v3/43-mobile-localtunnel-review-390.png
+/screenshots/v3/44-mobile-localtunnel-final-390.png
