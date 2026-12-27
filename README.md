@@ -14,7 +14,7 @@
 
 ## 0. V3.5 本轮交付：手机安全区 / 底部七项导航 + 合并后的 AI策略中枢（多对话）
 
-**截图：** [手机安全区+七项导航](screenshots/v3/60-mobile-terminal-safearea-390.png) · [手机AI多对话](screenshots/v3/62-mobile-ai-hub-390.png) · [新建对话空状态](screenshots/v3/63-mobile-ai-new-chat-390.png) · [保留并置顶](screenshots/v3/64-mobile-ai-pinned-390.png) · [手机设置与工具](screenshots/v3/65-mobile-settings-dialog-390.png) · [桌面AI三栏中枢](screenshots/v3/66-desktop-ai-hub-1440.png) · [桌面决策终端AI入口卡](screenshots/v3/67-desktop-terminal-ai-entry-1440.png) · [AI中枢全页长图](screenshots/v3/68-mobile-ai-hub-full-390.png) · [360px AI中枢](screenshots/v3/69-mobile-ai-hub-360.png)
+**截图：** [手机安全区+七项导航](screenshots/v3/60-mobile-terminal-safearea-390.png) · [手机AI多对话](screenshots/v3/62-mobile-ai-hub-390.png) · [新建对话空状态](screenshots/v3/63-mobile-ai-new-chat-390.png) · [保留并置顶](screenshots/v3/64-mobile-ai-pinned-390.png) · [手机设置与工具](screenshots/v3/65-mobile-settings-dialog-390.png) · [桌面AI三栏中枢](screenshots/v3/66-desktop-ai-hub-1440.png) · [桌面决策终端AI入口卡](screenshots/v3/67-desktop-terminal-ai-entry-1440.png) · [AI中枢全页长图](screenshots/v3/68-mobile-ai-hub-full-390.png) · [360px AI中枢](screenshots/v3/69-mobile-ai-hub-360.png) · [公网AI中枢加载](screenshots/v3/70-mobile-v35-public-ai-390.png) · [公网终端安全区](screenshots/v3/71-mobile-v35-public-terminal-390.png)
 
 ### 0.1 手机状态栏/安全区（修复与标题“决策终端”重叠）
 
@@ -47,6 +47,7 @@
 - **手机**：390px 全部视图（决策/全市场/深研/AI/交易账户/策略模拟及策略3标签）`docOverflow=0`、无JS错误；AI中枢数据边界单列、对话卡片横滑、置顶后当前卡片完整可见；320–800px 导航全部7项不换行。
 - **桌面**：1440px AI三栏列宽 `248/822/268px`；决策终端AI入口卡在首屏可见（top=366）；桌面无JS错误。
 - **测试与构建**：pytest **50 passed**（原30 + V3.5新20）；EXE/前端 **3.5.0**、APK **3.5.0(versionCode36)**；Service Worker缓存 `quantdesk-shell-v3.5.0`（含`v7.css`）；公开静态资源/接口已按GitHub脱敏规则处理（真实口令、公网URL、邮箱、本机路径不写入仓库）。
+- **公网实测（V3.5 EXE部署后）**：`start-quantdesk-remote.cmd` 以 Cloudflare→LocalTunnel→Serveo 自动回退启动；无口令401、带口令200（3.5.0 / schema 8）；`scripts/verify.py --url <公网> --token <口令>` 全PASS；`/api/market` 完整6.58MB约4.5秒；CORS预检允许PATCH/DELETE；公网创建→置顶→删除临时对话成功，清理后仍为1个对话；APK等价跨域加载（390px）23.1s，版本栏`v3.5 · AI HUB`、7项导航、AI策略中枢1个对话/5条消息、docOverflow=0、无JS错误。真实地址与口令仅在远程窗口/`remote_url.txt`/`access_token.txt`，文档不硬编码。
 - **GitHub**：[fubai-creator/QuantDesk](https://github.com/fubai-creator/QuantDesk)。仓库只提交源码/测试/脚本/文档/移动端工程源文件与展示截图；`data/`（数据库/settings/llm_config）、`dist/`、`build/`、`.toolchains/`、`mobile/node_modules`、APK/EXE二进制、个人微信截图目录全部通过 `.gitignore` 排除，凭据不进入版本历史。
 
 ---
@@ -362,7 +363,7 @@
 | V3.2 策略模拟/回测 | [策略库1440](screenshots/v3/30-strategy-lab-1440.png) · [策略详情/净值/交易明细](screenshots/v3/31-strategy-detail-1440.png) · [影子模拟盘](screenshots/v3/32-shadow-sim-1440.png) · [同花顺/边界指南](screenshots/v3/33-howto-guide-1440.png) · [手机策略库](screenshots/v3/34-mobile-strategy-lab-390.png) · [手机净值明细](screenshots/v3/35-mobile-strategy-detail-390.png) · [手机模拟盘](screenshots/v3/36-mobile-shadow-sim-390.png) |
 | V3.3 远程/复盘 | [访问口令保护](screenshots/v3/37-auth-required-1440.png) · [每日复盘/偏差预警](screenshots/v3/38-daily-review-1440.png) · [信号vs实际开盘收盘偏差表](screenshots/v3/39-execution-drift-1440.png) · [手机每日复盘](screenshots/v3/40-mobile-daily-review-390.png) |
 | V3.4 手机适配 | [手机多因子卡片第1页](screenshots/v3/50-mobile-screener-page1-390.png) · [第2页](screenshots/v3/51-mobile-screener-page2-390.png) · [名称搜索](screenshots/v3/52-mobile-screener-search-390.png) · [动量因子降序](screenshots/v3/53-mobile-screener-sort-390.png) · [AI表格完整显示](screenshots/v3/54-mobile-ai-table-fit-390.png) · [桌面搜索/排序工具栏](screenshots/v3/55-desktop-screener-tools-1440.png) · [460px全页长截图](screenshots/v3/56-mobile-full-460.png) · [公网APK等价加载顶部](screenshots/v3/57-mobile-v34-public-top-390.png) · [公网加载第2页](screenshots/v3/58-mobile-v34-public-page2-390.png) |
-| V3.5 导航/AI中枢 | [手机安全区+七项导航](screenshots/v3/60-mobile-terminal-safearea-390.png) · [手机AI多对话](screenshots/v3/62-mobile-ai-hub-390.png) · [新建对话](screenshots/v3/63-mobile-ai-new-chat-390.png) · [保留置顶](screenshots/v3/64-mobile-ai-pinned-390.png) · [手机设置](screenshots/v3/65-mobile-settings-dialog-390.png) · [桌面三栏AI中枢](screenshots/v3/66-desktop-ai-hub-1440.png) · [桌面AI入口卡](screenshots/v3/67-desktop-terminal-ai-entry-1440.png) · [360px AI中枢](screenshots/v3/69-mobile-ai-hub-360.png) |
+| V3.5 导航/AI中枢 | [手机安全区+七项导航](screenshots/v3/60-mobile-terminal-safearea-390.png) · [手机AI多对话](screenshots/v3/62-mobile-ai-hub-390.png) · [新建对话](screenshots/v3/63-mobile-ai-new-chat-390.png) · [保留置顶](screenshots/v3/64-mobile-ai-pinned-390.png) · [手机设置](screenshots/v3/65-mobile-settings-dialog-390.png) · [桌面三栏AI中枢](screenshots/v3/66-desktop-ai-hub-1440.png) · [桌面AI入口卡](screenshots/v3/67-desktop-terminal-ai-entry-1440.png) · [360px AI中枢](screenshots/v3/69-mobile-ai-hub-360.png) · [公网AI中枢](screenshots/v3/70-mobile-v35-public-ai-390.png) · [公网终端](screenshots/v3/71-mobile-v35-public-terminal-390.png) |
 
 ---
 

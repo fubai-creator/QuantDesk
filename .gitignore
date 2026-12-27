@@ -66,6 +66,8 @@ llm_config.json
 /build/
 /dist/
 /.toolchains/
+/qdtmp/
+/qd_home/
 *.exe
 *.apk
 *.aab

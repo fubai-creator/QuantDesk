@@ -1,4 +1,4 @@
-﻿# QuantDesk V3.4 — zero-cost public remote access: local packaged backend + public tunnel + access token.
+﻿# QuantDesk V3.5 — zero-cost public remote access: local packaged backend + public tunnel + access token.
 # Provider: Cloudflare Quick Tunnel (HTTP/2), automatic fallback to Serveo SSH tunnel when Cloudflare is rate-limited/unreachable.
 # The PC must stay powered on and online. Every /api/* call is protected by the random access token.
 param([switch]$NoBrowser, [ValidateSet("auto", "cloudflare", "localtunnel", "serveo")][string]$Provider = "auto")
@@ -222,7 +222,7 @@ try {
   $providerLabel = if ($activeProvider -eq "cloudflare") { "Cloudflare Quick Tunnel (HTTP/2)" } elseif ($activeProvider -eq "localtunnel") { "LocalTunnel（备用，稳定子域名）" } else { "Serveo SSH Tunnel（备用）" }
   Write-Host ""
   Write-Host "======================================================================" -ForegroundColor Cyan
-  Write-Host "  QuantDesk V3.4 · 公网远程模式已启动（零成本，无需公网服务器）" -ForegroundColor Cyan
+  Write-Host "  QuantDesk V3.5 · 公网远程模式已启动（零成本，无需公网服务器）" -ForegroundColor Cyan
   Write-Host "  隧道方式 : $providerLabel"
   Write-Host "  公网地址 : $publicUrl"
   Write-Host "  访问口令 : $token"

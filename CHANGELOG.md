@@ -10,6 +10,7 @@
 - **测试**：新增 `tests/test_v35_ai_conversations.py`（20项：schema8/旧库迁移、创建、自动标题、预览、流式fake、pin排序、改名、删除级联、不存在id、消息隔离等）；全量 pytest **50 passed**。浏览器端到端：API CRUD/CORS/404、UI新建→切换(5条历史)→保留→取消→删当前→删非当前、最终恢复1对话/5条；390px全部视图docOverflow=0且无JS错误；桌面1440 AI三栏248/822/268px、终端AI入口卡首屏可见。
 - **版本/构建**：EXE与前端 **3.5.0**，APK **3.5.0(versionCode36)**，SQLite schema v8；Service Worker缓存 `quantdesk-shell-v3.5.0`（含`v7.css`）；新增截图`60,62–69`（手机安全区/七项导航、AI多对话、新建、保留置顶、设置弹窗、桌面三栏、桌面入口卡、全页长图、360px）。
 - **GitHub**：新建 `fubai-creator/QuantDesk`（Private，后续可转Public展示）；补齐 `.gitignore`（`data/`、`dist/`、`build/`、`.toolchains/`、手机生成物、APK/EXE、个人截图目录、日志/凭据等）；脱敏文档中的真实口令/公网URL/邮箱/内网IP，移除会泄露内网地址的旧截图引用；提交源码/测试/脚本/文档/移动端工程源文件与展示截图。
+- **公网部署验证**：新EXE经远程启动器部署（LocalTunnel本次为随机子域名，稳定子域名被旧连接占用时自动回退）；`verify.py`全PASS、无口令401/带口令200（3.5.0/schema8）、`/api/market` 6.58MB约4.5s、CORS预检PATCH/DELETE 200、公网多对话写路径（创建→置顶→删除）与APK等价跨域整页加载（7项导航/AI 1对话5消息/无溢出/无JS错误）均通过。
 
 ## V3.4.0 — 2026-12-27晚 · 手机端适配：多因子卡片分页/搜索/因子排序/AI完整展示/对齐修复
 
