@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="description" content="量策 QuantDesk V3：沪深A股+场内基金多因子研究、大单成本获利、流式AI与真实QMT券商网关">
   <meta name="theme-color" content="#08111d">
-  <title>量策 QuantDesk V3 · A股与场内基金智能投研终端</title>
+  <title>量策 QuantDesk V3.7 · A股与场内基金智能投研终端</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="/assets/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/assets/icon-192.png">
@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="/assets/v6.css">
 <link rel="stylesheet" href="/assets/v7.css">
 <link rel="stylesheet" href="/assets/v8.css">
+<link rel="stylesheet" href="/assets/v9.css">
 </head>
 <body>
   <!-- ======================= V3.6 AUTH GATE · first-run setup / login / register ======================= -->
@@ -27,7 +28,7 @@
           <span class="auth-brand-glyph" aria-hidden="true">
             <svg viewBox="0 0 40 40"><path d="M8 8h18a7 7 0 0 1 7 7v10a7 7 0 0 1-7 7H15a7 7 0 0 1-7-7V8Z" fill="none" stroke="currentColor" stroke-width="2.3"/><path d="m23 23 9 9" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><path d="M12 20v-3m4 3v-6m4 6v-9m4 9v-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           </span>
-          <span class="auth-brand-word"><strong>量策 QuantDesk</strong><small>V3.6 · MULTI-USER RESEARCH TERMINAL</small></span>
+          <span class="auth-brand-word"><strong>量策 QuantDesk</strong><small>V3.7 · MULTI-USER RESEARCH TERMINAL</small></span>
         </div>
         <div class="auth-hero-copy">
           <span class="panel-eyebrow">RESEARCH · STRATEGY · DISCIPLINE</span>
@@ -35,8 +36,8 @@
           <p>沪深A股 + 场内基金 · 六因子与订单流深研 · 多对话 AI 策略中枢 · 策略实验室与影子模拟盘。</p>
         </div>
         <ul class="auth-hero-points">
-          <li><b>管理员</b><span>全部研究功能 + 实盘账户 / 条件单 / 模型配置 / 管理后台</span></li>
-          <li><b>成员</b><span>行情、选股、因子、自己的 AI 对话与参数；策略实验室只读</span></li>
+          <li><b>超级管理员 / 管理员</b><span>超级管理员管理管理员与系统设置；管理员管理普通成员；均可使用实盘账户 / 条件单 / 模型配置 / 管理后台</span></li>
+          <li><b>普通成员</b><span>行情、选股、因子、自己的 AI 对话与参数；策略实验室只读，AI 对话与策略参数独立</span></li>
         </ul>
         <p class="auth-hero-foot">本地优先 · SQLite 存储 · 会话 30 天有效 · 双层鉴权（访问口令 + 账号会话）</p>
       </section>
@@ -73,7 +74,7 @@
           <button type="submit" id="authSubmitBtn" class="btn btn-primary auth-submit">登录</button>
         </form>
         <div id="authToggleRow" class="auth-toggle-row" hidden></div>
-        <p id="authSetupNote" class="auth-setup-note" hidden><b>首次初始化说明：</b>第一个账号将成为管理员，并自动接管现有本机的 AI 对话、条件单与策略设置。请妥善保管密码，当前没有自助找回密码入口。</p>
+        <p id="authSetupNote" class="auth-setup-note" hidden><b>首次初始化说明：</b>第一个账号将成为超级管理员，并自动接管现有本机的 AI 对话、条件单与策略设置。请妥善保管密码，当前没有自助找回密码入口。</p>
         <p id="authRegisterNote" class="auth-setup-note" hidden><b>成员权限说明：</b>注册后仅能使用行情/选股/因子/自己的AI对话与参数/策略实验室只读；实盘账户与模型配置仅管理员可用。</p>
         <p id="authLoginNote" class="auth-setup-note" hidden></p>
       </section>
@@ -83,7 +84,7 @@
         <p class="auth-server-note">公网或远程模式已启用访问口令保护：请先在“服务器连接 / 访问口令”填写电脑端显示的访问口令，再登录账号。忘记密码请联系管理员重置。</p>
       </section>
     </div>
-    <p class="auth-copyright">量策 QuantDesk V3.6 · 本地优先 · 仅供研究与纪律辅助，不构成投资建议</p>
+    <p class="auth-copyright">量策 QuantDesk V3.7.0 · 本地优先 · 仅供研究与纪律辅助，不构成投资建议</p>
   </div>
 
   <div id="app" class="app-shell">
@@ -119,9 +120,9 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5m0 14h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="m6.5 15 4-4.2 3 2.5 4.3-5.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="17.8" cy="7.5" r="1.5" fill="currentColor"/><path d="M4 12h16" stroke="currentColor" stroke-width="1" opacity=".25" stroke-dasharray="2 3"/></svg>
           <span>策略模拟</span>
         </button>
-        <button class="nav-item nav-item-mobile-only" id="mobileSettingsBtn" type="button" aria-label="设置与工具">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3.8v2M12 18.2v2M3.8 12h2M18.2 12h2M6.2 6.2l1.4 1.4M16.4 16.4l1.4 1.4M17.8 6.2l-1.4 1.4M7.6 16.4l-1.4 1.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="7.2" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".55"/></svg>
-          <span>设置</span>
+        <button class="nav-item nav-item-mobile-only" id="mobileSettingsBtn" type="button" aria-label="我的">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.1" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4.9 19.8c.6-3.4 3.5-5.6 7.1-5.6s6.5 2.2 7.1 5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".32"/></svg>
+          <span>我的</span>
         </button>
       </nav>
       <div class="sidebar-spacer"></div>
@@ -133,7 +134,7 @@
       <button class="sidebar-gear" id="openStrategySettingsSide" type="button" aria-label="策略参数" title="策略参数">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Zm8.1 4.8.1-.9-.1-1 .1-.3 1.9-1.5-1.9-3.3-2.3.9c-.5-.4-1.1-.8-1.7-1l-.4-2.5h-3.8l-.4 2.5c-.6.2-1.2.6-1.7 1l-2.3-.9-1.9 3.3L7.7 11l.1.3-.1 1 .1.9-.1.3-1.9 1.5 1.9 3.3 2.3-.9c.5.4 1.1.8 1.7 1l.4 2.5h3.8l.4-2.5c.6-.2 1.2-.6 1.7-1l2.3.9 1.9-3.3-1.9-1.5Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" transform="translate(0 -.8) scale(.95)"/></svg>
       </button>
-      <div class="sidebar-version">v3.6 · ACCOUNTS</div>
+      <div class="sidebar-version">v3.7 · ACCOUNTS</div>
     </aside>
 
     <div class="workspace">
@@ -282,7 +283,7 @@
           <div class="panel lab-hero">
             <div class="lab-hero-main">
               <span class="panel-eyebrow">STRATEGY LAB · BACKTEST → FORWARD PAPER · ZERO AUTO-BROKER</span>
-              <h2>先验证规则，再开模拟盘 <span class="lab-version-chip">V3.6</span></h2>
+              <h2>先验证规则，再开模拟盘 <span class="lab-version-chip">V3.7</span></h2>
               <p>你给的截图是同花顺<strong>“AI策略编辑助手/问财策略”的指标买卖条件</strong>（VR上穿60、KDJ超买、获利盘、MACD顶背离…），不是固定价格的条件单。本页用同一套规则语言：把9个截图策略原样翻译，在<strong>116只高流动性A股×约2年日线</strong>上做T+1仿真，并给出2个通过训练/样本外检验的改进候选；再开虚拟模拟盘做前瞻验证，V3.3起对照<strong>次日实际开盘/收盘</strong>做每日复盘、偏差预警与防守模式调整。</p>
               <div class="lab-hero-flow"><span>① 同花顺条件复刻</span><i>→</i><span>② 广泛样本回测</span><i>→</i><span>③ 样本外检验</span><i>→</i><span>④ 前瞻影子模拟盘</span><i>→</i><span>⑤ 每日复盘/防守</span></div>
             </div>
@@ -621,6 +622,8 @@
   <aside id="stockDrawer" class="stock-drawer" role="dialog" aria-modal="true" aria-label="个股深度研究" aria-hidden="true">
     <div id="drawerContent" class="drawer-content"></div>
   </aside>
+  <!-- V3.7 full-screen K-line overlay: the chart card is temporarily moved here (does not cover native dialogs/toasts). -->
+  <div id="klineOverlay" class="kline-overlay" hidden aria-hidden="true"></div>
 
   <!-- ======================= STRATEGY SETTINGS DIALOG ======================= -->
   <dialog id="strategyDialog" class="modal">
@@ -697,8 +700,9 @@
         <span class="account-role-badge" id="accountRoleBadge">—</span>
       </div>
       <dl class="account-meta">
-        <div><dt>角色权限</dt><dd id="accountRoleDesc">—</dd></div>
+        <div class="account-meta-wide"><dt>角色权限</dt><dd id="accountRoleDesc">—</dd></div>
         <div><dt>当前服务器</dt><dd id="accountServer">—</dd></div>
+        <div><dt>账号与设备上限</dt><dd id="accountLimits">—</dd></div>
       </dl>
       <button type="button" id="accountAdminBtn" class="btn btn-primary account-admin-btn admin-only" data-open-admin>进入管理后台 →</button>
       <section class="account-section" aria-labelledby="accountPwdTitle">
@@ -715,7 +719,7 @@
         </form>
       </section>
       <section class="account-section" aria-labelledby="accountSessionsTitle">
-        <div class="account-section-head"><h3 id="accountSessionsTitle">我的登录设备</h3><button type="button" id="sessionsRefreshBtn" class="btn btn-quiet btn-small">刷新</button></div>
+        <div class="account-section-head"><h3 id="accountSessionsTitle">我的登录设备</h3><div class="account-section-tools"><span class="account-section-note" id="accountSessionsLimit"></span><button type="button" id="sessionsRefreshBtn" class="btn btn-quiet btn-small">刷新</button></div></div>
         <div id="sessionsList" class="sessions-list"><div class="account-empty">正在读取登录设备…</div></div>
         <p class="account-hint">列表仅显示当前账号仍有效的登录会话。撤销后该设备需要重新登录；当前设备请使用下方“退出登录”。</p>
       </section>
@@ -774,24 +778,85 @@
     </form>
   </dialog>
 
-  <dialog id="mobileSettingsDialog" class="modal mobile-settings-modal">
-    <div class="modal-card mobile-menu-card">
-      <div class="modal-head"><div><span class="panel-eyebrow">MOBILE QUICK SETTINGS</span><h2>设置与工具</h2></div><button type="button" class="modal-close" data-close="mobileSettingsDialog" aria-label="关闭">×</button></div>
-      <div class="mobile-account-summary" id="mobileAccountSummary">
-        <span class="mobile-account-avatar" id="mobileAccountAvatar" aria-hidden="true">·</span>
-        <span class="mobile-account-text"><strong id="mobileAccountName">—</strong><small id="mobileAccountMeta">—</small></span>
-        <span class="mobile-account-role" id="mobileAccountRole">—</span>
+  <dialog id="mobileSettingsDialog" class="modal mobile-settings-modal profile-modal" aria-labelledby="mobileProfileTitle">
+    <div class="modal-card mobile-menu-card profile-card">
+      <div class="modal-head profile-head">
+        <div><span class="panel-eyebrow">MY ACCOUNT</span><h2 id="mobileProfileTitle">我的</h2></div>
+        <button type="button" class="modal-close" data-close="mobileSettingsDialog" aria-label="关闭">×</button>
       </div>
-      <div class="mobile-menu-grid">
-        <button type="button" class="mobile-menu-item mobile-menu-account" data-mobile-action="account"><b>账号与安全 / 退出登录</b><small>修改密码、我的登录设备、退出当前账号</small></button>
-        <button type="button" class="mobile-menu-item admin-only" data-mobile-action="admin"><b>管理后台</b><small>用户管理、会话设备、注册开关与操作审计（仅管理员）</small></button>
-        <button type="button" class="mobile-menu-item" data-mobile-action="server"><b>服务器连接 / 访问口令</b><small>切换本机、局域网或公网隧道地址</small></button>
-        <button type="button" class="mobile-menu-item" data-mobile-action="strategy"><b>策略参数</b><small>本金 / 仓位 / 风险预算 / 盈亏比 / 最低分</small></button>
-        <button type="button" class="mobile-menu-item admin-only" data-mobile-action="llm"><b>AI模型设置</b><small>查看当前模型、配置兼容API（仅管理员）</small></button>
-        <button type="button" class="mobile-menu-item admin-only" data-mobile-action="refresh"><b>刷新全市场</b><small>重新取行情、因子与AI上下文（仅管理员）</small></button>
-        <button type="button" class="mobile-menu-item" data-mobile-action="about"><b>关于 QuantDesk</b><small>版本、数据库与当前功能说明</small></button>
+      <div class="profile-hero" id="mobileAccountSummary">
+        <span class="profile-avatar" id="mobileAccountAvatar" aria-hidden="true">·</span>
+        <div class="profile-main">
+          <div class="profile-name-row"><strong id="mobileAccountName">—</strong><span class="profile-role" id="mobileAccountRole">—</span></div>
+          <span class="profile-username" id="mobileAccountHandle">@—</span>
+        </div>
       </div>
-      <p class="mobile-menu-note">量策 QuantDesk · 量化研究/策略验证/模拟交易，不构成投资建议。公网模式请勿泄露访问口令。</p>
+      <div class="profile-facts">
+        <div><span>当前服务器</span><strong id="mobileProfileServer">本机直连</strong></div>
+        <div><span>连接状态</span><strong id="mobileProfileConn" class="profile-online"><i></i>在线</strong></div>
+        <div><span>登录设备</span><strong id="mobileProfileDevices">— / — 台</strong></div>
+      </div>
+      <div class="profile-section">
+        <div class="profile-section-title"><span>账号</span><em>ACCOUNT</em></div>
+        <div class="profile-list">
+          <button type="button" class="profile-item profile-item-account" data-mobile-action="account">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.2 19 6v5.2c0 4.4-2.8 7.6-7 9.6-4.2-2-7-5.2-7-9.6V6l7-2.8Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m9.2 12 2 2 3.6-3.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="profile-item-text"><b>账号与安全</b><small id="mobileAccountSecurityHint">修改密码 · 我的登录设备 · 退出登录</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+          <button type="button" class="profile-item profile-item-danger" data-mobile-action="logout">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 4.5H6.6A1.6 1.6 0 0 0 5 6.1v11.8a1.6 1.6 0 0 0 1.6 1.6H10M14.5 8l4 4-4 4M18.5 12h-9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="profile-item-text"><b>退出登录</b><small>仅退出当前设备，不影响其他设备上的登录</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </div>
+      <div class="profile-section">
+        <div class="profile-section-title"><span>设置</span><em>SETTINGS</em></div>
+        <div class="profile-list">
+          <button type="button" class="profile-item" data-mobile-action="server">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4" y="13" width="16" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7.5" cy="7.5" r="1" fill="currentColor"/><circle cx="7.5" cy="16.5" r="1" fill="currentColor"/></svg></span>
+            <span class="profile-item-text"><b>服务器连接 / 访问口令</b><small>切换本机、局域网或公网隧道地址</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+          <button type="button" class="profile-item" data-mobile-action="strategy">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 17h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="15" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>
+            <span class="profile-item-text"><b>策略参数</b><small>本金 / 仓位 / 风险预算 / 盈亏比 / 最低分</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+          <button type="button" class="profile-item admin-only" data-mobile-action="llm">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9.8 3.6v2.9M14.2 3.6v2.9M9.8 17.5v2.9M14.2 17.5v2.9M3.6 9.8h2.9M3.6 14.2h2.9M17.5 9.8h2.9M17.5 14.2h2.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/></svg></span>
+            <span class="profile-item-text"><b>AI 模型设置</b><small>查看当前模型、配置兼容 API（仅管理员）</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+          <button type="button" class="profile-item admin-only" data-mobile-action="refresh">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.2-5.6M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="profile-item-text"><b>刷新全市场</b><small>重新取行情、因子与 AI 上下文（仅管理员）</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+          <button type="button" class="profile-item profile-item-admin admin-only" data-mobile-action="admin">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="4" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4" y="13" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="13" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>
+            <span class="profile-item-text"><b>管理后台</b><small id="mobileAdminItemHint">用户管理、会话设备与操作审计（仅管理员）</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </div>
+      <div class="profile-section">
+        <div class="profile-section-title"><span>其他</span><em>MORE</em></div>
+        <div class="profile-list">
+          <button type="button" class="profile-item" data-mobile-action="about">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 10.8v5.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="7.8" r="1.1" fill="currentColor"/></svg></span>
+            <span class="profile-item-text"><b>关于 QuantDesk</b><small>版本 3.7.0 · SQLite schema 10 · 更新说明</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+          <button type="button" class="profile-item" data-mobile-action="tips">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.4a6 6 0 0 0-3.6 10.8c.5.4.8 1 .8 1.6V17h5.6v-1.2c0-.6.3-1.2.8-1.6A6 6 0 0 0 12 3.4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.6 20.2h4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
+            <span class="profile-item-text"><b>使用提示</b><small>K 线缩放/全屏 · 返回键层级 · 公网口令安全</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </div>
+      <p class="mobile-menu-note">量策 QuantDesk V3.7.0 · 量化研究/策略验证/模拟交易，不构成投资建议。公网模式请勿泄露访问口令。</p>
     </div>
   </dialog>
 

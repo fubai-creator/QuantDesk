@@ -57,6 +57,7 @@
     <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4.2"/><path d="M4 20.2a8 8 0 0 1 16 0"/></symbol>
     <symbol id="i-history" viewBox="0 0 24 24"><path d="M3.6 12a8.4 8.4 0 1 0 2.5-6"/><path d="M3.4 4.2v4.6H8"/><path d="M12 7.6V12l3 1.9"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3.5v11.8M7.2 10.7 12 15.5l4.8-4.8"/><path d="M4.5 20h15"/></symbol>
+    <symbol id="i-crown" viewBox="0 0 24 24"><path d="M3.2 7.6 7.8 11l4.2-6 4.2 6 4.6-3.4L19 18H5L3.2 7.6Z"/><path d="M5.5 21h13"/></symbol>
   </svg>
 
   <!-- Boot / connection check -->
@@ -101,11 +102,11 @@
         <ul class="auth-points">
           <li>
             <span class="point-icon tone-gold" aria-hidden="true"><svg class="icon"><use href="#i-shield"></use></svg></span>
-            <div><strong>角色与权限边界</strong><span>普通成员专注研究、模拟与自己的 AI 对话；实盘、模型配置与用户管理由管理员掌握。</span></div>
+            <div><strong>角色与权限边界</strong><span>超级管理员掌管管理员账号与系统设置；普通管理员管理普通成员；普通成员专注研究、模拟与自己的 AI 对话。</span></div>
           </li>
           <li>
             <span class="point-icon tone-cyan" aria-hidden="true"><svg class="icon"><use href="#i-devices"></use></svg></span>
-            <div><strong>设备与会话可控</strong><span>每次登录都是独立会话，可随时撤销某一台设备，而不影响其他设备。</span></div>
+            <div><strong>设备与会话可控</strong><span>每次登录都是独立会话，可随时撤销某一台设备；每账号同时登录设备数受系统上限约束。</span></div>
           </li>
           <li>
             <span class="point-icon tone-violet" aria-hidden="true"><svg class="icon"><use href="#i-log"></use></svg></span>
@@ -113,7 +114,7 @@
           </li>
         </ul>
         <div class="auth-meta">
-          <span class="version-chip" id="authVersionChip">V3.6</span>
+          <span class="version-chip" id="authVersionChip">V3.7</span>
           <span>本地优先 · 数据保存在本机 SQLite</span>
           <span class="meta-sep" aria-hidden="true"></span>
           <span>访问口令 + 会话双层校验</span>
@@ -202,7 +203,7 @@
           <div class="section-heading">
             <p class="eyebrow">MEMBERS</p>
             <h2 class="section-title" id="usersTitle">用户管理 <span class="count-badge" id="usersCount">—</span></h2>
-            <p class="section-desc">创建成员账号、分配角色并控制访问状态。停用、撤销会话与删除均需二次确认。</p>
+            <p class="section-desc">创建成员账号、分配角色并控制访问状态；管理员账号仅超级管理员可管理。停用、撤销会话与删除均需二次确认。</p>
           </div>
           <div class="section-actions">
             <button type="button" class="btn btn-quiet btn-sm" id="usersRefreshBtn">
@@ -212,6 +213,10 @@
           </div>
         </div>
         <div class="panel users-panel">
+          <div class="limit-banner" id="usersLimitBanner" role="status" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>
+            <span id="usersLimitBannerText"></span>
+          </div>
           <div class="toolbar">
             <form id="userSearchForm" class="search-box" role="search">
               <svg class="icon search-icon" aria-hidden="true"><use href="#i-search"></use></svg>
@@ -233,7 +238,7 @@
           <div class="section-heading">
             <p class="eyebrow">DEVICES &amp; SESSIONS</p>
             <h2 class="section-title" id="sessionsTitle">登录会话与设备 <span class="count-badge" id="sessionsCount">—</span></h2>
-            <p class="section-desc">查看当前在线的登录设备；不再使用的设备可随时撤销。</p>
+            <p class="section-desc">查看当前在线的登录设备；每账号同时登录设备数受系统上限约束，管理员会话仅超级管理员可撤销。</p>
           </div>
           <div class="section-actions">
             <button type="button" class="btn btn-quiet btn-sm" id="sessionsRefreshBtn">
@@ -244,7 +249,7 @@
         <div class="panel sessions-panel">
           <div class="info-banner">
             <span class="info-banner-icon" aria-hidden="true"><svg class="icon"><use href="#i-info"></use></svg></span>
-            <p><strong>每个设备独立会话。</strong>浏览器或移动端每次登录都会生成一条独立会话，移动端每登录一次即新增一台“设备”。退出登录或撤销某个会话只影响那一条会话，该账号在其他设备上的登录仍然有效；如需一次清退某位成员的全部设备，请到「用户管理」使用“撤销会话”。</p>
+            <p><strong>每个设备独立会话。</strong>浏览器或移动端每次登录都会生成一条独立会话，移动端每登录一次即新增一台“设备”；每账号同时登录设备数受系统设置上限约束。退出登录或撤销某个会话只影响那一条会话，该账号在其他设备上的登录仍然有效；如需一次清退某位成员的全部设备，请到「用户管理」使用“撤销会话”。普通管理员只能撤销普通成员的会话；管理员与超级管理员的会话仅超级管理员可撤销。</p>
           </div>
           <div id="sessionsContent" class="sessions-content" aria-live="polite"></div>
         </div>
@@ -256,24 +261,57 @@
           <div class="section-heading">
             <p class="eyebrow">SYSTEM</p>
             <h2 class="section-title" id="settingsTitle">系统设置</h2>
-            <p class="section-desc">控制成员注册入口，了解角色权限边界与当前运行环境。</p>
+            <p class="section-desc">配置自助注册、账号总数与每账号登录设备上限，了解三类角色的权限边界与当前运行环境。</p>
           </div>
         </div>
         <div class="settings-grid">
-          <article class="panel settings-card settings-access">
+          <article class="panel settings-card settings-access" id="settingsAccessCard">
             <header class="card-head">
               <span class="card-icon tone-gold" aria-hidden="true"><svg class="icon"><use href="#i-settings"></use></svg></span>
-              <div><h3>访问与注册</h3><p>决定谁可以自行创建账号。</p></div>
+              <div><h3>访问与注册</h3><p>注册入口、账号总数上限与每账号同时登录设备上限。</p></div>
             </header>
-            <div class="setting-row">
-              <div class="setting-text">
-                <strong id="allowRegistrationLabel">允许自助注册</strong>
-                <p>开启后，知道服务器地址与访问口令的访问者可以在终端注册普通成员账号；关闭后仅管理员可以创建账号。无论开关如何，第一位管理员都需要在初始化页面创建。</p>
+            <div id="settingsAlert" class="alert alert-danger" role="alert" hidden></div>
+            <div class="settings-access-grid">
+              <div class="access-main">
+                <div class="limit-usage" id="accountsUsage">
+                  <div class="limit-usage-head">
+                    <span class="limit-usage-label">账号总数用量</span>
+                    <strong id="accountsUsageText">已使用 — / 上限 —</strong>
+                  </div>
+                  <div class="usage-bar" aria-hidden="true"><span class="usage-bar-fill" id="accountsUsageBar"></span></div>
+                  <p class="limit-usage-sub" id="accountsUsageSub">达到上限后将无法新增或自助注册账号；上限可由超级管理员随时调整。</p>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-text">
+                    <strong id="allowRegistrationLabel">允许自助注册</strong>
+                    <p>开启后，知道服务器地址与访问口令的访问者可在终端注册普通成员账号；关闭后仅管理员可创建账号（仍受账号总数上限约束）。首位初始化账号不受开关与上限影响。</p>
+                  </div>
+                  <label class="switch" for="allowRegistrationToggle">
+                    <input type="checkbox" id="allowRegistrationToggle" role="switch" aria-labelledby="allowRegistrationLabel">
+                    <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+                  </label>
+                </div>
               </div>
-              <label class="switch" for="allowRegistrationToggle">
-                <input type="checkbox" id="allowRegistrationToggle" role="switch" aria-labelledby="allowRegistrationLabel">
-                <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-              </label>
+              <div class="access-limits">
+                <div class="field-row settings-limit-fields">
+                  <div class="field">
+                    <label for="maxUsersInput">账号总数上限</label>
+                    <input id="maxUsersInput" name="max_users" type="number" min="1" max="500" step="1" inputmode="numeric" autocomplete="off" aria-describedby="maxUsersHint" placeholder="20">
+                    <p class="field-hint" id="maxUsersHint">1–500，且不能低于当前账号总数。</p>
+                    <p class="field-error" role="alert" hidden></p>
+                  </div>
+                  <div class="field">
+                    <label for="maxSessionsInput">每账号同时登录设备上限</label>
+                    <input id="maxSessionsInput" name="max_sessions_per_user" type="number" min="1" max="10" step="1" inputmode="numeric" autocomplete="off" aria-describedby="maxSessionsHint" placeholder="3">
+                    <p class="field-hint" id="maxSessionsHint">1–10 台；达到上限后，新登录会被拒绝并提示。</p>
+                    <p class="field-error" role="alert" hidden></p>
+                  </div>
+                </div>
+                <p class="note note-info" id="settingsReadOnlyNote" hidden>
+                  <svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>
+                  <span>只有超级管理员可以修改系统设置；当前为只读视图，你仍可查看全部设置与用量。</span>
+                </p>
+              </div>
             </div>
             <div class="setting-foot">
               <div class="setting-status">
@@ -287,9 +325,9 @@
           <article class="panel settings-card settings-boundary">
             <header class="card-head">
               <span class="card-icon tone-cyan" aria-hidden="true"><svg class="icon"><use href="#i-shield"></use></svg></span>
-              <div><h3>角色与数据边界</h3><p>普通成员与管理员各自可以做什么。</p></div>
+              <div><h3>角色与数据边界</h3><p>普通成员、管理员与超级管理员各自可以做什么。</p></div>
             </header>
-            <div class="boundary-grid">
+            <div class="boundary-grid boundary-grid-3">
               <div class="boundary-col">
                 <span class="pill pill-role-user"><svg class="icon" aria-hidden="true"><use href="#i-user"></use></svg>普通成员</span>
                 <ul class="boundary-list">
@@ -302,14 +340,23 @@
               <div class="boundary-col boundary-admin">
                 <span class="pill pill-role-admin"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>管理员</span>
                 <ul class="boundary-list">
+                  <li>管理普通成员：新增、编辑、重置密码、停用、撤销会话</li>
                   <li>实盘账户、条件单与模型配置</li>
-                  <li>回测 / 模拟盘写操作</li>
-                  <li>用户管理、会话撤销与系统设置</li>
-                  <li>查看操作日志，并拥有普通成员的全部能力</li>
+                  <li>回测 / 模拟盘写操作；查看用户、会话、日志与设置</li>
+                  <li class="is-denied">不可管理管理员账号，不可修改系统设置</li>
+                </ul>
+              </div>
+              <div class="boundary-col boundary-super">
+                <span class="pill pill-role-super"><svg class="icon" aria-hidden="true"><use href="#i-crown"></use></svg>超级管理员</span>
+                <ul class="boundary-list">
+                  <li>拥有普通管理员的全部能力</li>
+                  <li>创建与管理管理员账号，重置密码、撤销其会话</li>
+                  <li>修改自助注册、账号总数与登录设备上限</li>
+                  <li>超级管理员账号受保护，不能被停用、降级或删除</li>
                 </ul>
               </div>
             </div>
-            <p class="boundary-note"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg><span>普通成员可看行情、策略库、模拟盘并使用自己的 AI 对话与策略参数；实盘账户、条件单、模型配置、回测/模拟写操作、用户管理仅管理员可用。</span></p>
+            <p class="boundary-note"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg><span>普通成员可看行情、策略库、模拟盘并使用自己的 AI 对话与策略参数；实盘账户、条件单、模型配置、回测/模拟写操作、用户管理仅管理员可用；超级管理员额外掌管管理员账号与系统设置，普通管理员只能管理普通成员。</span></p>
           </article>
 
           <article class="panel settings-card settings-system">
@@ -320,10 +367,13 @@
             <dl class="info-grid">
               <div class="info-item"><dt>服务版本</dt><dd id="infoVersion">—</dd></div>
               <div class="info-item"><dt>数据库 Schema</dt><dd id="infoSchema">—</dd></div>
+              <div class="info-item"><dt>超级管理员</dt><dd id="infoSuperAdmins">—</dd></div>
               <div class="info-item info-wide"><dt>当前公网地址</dt><dd id="infoPublicUrl">—</dd></div>
               <div class="info-item"><dt>接入方式 / Provider</dt><dd id="infoProvider">—</dd></div>
               <div class="info-item"><dt>模型提供方</dt><dd id="infoLlmProvider">—</dd></div>
               <div class="info-item"><dt>模型状态</dt><dd id="infoModel">—</dd></div>
+              <div class="info-item"><dt>账号上限</dt><dd id="infoAccountLimit">—</dd></div>
+              <div class="info-item"><dt>每账号设备上限</dt><dd id="infoSessionLimit">—</dd></div>
               <div class="info-item"><dt>访问保护</dt><dd id="infoAuth">—</dd></div>
               <div class="info-item"><dt>监听地址</dt><dd id="infoBind">—</dd></div>
             </dl>
@@ -351,7 +401,7 @@
       </section>
 
       <footer class="page-foot">
-        <span>量策 QuantDesk <span id="footVersion">V3.6</span> · 管理后台</span>
+        <span>量策 QuantDesk <span id="footVersion">V3.7</span> · 管理后台</span>
         <span>本地优先 · 数据保存在本机 SQLite · 仅限授权成员访问</span>
       </footer>
     </main>
@@ -403,7 +453,7 @@
               </select>
               <svg class="icon select-chevron" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
             </div>
-            <p class="field-hint">管理员可进入管理后台，并访问实盘、模型配置与用户管理。</p>
+            <p class="field-hint" id="userRoleHint">管理员可进入管理后台，并访问实盘、模型配置与用户管理；只有超级管理员可以创建或设置管理员账号。</p>
             <p class="field-error" role="alert" hidden></p>
           </div>
           <div class="field" id="userStatusField">
@@ -415,17 +465,21 @@
               </select>
               <svg class="icon select-chevron" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
             </div>
-            <p class="field-hint">停用后该成员无法登录，现有会话会被注销。</p>
+            <p class="field-hint" id="userStatusHint">停用后该成员无法登录，现有会话会被注销。</p>
             <p class="field-error" role="alert" hidden></p>
           </div>
         </div>
+        <div class="note note-info" id="userRoleLimitNote" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>
+          <span id="userRoleLimitNoteText">只有超级管理员可以调整角色与管理员账号。</span>
+        </div>
         <div class="note note-info" id="userSelfNote" hidden>
           <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
-          <span>这是当前登录的账号：可以修改显示名称，但不能修改自己的角色，也不能停用自己。</span>
+          <span id="userSelfNoteText">这是当前登录的账号：可以修改显示名称，但不能修改自己的角色，也不能停用自己。</span>
         </div>
         <div class="note note-info" id="userCreateHint">
           <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
-          <span>新成员创建后可立即使用用户名与初始密码登录终端；请通过安全渠道告知对方，并建议其登录后修改密码。</span>
+          <span id="userCreateHintText">新成员创建后可立即使用用户名与初始密码登录终端；请通过安全渠道告知对方，并建议其登录后修改密码。</span>
         </div>
       </div>
       <footer class="modal-foot">

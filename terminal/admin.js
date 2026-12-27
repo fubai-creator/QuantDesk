@@ -23,6 +23,9 @@
   const SECTION_IDS = ["overview", "users", "sessions", "settings", "events"];
   const ROLE_LABEL = { admin: "管理员", user: "普通成员" };
   const STATUS_LABEL = { active: "启用", disabled: "已停用" };
+  const LIMIT_DEFAULT_MAX_USERS = 20;
+  const LIMIT_DEFAULT_MAX_SESSIONS = 3;
+  const USER_SYNC_KEYS = ["id", "username", "display_name", "role", "status", "is_super"];
   const SERVER_HINT = "请核对电脑端远程窗口显示的访问口令；远程 / 公网访问时必填。保存后会立即重试连接。";
   const NETWORK_HINT = "请确认服务器地址正确且电脑端 QuantDesk 正在运行；同一 Wi-Fi 请填写带端口的局域网地址（如 http://192.168.1.20:8765），跨网络请确认公网隧道仍然有效。";
   const ACTION_META = {
@@ -59,7 +62,7 @@
     loggingOut: false,
 
     // Dashboard data
-    data: { overview: null, users: [], usersTotal: 0, sessions: [], events: [], llm: null },
+    data: { overview: null, users: [], usersTotal: 0, sessions: [], events: [], llm: null, settings: null },
     errors: { overview: "", users: "", sessions: "", events: "" },
     userQuery: "",
     usersSeq: 0,
@@ -69,10 +72,14 @@
     loadedOnce: false,
     lastLoadedAt: null,
 
-    // Settings
-    settingSavedValue: null,
+    // Settings (saved values live in data.settings; draft holds raw form values while editing)
     settingDraft: null,
     settingsSaving: false,
+
+    // Cross-tab / focus session sync
+    lastStorageReloadAt: 0,
+    lastFocusSyncAt: 0,
+    focusSyncInFlight: false,
 
     // Dialogs
     userDialogMode: "create",
@@ -226,9 +233,13 @@
   function avatarEl(user, size = "") {
     return el("span", { class: `avatar ${size} avatar-${toneForUser(user)}`.trim(), "aria-hidden": "true", text: firstGlyph(displayNameOf(user)) });
   }
-  function rolePill(role) {
+  function rolePill(roleOrUser) {
+    const isObject = Boolean(roleOrUser) && typeof roleOrUser === "object";
+    const role = isObject ? roleOrUser.role : roleOrUser;
+    const superFlag = isObject && isSuper(roleOrUser);
     const admin = role === "admin";
-    return el("span", { class: `pill ${admin ? "pill-role-admin" : "pill-role-user"}` }, icon(admin ? "shield" : "user"), ROLE_LABEL[role] || "普通成员");
+    if (superFlag) return el("span", { class: "pill pill-role-super" }, icon("crown"), "超级管理员");
+    return el("span", { class: `pill ${admin ? "pill-role-admin" : "pill-role-user"}` }, icon(admin ? "shield" : "user"), admin ? "管理员" : "普通成员");
   }
   function statusPill(status) {
     const active = status === "active";
@@ -239,6 +250,79 @@
     if (!me || !user) return false;
     if (me.id && user.id) return String(me.id) === String(user.id);
     return Boolean(me.username) && String(me.username).toLowerCase() === String(user.username || "").toLowerCase();
+  }
+  function isSuper(user) {
+    return Boolean(user && (user.is_super === true || user.is_super === 1 || user.is_super === "true"));
+  }
+  function roleKeyOf(user) {
+    if (!user) return "user";
+    if (isSuper(user)) return "super";
+    return user.role === "admin" ? "admin" : "user";
+  }
+  function roleTextOf(user) {
+    const key = roleKeyOf(user);
+    return key === "super" ? "超级管理员" : key === "admin" ? "管理员" : "普通成员";
+  }
+  function roleNounOf(user) {
+    const key = roleKeyOf(user);
+    return key === "super" ? "超级管理员" : key === "admin" ? "管理员" : "成员";
+  }
+  function viewerIsSuper() {
+    return isSuper(state.user);
+  }
+  function canEditSettings() {
+    const settings = state.data.settings;
+    if (settings && typeof settings.can_edit === "boolean") return Boolean(settings.can_edit);
+    return viewerIsSuper();
+  }
+  function canEditUserAccount(target) {
+    if (!target) return false;
+    if (isSelfUser(target)) return true; // own display name only; role/status are handled separately
+    if (target.role === "admin") return viewerIsSuper();
+    return true;
+  }
+  function canChangeUserRole(target) {
+    return Boolean(target) && viewerIsSuper() && !isSelfUser(target) && !isSuper(target);
+  }
+  function canChangeUserStatus(target) {
+    // Regular admins may disable/enable ordinary members; only super admins may manage admin accounts.
+    if (!target || isSelfUser(target) || isSuper(target)) return false;
+    return target.role !== "admin" || viewerIsSuper();
+  }
+  function canResetOtherPassword(target) {
+    if (!target || isSelfUser(target)) return false;
+    return target.role !== "admin" || viewerIsSuper();
+  }
+  function canRevokeUserSessions(target) {
+    if (!target || isSelfUser(target)) return false;
+    return target.role !== "admin" || viewerIsSuper();
+  }
+  function canDeleteAccount(target) {
+    if (!target || isSelfUser(target) || isSuper(target)) return false;
+    return target.role !== "admin" || viewerIsSuper();
+  }
+  function canToggleAccountStatus(target) {
+    if (!target || isSelfUser(target) || isSuper(target)) return false;
+    return target.role !== "admin" || viewerIsSuper();
+  }
+  function canRevokeSession(session) {
+    if (!session || session.current) return false;
+    if (viewerIsSuper()) return true;
+    // Contract: regular admins cannot revoke admin/super sessions (even own other devices use 我的 → 登录设备).
+    return session.role !== "admin";
+  }
+  function toNumberOrNull(value) {
+    if (value === null || value === undefined || value === "") return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  function userLimitInfo() {
+    const settings = state.data.settings || {};
+    const stats = (state.data.overview && state.data.overview.stats) || {};
+    const count = toNumberOrNull(settings.user_count) ?? toNumberOrNull(stats.users_total) ?? toFiniteNumber(state.data.usersTotal);
+    const max = toNumberOrNull(settings.max_users) ?? toNumberOrNull(stats.max_users);
+    const maxSessions = toNumberOrNull(settings.max_sessions_per_user) ?? toNumberOrNull(stats.max_sessions_per_user);
+    return { count, max, maxSessions, full: max !== null && count >= max };
   }
 
   /** Parse a raw User-Agent into a human-friendly device summary. Input is untrusted text. */
@@ -730,7 +814,7 @@
     if (state.status) state.status = { ...state.status, needs_setup: false, has_users: true };
   }
   function resetDashboardState() {
-    state.data = { overview: null, users: [], usersTotal: 0, sessions: [], events: [], llm: null };
+    state.data = { overview: null, users: [], usersTotal: 0, sessions: [], events: [], llm: null, settings: null };
     state.errors = { overview: "", users: "", sessions: "", events: "" };
     state.userQuery = "";
     state.usersSeq += 1;
@@ -739,7 +823,6 @@
     state.refreshing = false;
     state.loadedOnce = false;
     state.lastLoadedAt = null;
-    state.settingSavedValue = null;
     state.settingDraft = null;
     state.settingsSaving = false;
     state.userDialogMode = "create";
@@ -747,6 +830,8 @@
     state.resetMode = "reset";
     state.resetTarget = null;
     state.dialogBusy = false;
+    state.lastFocusSyncAt = 0;
+    state.focusSyncInFlight = false;
     const input = $("userSearchInput");
     if (input) input.value = "";
   }
@@ -782,7 +867,7 @@
       <form id="registerForm" class="auth-form" novalidate>
         <div class="setup-callout">
           <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>
-          <div><strong>首次启用 · 仅此一次</strong>本机已有的 AI 对话、消息与策略设置将自动归属到这位管理员账号，不会丢失；此后新增的成员各自拥有独立的对话与设置。</div>
+          <div><strong>首次启用 · 仅此一次</strong>首位账号将成为<strong style="display:inline;color:inherit">超级管理员</strong>（可管理管理员账号与系统设置）。本机已有的 AI 对话、消息与策略设置将自动归属到该账号，不会丢失；此后新增的成员各自拥有独立的对话与设置。</div>
         </div>
         <div class="field">
           <label for="registerDisplayName">显示名称（可选）</label>
@@ -896,7 +981,7 @@
     const eyebrow = isSetup ? "FIRST-RUN SETUP" : isConnection ? "SERVER CONNECTION" : "SECURE ACCESS";
     const title = isSetup ? "初始化管理员账号" : isConnection ? "连接到管理后台" : "管理员登录";
     const subtitle = isSetup
-      ? "首次启用：创建第一位管理员，随后可邀请团队成员加入。"
+      ? "首次启用：创建第一位超级管理员，随后可邀请团队成员加入。"
       : isConnection
         ? "验证服务器连接后，登录或初始化管理员账号。"
         : "使用管理员账号进入量策 QuantDesk 管理后台。";
@@ -1195,7 +1280,13 @@
       state.authBusy = false;
       if (isServerTokenError(error)) { enterConnectionError(error, { form: "login" }); return; }
       if (error.code === "network" || !error.status) { enterConnectionError(error, { network: true, form: "login" }); return; }
-      showInlineAuthError(error.message || "登录失败，请稍后重试。", error.status === 401 ? "请检查用户名与密码后重试。" : error.status === 403 ? "账号可能已被停用，请联系管理员。" : "");
+      showInlineAuthError(
+        error.message || "登录失败，请稍后重试。",
+        error.status === 401 ? "请检查用户名与密码后重试。"
+          : error.status === 403 ? "账号可能已被停用，请联系管理员。"
+            : error.status === 409 ? "可在终端「我的 → 登录设备」退出其他设备，或联系管理员在管理后台撤销会话。"
+              : error.status === 429 ? "请稍候片刻再试。" : "",
+      );
       if (error.status === 401) passwordEl.value = "";
       passwordEl.focus();
     } finally {
@@ -1256,7 +1347,7 @@
       state.openServer = false;
       state.authBusy = false;
       if (res.user && res.user.role === "admin") {
-        await enterDashboard({ welcome: "管理员账号已创建，本机历史对话与设置已归属到当前账号。" });
+        await enterDashboard({ welcome: "超级管理员账号已创建，本机历史对话与设置已归属到当前账号。" });
       } else {
         state.authMode = "no-access";
         showAuthView();
@@ -1463,7 +1554,8 @@
   function updateAdminChip() {
     const user = state.user || {};
     const name = displayNameOf(user);
-    const roleText = user.role === "user" ? "普通成员" : "管理员";
+    const roleText = roleTextOf(user);
+    const superFlag = isSuper(user);
     const avatar = $("chipAvatar");
     if (avatar) {
       avatar.textContent = firstGlyph(name);
@@ -1474,9 +1566,14 @@
     const handle = $("chipHandle");
     if (handle) { handle.textContent = `@${user.username || "admin"}`; handle.title = `@${user.username || "admin"}`; }
     const roleEl = document.querySelector("#adminChip .chip-role");
-    if (roleEl) roleEl.textContent = roleText;
+    if (roleEl) {
+      roleEl.className = `chip-role${superFlag ? " is-super" : ""}`;
+      if (superFlag) roleEl.replaceChildren(icon("crown"), document.createTextNode(roleText));
+      else roleEl.textContent = roleText;
+    }
     const chip = $("adminChip");
     if (chip) {
+      chip.classList.toggle("is-super", superFlag);
       chip.title = `${name}（@${user.username || "admin"}）· ${roleText}`;
       chip.setAttribute("aria-label", `当前管理员：${name}（@${user.username || "admin"}）· ${roleText}`);
     }
@@ -1579,9 +1676,25 @@
     $("settingsDirtyHint").hidden = true;
     const toggle = $("allowRegistrationToggle");
     if (toggle) { toggle.checked = false; toggle.disabled = true; }
+    ["maxUsersInput", "maxSessionsInput"].forEach((id) => {
+      const input = $(id);
+      if (input) { input.value = ""; input.disabled = true; }
+    });
+    const readOnlyNote = $("settingsReadOnlyNote");
+    if (readOnlyNote) readOnlyNote.hidden = true;
+    const settingsAlert = $("settingsAlert");
+    if (settingsAlert) { settingsAlert.hidden = true; settingsAlert.replaceChildren(); }
+    const usageText = $("accountsUsageText");
+    if (usageText) usageText.textContent = "已使用 — / 上限 —";
+    const usageBar = $("accountsUsageBar");
+    if (usageBar) usageBar.style.width = "0%";
+    const usageBox = $("accountsUsage");
+    if (usageBox) usageBox.classList.remove("is-full");
     const saveBtn = $("saveSettingsBtn");
     if (saveBtn) saveBtn.disabled = true;
-    ["infoVersion", "infoSchema", "infoPublicUrl", "infoProvider", "infoLlmProvider", "infoModel", "infoAuth", "infoBind"].forEach((id) => setInfo(id, "…"));
+    ["infoVersion", "infoSchema", "infoSuperAdmins", "infoPublicUrl", "infoProvider", "infoLlmProvider", "infoModel", "infoAccountLimit", "infoSessionLimit", "infoAuth", "infoBind"].forEach((id) => setInfo(id, "…"));
+    const banner = $("usersLimitBanner");
+    if (banner) banner.hidden = true;
     updateSearchUi();
   }
 
@@ -1602,13 +1715,14 @@
       api("/api/admin/users" + (q ? `?q=${encodeURIComponent(q)}` : "")),
       api("/api/admin/sessions"),
       api("/api/admin/events?limit=50"),
+      api("/api/admin/settings"),
       api("/api/llm").catch(() => null),
     ];
-    const [ovR, usR, seR, evR, llmR] = await Promise.allSettled(requests);
+    const [ovR, usR, seR, evR, stR, llmR] = await Promise.allSettled(requests);
     if (seq !== state.reloadSeq) return { stale: true };
 
     // Any auth failure (expired session, missing server token, lost admin role) takes over the view.
-    for (const result of [ovR, usR, seR, evR]) {
+    for (const result of [ovR, usR, seR, evR, stR]) {
       if (result.status === "rejected" && handleAuthFailure(result.reason)) return { handled: true };
     }
 
@@ -1618,10 +1732,13 @@
       state.data.overview = ov;
       state.errors.overview = "";
       state.lastLoadedAt = new Date();
-      const allow = Boolean(ov.stats && ov.stats.allow_registration);
-      state.settingSavedValue = allow;
-      if (state.settingDraft === allow) state.settingDraft = null;
       updateVersionTexts({ version: ov.version || (ov.server && ov.server.version) });
+      // overview.viewer is the authoritative current admin (role + is_super may have changed elsewhere).
+      if (ov.viewer && typeof ov.viewer === "object") {
+        state.user = { ...(state.user || {}), ...ov.viewer };
+        persistSession();
+        updateAdminChip();
+      }
     } else {
       state.errors.overview = (ovR.reason && ovR.reason.message) || "概览加载失败";
       failures.push("运行概览");
@@ -1655,6 +1772,22 @@
       failures.push("操作日志");
     }
     if (llmR && llmR.status === "fulfilled" && llmR.value) state.data.llm = llmR.value;
+
+    // System settings & limits (GET is readable by every admin; can_edit is super-only).
+    const stats = (state.data.overview && state.data.overview.stats) || {};
+    if (stR.status === "fulfilled") {
+      state.data.settings = normalizeAdminSettings(stR.value, fallbackSettingsFromStats(stats, state.user));
+    } else if (ovR.status === "fulfilled") {
+      // Graceful degradation if only the settings endpoint is unavailable.
+      state.data.settings = normalizeAdminSettings(fallbackSettingsFromStats(stats, state.user), state.data.settings || {});
+    } else if (!state.data.settings) {
+      failures.push("系统设置");
+    }
+    if (state.data.settings) {
+      const saved = settingsSavedValues();
+      if (state.settingDraft && draftEqualsSaved(state.settingDraft, saved)) state.settingDraft = null;
+      if (!canEditSettings()) state.settingDraft = null;
+    }
     if (usersSeq === state.usersSeq) state.usersLoading = false;
     state.loadedOnce = true;
     renderAll();
@@ -1783,12 +1916,23 @@
     const copyTarget = pub || lanUrl || state.apiBase || (location.protocol.startsWith("http") ? location.origin : "");
     const activePct = total > 0 ? Math.round((active / total) * 100) : 0;
     const model = String(srv.llm_model || "未配置");
+    const superAdmins = toNumberOrNull(s.super_admins);
+    const maxUsers = toNumberOrNull(s.max_users);
+    const maxSessions = toNumberOrNull(s.max_sessions_per_user);
+    const atUserLimit = maxUsers !== null && total >= maxUsers;
 
     const cards = [
-      statCard({ tone: "gold", iconName: "users", label: "用户总数", value: formatInt(total), sub: `启用 ${formatInt(active)} · 停用 ${formatInt(disabled)}` }),
+      statCard({
+        tone: "gold", iconName: "users", label: "用户总数", value: formatInt(total), subWarn: atUserLimit,
+        sub: atUserLimit
+          ? `已达上限 ${formatInt(maxUsers)} 个 · 启用 ${formatInt(active)} · 停用 ${formatInt(disabled)}`
+          : maxUsers !== null
+            ? `启用 ${formatInt(active)} · 停用 ${formatInt(disabled)} · 上限 ${formatInt(maxUsers)} 个`
+            : `启用 ${formatInt(active)} · 停用 ${formatInt(disabled)}`,
+      }),
       statCard({ tone: "green", iconName: "check-circle", label: "启用用户", value: formatInt(active), sub: total > 0 ? `占全部成员 ${activePct}%` : "暂无成员" }),
-      statCard({ tone: "violet", iconName: "shield", label: "管理员", value: formatInt(admins), sub: "启用中的管理员账号" }),
-      statCard({ tone: "cyan", iconName: "devices", label: "在线会话", value: formatInt(activeSessions), sub: "当前有效的登录设备" }),
+      statCard({ tone: "violet", iconName: "shield", label: "管理员", value: formatInt(admins), sub: superAdmins !== null ? `含超级管理员 ${formatInt(superAdmins)} 位` : "启用中的管理员账号" }),
+      statCard({ tone: "cyan", iconName: "devices", label: "在线会话", value: formatInt(activeSessions), sub: maxSessions !== null ? `每账号上限 ${formatInt(maxSessions)} 台 · 当前有效登录` : "当前有效的登录设备" }),
       statCard({ tone: "blue", iconName: "message", label: "对话 / 消息", pair: [conversations, messages], sub: unowned > 0 ? `含 ${formatInt(unowned)} 条未归属对话` : "全部对话均已归属成员", subWarn: unowned > 0 }),
       statCard({ tone: "neutral", iconName: "database", label: "数据库", value: `${formatMb(s.db_size_mb)} MB`, sub: `Schema v${ov.schema ?? srv.schema ?? "—"}` }),
       statCard({
@@ -1822,9 +1966,9 @@
     if (!parseDate(value)) return el("span", { class: "time-cell is-empty", text: "从未登录" });
     return el("span", { class: "time-cell", text: formatDateTime(value), title: formatDateTime(value, true) });
   }
-  function sessionsCountCell(value) {
+  function sessionsCountCell(value, limit = null) {
     const count = toFiniteNumber(value);
-    return el("span", { class: `session-count${count > 0 ? " has-active" : ""}`, title: `当前有效登录会话 ${count} 个` },
+    return el("span", { class: `session-count${count > 0 ? " has-active" : ""}`, title: `当前有效登录会话 ${count} 个${limit !== null ? `（每账号上限 ${limit} 台）` : ""}` },
       el("span", { class: `status-dot ${count > 0 ? "is-on" : "is-idle"}` }),
       formatInt(count),
     );
@@ -1834,6 +1978,11 @@
     const active = user.status === "active";
     const count = toFiniteNumber(user.active_sessions);
     const label = displayNameOf(user);
+    const superTarget = isSuper(user);
+    const adminTarget = user.role === "admin";
+    const noun = roleNounOf(user);
+    const adminOnlyHint = "只有超级管理员可以管理管理员账号";
+    const superProtectedHint = "超级管理员账号受保护，不能停用、降级或删除";
     const items = [];
     const add = (action, text, { variant = "", disabled = false, tip = "" } = {}) => {
       const btn = el("button", {
@@ -1845,27 +1994,42 @@
       if (tip) btn.setAttribute("title", tip);
       items.push(disabled && tip ? el("span", { class: "action-wrap", title: tip }, btn) : btn);
     };
-    add("edit", "编辑", { tip: `编辑 ${label} 的显示名称与权限` });
+    // 编辑：超级管理员可编辑所有账号；普通管理员仅可编辑普通成员与自己（仅显示名）。
+    if (canEditUserAccount(user)) add("edit", "编辑", { tip: self ? "编辑自己的显示名称" : `编辑${noun} ${label} 的显示名称与权限` });
+    else add("edit", "编辑", { disabled: true, tip: adminOnlyHint });
+    // 密码：自己能改密（change-password）；他人由超级管理员或普通成员管理员重置。
     if (self) add("change-password", "修改密码", { variant: "key", tip: "修改当前登录账号的密码" });
-    else add("reset-password", "重置密码", { variant: "key", tip: `重置 ${label} 的登录密码` });
+    else if (canResetOtherPassword(user)) add("reset-password", "重置密码", { variant: "key", tip: `重置${noun} ${label} 的登录密码` });
+    else add("reset-password", "重置密码", { variant: "key", disabled: true, tip: adminOnlyHint });
+    // 撤销会话：自己不可一次撤销全部（含当前）；普通管理员不可撤销管理员账号。
     if (self) add("revoke-sessions", "撤销会话", { variant: "warn", disabled: true, tip: "不能在当前登录中撤销自己的全部会话，请使用右上角「退出登录」" });
-    else if (count <= 0) add("revoke-sessions", "撤销会话", { variant: "warn", disabled: true, tip: "该成员当前没有在线会话" });
-    else add("revoke-sessions", "撤销会话", { variant: "warn", tip: `撤销 ${label} 的全部 ${count} 个在线会话` });
+    else if (!canRevokeUserSessions(user)) add("revoke-sessions", "撤销会话", { variant: "warn", disabled: true, tip: adminOnlyHint });
+    else if (count <= 0) add("revoke-sessions", "撤销会话", { variant: "warn", disabled: true, tip: `该${noun}当前没有在线会话` });
+    else add("revoke-sessions", "撤销会话", { variant: "warn", tip: `撤销${noun} ${label} 的全部 ${count} 个在线会话` });
+    // 停用 / 启用：超级管理员账号任何人不可停用；自己不可停用；普通管理员不可操作管理员账号。
     if (active) {
-      if (self) add("toggle-status", "停用", { variant: "warn", disabled: true, tip: "不能停用当前登录的管理员账号" });
-      else add("toggle-status", "停用", { variant: "warn", tip: `停用 ${label} 并注销其全部会话` });
+      if (self) add("toggle-status", "停用", { variant: "warn", disabled: true, tip: superTarget ? "超级管理员账号受保护，不能停用或降级" : "不能停用当前登录的管理员账号" });
+      else if (superTarget) add("toggle-status", "停用", { variant: "warn", disabled: true, tip: superProtectedHint });
+      else if (!canToggleAccountStatus(user)) add("toggle-status", "停用", { variant: "warn", disabled: true, tip: adminOnlyHint });
+      else add("toggle-status", "停用", { variant: "warn", tip: `停用${noun} ${label} 并注销其全部会话` });
     } else {
-      add("toggle-status", "启用", { variant: "ok", tip: `重新启用 ${label}` });
+      if (superTarget) add("toggle-status", "启用", { variant: "ok", disabled: true, tip: superProtectedHint });
+      else if (!canToggleAccountStatus(user)) add("toggle-status", "启用", { variant: "ok", disabled: true, tip: adminOnlyHint });
+      else add("toggle-status", "启用", { variant: "ok", tip: `重新启用${noun} ${label}` });
     }
-    if (self) add("delete", "删除", { variant: "danger", disabled: true, tip: "不能删除当前登录的账号" });
-    else add("delete", "删除", { variant: "danger", tip: `永久删除 ${label} 及其对话、消息与设置` });
+    // 删除：超级管理员账号任何人不可删除；自己不可删除；普通管理员仅可删除普通成员。
+    if (self) add("delete", "删除", { variant: "danger", disabled: true, tip: superTarget ? "超级管理员账号受保护，不能删除" : "不能删除当前登录的账号" });
+    else if (superTarget) add("delete", "删除", { variant: "danger", disabled: true, tip: "超级管理员账号受保护，不能删除" });
+    else if (!canDeleteAccount(user)) add("delete", "删除", { variant: "danger", disabled: true, tip: adminOnlyHint });
+    else add("delete", "删除", { variant: "danger", tip: `永久删除${noun} ${label} 及其对话、消息与设置` });
     return el("div", { class: inCard ? "user-card-actions" : "row-actions" }, items);
   }
 
   function buildUserRow(user) {
     const self = isSelfUser(user);
+    const superFlag = isSuper(user);
     const row = el("tr", {
-      class: `${self ? "is-self" : ""}${user.status === "disabled" ? " is-disabled" : ""}`.trim(),
+      class: `${self ? "is-self" : ""}${superFlag ? " is-super" : ""}${user.status === "disabled" ? " is-disabled" : ""}`.trim(),
       dataset: { userId: String(user.id) },
     });
     const nameEl = el("div", { class: "user-line" },
@@ -1878,11 +2042,11 @@
         el("div", { class: "user-meta" }, nameEl, el("span", { class: "user-handle", text: `@${user.username || "—"}`, title: `@${user.username || "—"}` })),
       ),
     ));
-    row.append(el("td", {}, rolePill(user.role)));
+    row.append(el("td", {}, rolePill(user)));
     row.append(el("td", {}, statusPill(user.status)));
     row.append(el("td", { class: "col-num" }, countsCell(user)));
     row.append(el("td", {}, lastLoginCell(user.last_login_at)));
-    row.append(el("td", { class: "col-num" }, sessionsCountCell(user.active_sessions)));
+    row.append(el("td", { class: "col-num" }, sessionsCountCell(user.active_sessions, userLimitInfo().maxSessions)));
     row.append(el("td", { class: "col-actions" }, buildUserActions(user, false)));
     return row;
   }
@@ -1909,9 +2073,11 @@
     const wrap = el("div", { class: "user-cards" });
     for (const user of users) {
       const self = isSelfUser(user);
+      const superFlag = isSuper(user);
       const count = toFiniteNumber(user.active_sessions);
+      const maxSessions = userLimitInfo().maxSessions;
       const card = el("article", {
-        class: `user-card${self ? " is-self" : ""}${user.status === "disabled" ? " is-disabled" : ""}`,
+        class: `user-card${self ? " is-self" : ""}${superFlag ? " is-super" : ""}${user.status === "disabled" ? " is-disabled" : ""}`,
         dataset: { userId: String(user.id) },
       });
       card.append(el("div", { class: "user-card-head" },
@@ -1925,7 +2091,7 @@
             el("span", { class: "user-handle", text: `@${user.username || "—"}` }),
           ),
         ),
-        el("div", { class: "user-card-pills" }, rolePill(user.role), statusPill(user.status)),
+        el("div", { class: "user-card-pills" }, rolePill(user), statusPill(user.status)),
       ));
       const last = parseDate(user.last_login_at) ? formatDateTime(user.last_login_at) : "从未登录";
       const conv = toFiniteNumber(user.conversation_count);
@@ -1933,7 +2099,7 @@
       card.append(el("div", { class: "user-card-meta" },
         el("span", { class: "meta-chip" }, icon("clock"), "最近登录", el("b", { text: last })),
         el("span", { class: "meta-chip" }, icon("message"), "对话 / 消息", el("b", { text: `${formatInt(conv)} / ${formatInt(msg)}` })),
-        el("span", { class: `meta-chip${count > 0 ? " is-online" : ""}` }, icon("devices"), "在线会话", el("b", { text: formatInt(count) })),
+        el("span", { class: `meta-chip${count > 0 ? " is-online" : ""}`, title: maxSessions !== null ? `每账号同时登录设备上限 ${maxSessions} 台` : "" }, icon("devices"), "在线会话", el("b", { text: formatInt(count) })),
       ));
       card.append(buildUserActions(user, true));
       wrap.append(card);
@@ -1961,6 +2127,7 @@
     const badge = $("usersCount");
     const note = $("userSearchNote");
     const q = state.userQuery;
+    renderUserLimitUi();
     if (state.errors.users) {
       badge.textContent = "—";
       note.hidden = true;
@@ -1997,6 +2164,34 @@
       return;
     }
     content.replaceChildren(USERS_CARDS_MQ.matches ? buildUserCards(users) : buildUsersTable(users));
+  }
+
+  function renderUserLimitUi() {
+    const { count, max, full } = userLimitInfo();
+    const btn = $("addUserBtn");
+    const banner = $("usersLimitBanner");
+    const bannerText = $("usersLimitBannerText");
+    if (full) {
+      const superViewer = viewerIsSuper();
+      const hint = `账号数量已达上限（${formatInt(max)} 个），${superViewer ? "请前往「系统设置」调高“账号总数上限”，或删除不再使用的账号。" : "请联系超级管理员在管理后台“系统设置”中调高上限。"}`;
+      if (btn) {
+        btn.disabled = true;
+        btn.setAttribute("aria-disabled", "true");
+        btn.setAttribute("title", hint);
+      }
+      if (banner) banner.hidden = false;
+      if (bannerText) {
+        bannerText.textContent = `账号数量已达上限：已使用 ${formatInt(count)} / 上限 ${formatInt(max)} 个。${superViewer ? "可在「系统设置」调高上限。" : "请联系超级管理员调高上限。"} 达到上限后无法新增或自助注册账号。`;
+      }
+    } else {
+      if (btn) {
+        btn.disabled = false;
+        btn.removeAttribute("aria-disabled");
+        btn.removeAttribute("title");
+      }
+      if (banner) banner.hidden = true;
+      if (bannerText) bannerText.textContent = "";
+    }
   }
 
   async function runUserSearch(query) {
@@ -2061,11 +2256,13 @@
     const current = Boolean(session.current);
     const display = session.display_name || session.username || "未知成员";
     const username = session.username || "—";
-    const roleText = ROLE_LABEL[session.role] || "普通成员";
+    const roleText = roleTextOf({ role: session.role, is_super: session.is_super });
+    const superSession = Boolean(session.is_super) && session.role === "admin";
+    const ownSession = Boolean(state.user && state.user.id && String(state.user.id) === String(session.user_id));
     const ipText = String(session.ip || "").trim() || "未记录";
     const uaText = String(session.user_agent || "").trim() || "未提供 User-Agent";
     const row = el("article", {
-      class: `session-row${current ? " is-current" : ""}`,
+      class: `session-row${current ? " is-current" : ""}${superSession && !current ? " is-super" : ""}`,
       role: "listitem",
       dataset: { sessionId: String(session.id) },
     });
@@ -2096,6 +2293,13 @@
     if (current) {
       revokeBtn = el("span", { class: "action-wrap", title: "当前会话请在右上角「退出登录」中退出" },
         el("button", { type: "button", class: "btn btn-danger btn-sm", disabled: true, "aria-disabled": "true", title: "当前会话请在右上角「退出登录」中退出" }, "撤销"),
+      );
+    } else if (!canRevokeSession(session)) {
+      const tip = !viewerIsSuper() && session.role === "admin" && ownSession
+        ? "普通管理员不能在此撤销管理员会话；请到终端「我的 → 登录设备」管理自己的其他设备"
+        : "只有超级管理员可以管理管理员账号";
+      revokeBtn = el("span", { class: "action-wrap", title: tip },
+        el("button", { type: "button", class: "btn btn-danger btn-sm", disabled: true, "aria-disabled": "true", title: tip }, "撤销"),
       );
     } else {
       revokeBtn = el("button", {
@@ -2150,43 +2354,163 @@
     return map[String(provider)] || String(provider);
   }
 
+  function fallbackSettingsFromStats(stats, viewer) {
+    const s = stats || {};
+    return {
+      allow_registration: Boolean(s.allow_registration),
+      max_users: toNumberOrNull(s.max_users) ?? LIMIT_DEFAULT_MAX_USERS,
+      max_sessions_per_user: toNumberOrNull(s.max_sessions_per_user) ?? LIMIT_DEFAULT_MAX_SESSIONS,
+      user_count: toNumberOrNull(s.users_total) ?? 0,
+      can_edit: isSuper(viewer || state.user),
+    };
+  }
+  function normalizeAdminSettings(raw, fallback = {}) {
+    const r = raw && typeof raw === "object" ? raw : {};
+    const f = fallback && typeof fallback === "object" ? fallback : {};
+    const allow = typeof r.allow_registration === "boolean" ? r.allow_registration
+      : typeof f.allow_registration === "boolean" ? f.allow_registration : true;
+    const maxUsers = toNumberOrNull(r.max_users) ?? toNumberOrNull(f.max_users) ?? LIMIT_DEFAULT_MAX_USERS;
+    const maxSessions = toNumberOrNull(r.max_sessions_per_user) ?? toNumberOrNull(f.max_sessions_per_user) ?? LIMIT_DEFAULT_MAX_SESSIONS;
+    const userCount = toNumberOrNull(r.user_count) ?? toNumberOrNull(f.user_count) ?? 0;
+    const canEdit = typeof r.can_edit === "boolean" ? r.can_edit
+      : typeof f.can_edit === "boolean" ? f.can_edit : viewerIsSuper();
+    return {
+      allow_registration: allow,
+      max_users: Math.trunc(maxUsers),
+      max_sessions_per_user: Math.trunc(maxSessions),
+      user_count: Math.trunc(userCount),
+      can_edit: canEdit,
+    };
+  }
+  function settingsSavedValues() {
+    const s = state.data.settings;
+    if (!s) return null;
+    return {
+      allow_registration: Boolean(s.allow_registration),
+      max_users: Number(s.max_users),
+      max_sessions_per_user: Number(s.max_sessions_per_user),
+    };
+  }
+  function settingsDraftFromSaved(saved) {
+    if (!saved) return { allow_registration: false, max_users: "", max_sessions_per_user: "" };
+    return {
+      allow_registration: Boolean(saved.allow_registration),
+      max_users: String(saved.max_users),
+      max_sessions_per_user: String(saved.max_sessions_per_user),
+    };
+  }
+  function draftEqualsSaved(draft, saved) {
+    if (!draft || !saved) return false;
+    const rawUsers = String(draft.max_users ?? "").trim();
+    const rawSessions = String(draft.max_sessions_per_user ?? "").trim();
+    if (rawUsers === "" || rawSessions === "") return false;
+    return Boolean(draft.allow_registration) === Boolean(saved.allow_registration)
+      && Number(rawUsers) === Number(saved.max_users)
+      && Number(rawSessions) === Number(saved.max_sessions_per_user);
+  }
+  function readSettingsForm() {
+    const toggle = $("allowRegistrationToggle");
+    const maxUsers = $("maxUsersInput");
+    const maxSessions = $("maxSessionsInput");
+    return {
+      allow_registration: Boolean(toggle && toggle.checked),
+      max_users: maxUsers ? maxUsers.value.trim() : "",
+      max_sessions_per_user: maxSessions ? maxSessions.value.trim() : "",
+    };
+  }
+  function validateSettingsForm(draft, userCount) {
+    const errors = { max_users: "", max_sessions_per_user: "" };
+    let maxUsers = null;
+    let maxSessions = null;
+    const rawUsers = String(draft.max_users ?? "").trim();
+    if (!/^\d+$/.test(rawUsers)) errors.max_users = "请输入 1–500 的整数。";
+    else {
+      maxUsers = Number(rawUsers);
+      if (maxUsers < 1 || maxUsers > 500) errors.max_users = "账号总数上限需在 1–500 之间。";
+      else if (maxUsers < userCount) errors.max_users = `账号总数上限不能低于当前账号数（${formatInt(userCount)} 个）。`;
+    }
+    const rawSessions = String(draft.max_sessions_per_user ?? "").trim();
+    if (!/^\d+$/.test(rawSessions)) errors.max_sessions_per_user = "请输入 1–10 的整数。";
+    else {
+      maxSessions = Number(rawSessions);
+      if (maxSessions < 1 || maxSessions > 10) errors.max_sessions_per_user = "每账号同时登录设备上限需在 1–10 台之间。";
+    }
+    return { ok: !errors.max_users && !errors.max_sessions_per_user, errors, max_users: maxUsers, max_sessions_per_user: maxSessions };
+  }
+
   function renderSettings() {
     const ov = state.data.overview;
-    const stats = (ov && ov.stats) || null;
+    const stats = (ov && ov.stats) || {};
     const srv = (ov && ov.server) || {};
-    const available = Boolean(stats) && typeof stats.allow_registration === "boolean";
-    if (!available) state.settingDraft = null;
-    if (state.settingSavedValue === null && available) state.settingSavedValue = Boolean(stats.allow_registration);
-    const saved = available ? Boolean(state.settingSavedValue) : false;
+    const settings = state.data.settings;
+    const saved = settingsSavedValues();
+    const canEdit = Boolean(saved) && canEditSettings();
+    if (!canEdit) state.settingDraft = null;
+    const { count, max, maxSessions, full } = userLimitInfo();
+    const userCount = toNumberOrNull(settings && settings.user_count) ?? toNumberOrNull(stats.users_total) ?? count;
+
+    const formValues = state.settingDraft || settingsDraftFromSaved(saved);
     const toggle = $("allowRegistrationToggle");
     if (toggle) {
-      if (!available) toggle.checked = false;
-      else if (state.settingDraft === null) toggle.checked = saved;
-      else toggle.checked = Boolean(state.settingDraft);
-      toggle.disabled = !available || state.settingsSaving;
+      toggle.checked = Boolean(formValues.allow_registration);
+      toggle.disabled = !canEdit || state.settingsSaving;
     }
-    const desired = toggle ? Boolean(toggle.checked) : saved;
-    const dirty = available && desired !== saved;
-    state.settingDirty = dirty;
+    const maxUsersInput = $("maxUsersInput");
+    if (maxUsersInput) {
+      if (document.activeElement !== maxUsersInput) maxUsersInput.value = formValues.max_users;
+      maxUsersInput.disabled = !canEdit || state.settingsSaving;
+      maxUsersInput.min = String(Math.max(1, userCount || 1));
+      maxUsersInput.max = "500";
+    }
+    const maxSessionsInput = $("maxSessionsInput");
+    if (maxSessionsInput) {
+      if (document.activeElement !== maxSessionsInput) maxSessionsInput.value = formValues.max_sessions_per_user;
+      maxSessionsInput.disabled = !canEdit || state.settingsSaving;
+      maxSessionsInput.min = "1";
+      maxSessionsInput.max = "10";
+    }
+    const accountCard = $("settingsAccessCard");
+    if (accountCard) accountCard.classList.toggle("is-readonly", Boolean(saved) && !canEdit);
+    const readOnlyNote = $("settingsReadOnlyNote");
+    if (readOnlyNote) readOnlyNote.hidden = !(saved && !canEdit);
+
+    const usageBox = $("accountsUsage");
+    const usageText = $("accountsUsageText");
+    const usageBar = $("accountsUsageBar");
+    const usageSub = $("accountsUsageSub");
+    if (usageText) usageText.textContent = saved && max !== null ? `已使用 ${formatInt(userCount)} / 上限 ${formatInt(max)}` : "已使用 — / 上限 —";
+    if (usageBar) usageBar.style.width = saved && max ? `${Math.min(100, Math.round((userCount / max) * 100))}%` : "0%";
+    if (usageBox) usageBox.classList.toggle("is-full", Boolean(saved) && full);
+    if (usageSub) {
+      usageSub.textContent = saved && max !== null
+        ? `当前账号数 ${formatInt(userCount)} / 账号总数上限 ${formatInt(max)}${full ? " · 已达上限，无法新增或自助注册" : ` · 还可新增 ${formatInt(Math.max(0, max - userCount))} 个`}`
+        : "达到上限后将无法新增或自助注册账号；上限可由超级管理员随时调整。";
+    }
+    const maxUsersHint = $("maxUsersHint");
+    if (maxUsersHint) maxUsersHint.textContent = `1–500，且不能低于当前账号总数（${formatInt(userCount)} 个）。`;
+
+    const draft = state.settingDraft;
+    const dirty = Boolean(draft) && Boolean(saved) && !draftEqualsSaved(draft, saved);
     const saveBtn = $("saveSettingsBtn");
-    if (saveBtn && !state.settingsSaving) saveBtn.disabled = !dirty || !available;
+    if (saveBtn && !state.settingsSaving) saveBtn.disabled = !canEdit || !dirty;
     const hint = $("settingsDirtyHint");
     if (hint) {
       hint.hidden = !dirty;
-      if (dirty) hint.textContent = `有尚未保存的更改（保存后：${desired ? "开启" : "关闭"}）`;
+      if (dirty) hint.textContent = "有尚未保存的更改";
     }
     const stateEl = $("settingsState");
     if (stateEl) {
-      if (!ov) stateEl.textContent = state.errors.overview ? "加载失败，暂无法读取当前设置" : "加载中…";
-      else if (!available) stateEl.textContent = "当前：—";
-      else stateEl.textContent = `当前：${saved ? "已开启自助注册" : "已关闭自助注册，仅管理员可创建账号"}`;
+      if (!saved) stateEl.textContent = state.errors.overview || !ov ? "加载失败，暂无法读取当前设置" : "加载中…";
+      else stateEl.textContent = `当前：${saved.allow_registration ? "已开启自助注册" : "已关闭自助注册，仅管理员可创建账号"} · 每账号最多 ${formatInt(saved.max_sessions_per_user)} 台设备`;
     }
 
     const version = ov ? String(ov.version || srv.version || "") : "";
     const schema = ov ? (ov.schema ?? srv.schema ?? null) : null;
-    const pub = String(srv.public_url || (stats && stats.public_url) || "").trim();
+    const pub = String(srv.public_url || stats.public_url || "").trim();
     setInfo("infoVersion", version ? `v${version.replace(/^v/i, "")}` : "—");
     setInfo("infoSchema", schema !== null && schema !== undefined ? `v${schema}` : "—");
+    const superAdmins = toNumberOrNull(stats.super_admins);
+    setInfo("infoSuperAdmins", ov ? (superAdmins !== null ? `${formatInt(superAdmins)} 位` : "—") : (state.errors.overview ? "加载失败" : "—"));
     setInfo("infoPublicUrl", ov ? (pub || "未开启（本机 / 局域网）") : (state.errors.overview ? "加载失败" : "—"), pub);
     setInfo("infoProvider", ov ? providerLabel(srv.provider) : (state.errors.overview ? "加载失败" : "—"));
     const llm = state.data.llm;
@@ -2197,43 +2521,92 @@
     }
     setInfo("infoLlmProvider", llmProvider);
     setInfo("infoModel", ov ? `${srv.llm_model || "未配置"} · ${srv.llm_connected ? "已连接" : "未连接"}` : (state.errors.overview ? "加载失败" : "—"));
+    setInfo("infoAccountLimit", saved && max !== null ? `已使用 ${formatInt(userCount)} / 上限 ${formatInt(max)}` : (ov ? "—" : "加载失败"));
+    const sessionLimit = saved ? saved.max_sessions_per_user : maxSessions;
+    setInfo("infoSessionLimit", sessionLimit !== null ? `${formatInt(sessionLimit)} 台/账号` : "—");
     setInfo("infoAuth", ov ? (srv.auth_required ? "已启用访问口令" : "未启用（本机 / 局域网）") : "—");
     setInfo("infoBind", ov ? (srv.bind_host ? `${srv.bind_host}:${srv.port ?? "—"}` : "—") : "—");
   }
 
-  function onRegistrationToggleChange() {
-    const toggle = $("allowRegistrationToggle");
-    if (!toggle || state.settingsSaving) return;
-    state.settingDraft = Boolean(toggle.checked);
+  function onSettingsChanged() {
+    if (state.settingsSaving || !canEditSettings()) return;
+    const saved = settingsSavedValues();
+    if (!saved) return;
+    const draft = readSettingsForm();
+    state.settingDraft = draftEqualsSaved(draft, saved) ? null : draft;
+    ["maxUsersInput", "maxSessionsInput"].forEach((id) => { const input = $(id); if (input) setFieldError(input, ""); });
+    const alertEl = $("settingsAlert");
+    if (alertEl && !alertEl.hidden) { alertEl.hidden = true; alertEl.replaceChildren(); }
     renderSettings();
   }
 
   async function saveSettings() {
     if (state.settingsSaving) return;
-    const toggle = $("allowRegistrationToggle");
+    const saved = settingsSavedValues();
+    if (!saved || !canEditSettings()) {
+      toast("只有超级管理员可以修改系统设置。", "warn");
+      return;
+    }
     const btn = $("saveSettingsBtn");
-    if (!toggle || !btn || btn.disabled) return;
-    const next = Boolean(toggle.checked);
+    if (!btn || btn.disabled) return;
+    const draft = readSettingsForm();
+    const userCount = toNumberOrNull((state.data.settings || {}).user_count)
+      ?? toNumberOrNull(((state.data.overview || {}).stats || {}).users_total)
+      ?? userLimitInfo().count;
+    ["maxUsersInput", "maxSessionsInput"].forEach((id) => { const input = $(id); if (input) setFieldError(input, ""); });
+    setFormAlert($("settingsAlert"), "");
+    const validation = validateSettingsForm(draft, userCount);
+    if (!validation.ok) {
+      if (validation.errors.max_users) setFieldError($("maxUsersInput"), validation.errors.max_users);
+      if (validation.errors.max_sessions_per_user) setFieldError($("maxSessionsInput"), validation.errors.max_sessions_per_user);
+      const first = validation.errors.max_users ? $("maxUsersInput") : $("maxSessionsInput");
+      if (first) first.focus();
+      return;
+    }
+    const patch = {};
+    if (Boolean(draft.allow_registration) !== saved.allow_registration) patch.allow_registration = Boolean(draft.allow_registration);
+    if (validation.max_users !== saved.max_users) patch.max_users = validation.max_users;
+    if (validation.max_sessions_per_user !== saved.max_sessions_per_user) patch.max_sessions_per_user = validation.max_sessions_per_user;
+    if (!Object.keys(patch).length) {
+      state.settingDraft = null;
+      renderSettings();
+      return;
+    }
+    state.settingDraft = draft;
     state.settingsSaving = true;
-    state.settingDraft = next;
     renderSettings();
     setBtnBusy(btn, true, "保存中…");
     try {
-      const res = await api("/api/admin/settings", { method: "PATCH", body: { allow_registration: next } });
-      const saved = Boolean(res && res.allow_registration);
+      const res = await api("/api/admin/settings", { method: "PATCH", body: patch });
+      const normalized = normalizeAdminSettings(res, { ...(state.data.settings || {}), ...saved });
       state.settingsSaving = false;
-      state.settingSavedValue = saved;
+      state.data.settings = normalized;
       state.settingDraft = null;
       if (btn.isConnected) setBtnBusy(btn, false);
+      setFormAlert($("settingsAlert"), "");
+      ["maxUsersInput", "maxSessionsInput"].forEach((id) => { const input = $(id); if (input) setFieldError(input, ""); });
       renderSettings();
-      toast(saved ? "已开启自助注册" : "已关闭自助注册，仅管理员可创建账号", "success");
+      renderUserLimitUi();
+      toast("系统设置已保存", "success");
       await reloadAll();
     } catch (error) {
       state.settingsSaving = false;
       if (btn.isConnected) setBtnBusy(btn, false);
       if (handleAuthFailure(error)) return;
       renderSettings();
+      const alertEl = $("settingsAlert");
+      if (alertEl) {
+        alertEl.className = "alert alert-danger";
+        alertEl.setAttribute("role", "alert");
+        fillAlert(alertEl, {
+          message: error.message || "保存设置失败，请稍后重试。",
+          hint: error.status === 403 ? "只有超级管理员可以修改系统设置；正在刷新权限与设置状态。" : "",
+          iconName: "alert",
+        });
+        alertEl.hidden = false;
+      }
       toast(error.message || "保存设置失败，请稍后重试。", "error");
+      if (error.status === 400 || error.status === 403 || error.status === 409) await reloadAll();
     }
   }
 
@@ -2267,6 +2640,9 @@
       else if (key === "status") parts.push(`状态：${STATUS_LABEL[value] || String(value)}`);
       else if (key === "display_name") parts.push(value === "" ? "显示名：清空（改用用户名）" : `显示名：${value}`);
       else if (key === "allow_registration") parts.push(`自助注册：${value ? "已开启" : "已关闭"}`);
+      else if (key === "max_users") parts.push(`账号总数上限：${value} 个`);
+      else if (key === "max_sessions_per_user") parts.push(`每账号登录设备上限：${value} 台`);
+      else if (key === "is_super") { if (value) parts.push("超级管理员"); }
       else if (key === "revoked") parts.push(`撤销 ${value} 个在线会话`);
       else if (key === "session_id") parts.push(`会话 ${value}`);
       else if (key === "claimed_legacy") { if (value) parts.push("已接管本机历史对话、消息与设置"); }
@@ -2419,6 +2795,21 @@
     if (state.view !== "app") return;
     state.userDialogMode = mode === "edit" && user ? "edit" : "create";
     state.userDialogTarget = state.userDialogMode === "edit" ? user : null;
+    const isEdit = state.userDialogMode === "edit";
+    const target = state.userDialogTarget;
+    const isViewerSuper = viewerIsSuper();
+    if (!isEdit) {
+      const limit = userLimitInfo();
+      if (limit.full) {
+        toast(isViewerSuper
+          ? "账号数量已达上限，请先在「系统设置」中调高账号总数上限。"
+          : "账号数量已达上限，请联系超级管理员在管理后台“系统设置”中调高上限。", "warn");
+        return;
+      }
+    } else if (!target || !canEditUserAccount(target)) {
+      toast("只有超级管理员可以管理管理员账号。", "warn");
+      return;
+    }
     state.dialogBusy = false;
     const dialog = $("userDialog");
     const form = $("userForm");
@@ -2430,34 +2821,67 @@
     resetPasswordVisibility(form);
     const closeBtn = dialog.querySelector(".modal-close");
     if (closeBtn) closeBtn.disabled = false;
-    const isEdit = state.userDialogMode === "edit";
+    const noun = isEdit ? roleNounOf(target) : "成员";
     $("userDialogEyebrow").textContent = isEdit ? "EDIT MEMBER" : "NEW MEMBER";
-    $("userDialogTitle").textContent = isEdit ? "编辑用户" : "新增用户";
+    $("userDialogTitle").textContent = isEdit
+      ? (target.role === "admin" ? `编辑${isSuper(target) ? "超级管理员" : "管理员"}` : "编辑用户")
+      : "新增用户";
     $("userDialogIcon").replaceChildren(icon(isEdit ? "edit" : "user-plus"));
     $("userUsername").disabled = isEdit;
     $("userPasswordField").hidden = isEdit;
     $("userStatusField").hidden = !isEdit;
     $("userCreateHint").hidden = isEdit;
     $("userSelfNote").hidden = true;
-    $("userRole").disabled = false;
-    $("userStatus").disabled = false;
+    $("userRoleLimitNote").hidden = true;
+    const roleSelect = $("userRole");
+    const statusSelect = $("userStatus");
+    const adminOption = roleSelect.querySelector('option[value="admin"]');
+    roleSelect.disabled = false;
+    statusSelect.disabled = false;
+    if (adminOption) adminOption.disabled = !isViewerSuper;
+    $("userRoleHint").textContent = isViewerSuper
+      ? "管理员可进入管理后台并访问实盘、模型配置与用户管理；超级管理员可管理管理员账号与系统设置。"
+      : "只有超级管理员可以创建或设置管理员账号；你只能创建普通成员。";
+    $("userStatusHint").textContent = isEdit && target && target.role === "admin"
+      ? `停用后该${noun}无法进入管理后台，现有会话会被注销。`
+      : "停用后该成员无法登录，现有会话会被注销。";
     $("userSubmitBtn").textContent = isEdit ? "保存修改" : "创建用户";
     if (isEdit) {
       $("userUsername").value = user.username || "";
       $("userDisplayName").value = user.display_name || "";
-      $("userRole").value = user.role === "admin" ? "admin" : "user";
-      $("userStatus").value = user.status === "disabled" ? "disabled" : "active";
-      if (isSelfUser(user)) {
-        $("userRole").disabled = true;
-        $("userStatus").disabled = true;
+      roleSelect.value = user.role === "admin" ? "admin" : "user";
+      statusSelect.value = user.status === "disabled" ? "disabled" : "active";
+      const self = isSelfUser(user);
+      const superTarget = isSuper(user);
+      const roleAllowed = canChangeUserRole(user);
+      const statusAllowed = canChangeUserStatus(user);
+      roleSelect.disabled = !roleAllowed;
+      statusSelect.disabled = !statusAllowed;
+      if (self) {
         $("userSelfNote").hidden = false;
+        $("userSelfNoteText").textContent = superTarget
+          ? "这是当前登录的超级管理员账号：可以修改显示名称、使用「修改密码」；超级管理员账号受保护，不能停用、降级或删除。"
+          : "这是当前登录的管理员账号：可以修改显示名称、使用「修改密码」；不能修改自己的角色，也不能停用或删除自己。";
+      } else if (superTarget) {
+        $("userRoleLimitNote").hidden = false;
+        $("userRoleLimitNoteText").textContent = "超级管理员账号受保护：不能停用或降级；仅可修改显示名称、重置密码或撤销会话。";
+      } else if (!roleAllowed && user.role === "user") {
+        $("userRoleLimitNote").hidden = false;
+        $("userRoleLimitNoteText").textContent = "只有超级管理员可以调整成员角色；你仍可修改显示名称、重置密码与账号状态。";
       }
     } else {
       $("userUsername").value = "";
       $("userDisplayName").value = "";
       $("userPassword").value = "";
-      $("userRole").value = "user";
-      $("userStatus").value = "active";
+      roleSelect.value = "user";
+      statusSelect.value = "active";
+      if (!isViewerSuper) {
+        roleSelect.disabled = true;
+        $("userRoleLimitNote").hidden = false;
+        $("userRoleLimitNoteText").textContent = "只有超级管理员可以创建管理员账号；普通管理员只能创建普通成员。";
+      }
+      const limit = userLimitInfo();
+      $("userCreateHintText").textContent = `新成员创建后可立即使用用户名与初始密码登录终端；请通过安全渠道告知对方，并建议其登录后修改密码。当前账号数：已使用 ${formatInt(limit.count)} / 上限 ${limit.max !== null ? formatInt(limit.max) : "—"}。`;
     }
     openModal(dialog);
     requestAnimationFrame(() => {
@@ -2483,7 +2907,8 @@
     const passwordEl = $("userPassword");
     const username = usernameEl.value.trim();
     const displayName = displayEl.value.trim().replace(/\s+/g, " ");
-    const role = $("userRole").value === "admin" ? "admin" : "user";
+    const isViewerSuper = viewerIsSuper();
+    const roleValue = $("userRole").value === "admin" ? "admin" : "user";
     const status = $("userStatus").value === "disabled" ? "disabled" : "active";
 
     let ok = true;
@@ -2501,15 +2926,18 @@
     let method = "POST";
     let payload = {};
     if (mode === "create") {
+      // Only super admins can create admins; regular admins always create members (backend enforces too).
+      const role = isViewerSuper ? roleValue : "user";
       payload = { username, password: passwordEl.value, role };
       if (displayName) payload.display_name = displayName;
     } else {
-      const self = isSelfUser(target);
+      const canRole = canChangeUserRole(target);
+      const canStatus = canChangeUserStatus(target);
       payload = {};
       const originalName = String(target.display_name || target.username || "").trim();
       if (displayName !== originalName) payload.display_name = displayName;
-      if (!self && role !== target.role) payload.role = role;
-      if (!self && status !== target.status) payload.status = status;
+      if (canRole && roleValue !== target.role) payload.role = roleValue;
+      if (canStatus && status !== target.status) payload.status = status;
       if (!Object.keys(payload).length) {
         setFormAlert(alertEl, "没有需要保存的修改。", "info");
         return;
@@ -2532,7 +2960,8 @@
         updateAdminChip();
       }
       closeModal(dialog);
-      toast(mode === "create" ? `已创建成员 ${label}` : `已更新成员 ${label} 的资料`, "success");
+      const createdNoun = payload.role === "admin" ? "管理员" : "成员";
+      toast(mode === "create" ? `已创建${createdNoun} ${label}` : `已更新${roleNounOf(target)} ${label} 的资料`, "success");
       await refreshAfterMutation({ usersFallback: res && res.users });
     } catch (error) {
       state.dialogBusy = false;
@@ -2540,8 +2969,20 @@
       if (submitBtn.isConnected) setBtnBusy(submitBtn, false);
       if (handleAuthFailure(error)) return;
       if (mode === "create" && error.status === 409) {
-        setFieldError(usernameEl, error.message || "该用户名已被使用，请换一个。");
-        usernameEl.focus();
+        const message = String(error.message || "");
+        if (/上限|账号数量/.test(message)) {
+          // Account count limit: keep dialog open with the server message and refresh usage.
+          setFormAlert(alertEl, message || "账号数量已达上限。", "error");
+          reloadAll();
+        } else {
+          setFieldError(usernameEl, message || "该用户名已被使用，请换一个。");
+          usernameEl.focus();
+        }
+        return;
+      }
+      if (error.status === 403) {
+        setFormAlert(alertEl, error.message || (mode === "create" ? "只有超级管理员可以创建或设置管理员账号。" : "只有超级管理员可以管理管理员账号。"), "error");
+        if (mode === "edit") reloadAll();
         return;
       }
       setFormAlert(alertEl, error.message || "操作失败，请稍后重试。", "error");
@@ -2557,6 +2998,10 @@
     const self = mode === "self";
     const target = self ? (user || state.user) : user;
     if (!target) return;
+    if (!self && !canResetOtherPassword(target)) {
+      toast("只有超级管理员可以管理管理员账号。", "warn");
+      return;
+    }
     state.resetMode = self ? "self" : "reset";
     state.resetTarget = target;
     state.dialogBusy = false;
@@ -2571,12 +3016,13 @@
     const closeBtn = dialog.querySelector(".modal-close");
     if (closeBtn) closeBtn.disabled = false;
     $("resetDialogEyebrow").textContent = self ? "ACCOUNT SECURITY" : "RESET CREDENTIALS";
-    $("resetDialogTitle").textContent = self ? "修改我的密码" : "重置成员密码";
+    const noun = roleNounOf(target);
+    $("resetDialogTitle").textContent = self ? "修改我的密码" : `重置${noun}密码`;
     $("resetDialogIcon").replaceChildren(icon(self ? "lock" : "key"));
     $("resetFieldCurrent").hidden = !self;
     const targetLabel = self ? `@${target.username || "—"}` : `${displayNameOf(target)}（@${target.username || "—"}）`;
     $("resetTarget").replaceChildren(
-      document.createTextNode(self ? "修改当前登录账号 " : "为成员 "),
+      document.createTextNode(self ? "修改当前登录账号 " : `为${noun} `),
       el("strong", { text: targetLabel }),
       document.createTextNode(self ? " 的登录密码。" : " 设置新的登录密码。"),
     );
@@ -2586,7 +3032,7 @@
     if (noteUse) noteUse.setAttribute("href", self ? "#i-info" : "#i-alert");
     $("resetNoteText").textContent = self
       ? "修改成功后，除当前设备外的其他登录会话会自动退出；当前设备保持登录。"
-      : "重置后，该成员现有的登录会话会被立即注销，需要使用新密码重新登录；请通过安全渠道告知新密码。";
+      : `重置后，该${noun}现有的登录会话会被立即注销，需要使用新密码重新登录；请通过安全渠道告知新密码。`;
     $("resetSubmitBtn").textContent = self ? "确认修改" : "确认重置";
     openModal(dialog);
     requestAnimationFrame(() => {
@@ -2608,6 +3054,10 @@
     const self = state.resetMode === "self";
     const target = state.resetTarget || (self ? state.user : null);
     if (!target) return;
+    if (!self && !canResetOtherPassword(target)) {
+      setFormAlert(alertEl, "只有超级管理员可以管理管理员账号。", "error");
+      return;
+    }
     const currentEl = $("resetCurrentPassword");
     const nextEl = $("resetNewPassword");
     const confirmEl = $("resetConfirmPassword");
@@ -2647,6 +3097,7 @@
         return;
       }
       setFormAlert(alertEl, error.message || "操作失败，请稍后重试。", "error");
+      if (error.status === 403) reloadAll();
     }
   }
 
@@ -2679,13 +3130,18 @@
 
   async function toggleUserStatus(user, btn) {
     if (isSelfUser(user)) return;
+    if (isSuper(user)) { toast("超级管理员账号受保护，不能停用或降级。", "warn"); return; }
+    if (!canToggleAccountStatus(user)) { toast("只有超级管理员可以管理管理员账号。", "warn"); return; }
     const active = user.status === "active";
     const label = displayNameOf(user);
+    const noun = roleNounOf(user);
     if (active) {
       const ok = await openConfirm({
-        title: "停用该成员账号？",
+        title: `停用该${noun}账号？`,
         message: `停用后，${label} 将立即退出所有登录设备，并无法再次登录，直到管理员重新启用。`,
-        extra: "该成员的对话、消息与个人设置会保留，重新启用后可继续使用；此操作不会删除任何数据。",
+        extra: user.role === "admin"
+          ? `该${noun}的管理后台访问将立即失效，其对话、消息与个人设置会保留；重新启用后可继续使用。此操作不会删除任何数据。`
+          : "该成员的对话、消息与个人设置会保留，重新启用后可继续使用；此操作不会删除任何数据。",
         confirmLabel: "停用账号",
         tone: "warning",
         iconName: "ban",
@@ -2707,13 +3163,16 @@
 
   async function confirmDeleteUser(user, btn) {
     if (isSelfUser(user)) return;
+    if (isSuper(user)) { toast("超级管理员账号受保护，不能删除。", "warn"); return; }
+    if (!canDeleteAccount(user)) { toast("只有超级管理员可以管理管理员账号。", "warn"); return; }
     const label = displayNameOf(user);
+    const noun = roleNounOf(user);
     const conv = toFiniteNumber(user.conversation_count);
     const msgs = toFiniteNumber(user.message_count);
     const ok = await openConfirm({
-      title: "永久删除该成员？",
-      message: `将永久删除 ${label}（@${user.username || "—"}）的账号，以及 TA 的全部 AI 对话、消息与个人设置（当前 ${formatInt(conv)} 条对话 / ${formatInt(msgs)} 条消息）。删除后无法恢复。`,
-      extra: "该成员的所有登录会话会立即失效；历史操作日志会保留用于审计。",
+      title: `永久删除该${noun}？`,
+      message: `将永久删除${noun} ${label}（@${user.username || "—"}）的账号，以及 TA 的全部 AI 对话、消息与个人设置（当前 ${formatInt(conv)} 条对话 / ${formatInt(msgs)} 条消息）。删除后无法恢复。`,
+      extra: `该${noun}的所有登录会话会立即失效；历史操作日志会保留用于审计。`,
       confirmLabel: "永久删除",
       tone: "danger",
       iconName: "trash",
@@ -2722,7 +3181,7 @@
     await withActionBusy(btn, async () => {
       try {
         const res = await api(`/api/admin/users/${encodeURIComponent(user.id)}`, { method: "DELETE" });
-        toast(`已永久删除成员 ${label}`, "success");
+        toast(`已永久删除${noun} ${label}`, "success");
         await refreshAfterMutation({ usersFallback: res && res.users });
       } catch (error) {
         if (handleAuthFailure(error)) return;
@@ -2734,16 +3193,18 @@
 
   async function confirmRevokeUserSessions(user, btn) {
     if (isSelfUser(user)) return;
+    if (!canRevokeUserSessions(user)) { toast("只有超级管理员可以管理管理员账号。", "warn"); return; }
     const label = displayNameOf(user);
+    const noun = roleNounOf(user);
     const count = toFiniteNumber(user.active_sessions);
     if (count <= 0) {
-      toast("该成员当前没有在线会话。", "info");
+      toast(`该${noun}当前没有在线会话。`, "info");
       await reloadAll();
       return;
     }
     const ok = await openConfirm({
-      title: "撤销该成员的全部会话？",
-      message: `将立即注销 ${label}（@${user.username || "—"}）在所有设备上的 ${count} 个在线登录会话。该成员需要重新登录后才能继续使用终端${user.role === "admin" ? "与管理后台" : ""}。`,
+      title: `撤销该${noun}的全部会话？`,
+      message: `将立即注销 ${label}（@${user.username || "—"}）在所有设备上的 ${count} 个在线登录会话。该${noun}需要重新登录后才能继续使用终端${user.role === "admin" ? "与管理后台" : ""}。`,
       extra: "此操作不会停用账号，也不会删除任何数据；如需再次登录，使用原密码即可。",
       confirmLabel: "撤销全部会话",
       tone: "warning",
@@ -2782,16 +3243,27 @@
       toast("当前会话请在右上角「退出登录」中退出。", "info");
       return;
     }
+    if (!canRevokeSession(session)) {
+      const own = Boolean(state.user && state.user.id && String(state.user.id) === String(session.user_id));
+      toast(own
+        ? "普通管理员不能在此撤销管理员会话；请到终端「我的 → 登录设备」管理自己的其他设备。"
+        : "只有超级管理员可以管理管理员账号。", "info");
+      return;
+    }
     confirmRevokeSession(session, btn);
   }
 
   async function confirmRevokeSession(session, btn) {
+    if (!canRevokeSession(session)) {
+      toast(session.current ? "当前会话请在右上角「退出登录」中退出。" : "只有超级管理员可以管理管理员账号。", "info");
+      return;
+    }
     const device = parseDevice(session.user_agent);
     const display = session.display_name || session.username || "未知成员";
     const ip = String(session.ip || "").trim();
     const ok = await openConfirm({
       title: "撤销此登录会话？",
-      message: `将立即注销 ${display}（@${session.username || "—"}）在「${device.summary}」上的登录会话${ip ? `（IP ${ip}）` : ""}。该成员在其他设备上的会话不受影响。`,
+      message: `将立即注销 ${display}（@${session.username || "—"}）在「${device.summary}」上的登录会话${ip ? `（IP ${ip}）` : ""}。该账号在其他设备上的会话不受影响。`,
       extra: "如果这是你自己的另一台设备，该设备将需要重新登录；当前设备不受影响。",
       confirmLabel: "撤销会话",
       tone: "warning",
@@ -2806,7 +3278,7 @@
       } catch (error) {
         if (handleAuthFailure(error)) return;
         toast(error.message || "撤销会话失败，请稍后重试。", "error");
-        if (error.status === 400 || error.status === 404) await reloadAll();
+        if (error.status === 400 || error.status === 403 || error.status === 404) await reloadAll();
       }
     });
   }
@@ -2849,6 +3321,118 @@
     const ok = await copyText(text);
     toast(ok ? (copyBtn.dataset.copyToast || "地址已复制") : "复制失败，请手动选择地址复制。", ok ? "success" : "error");
   }
+
+  // =========================================================================
+  // Cross-tab session sync + focus validation
+  // =========================================================================
+  function sameUserSemantic(a, b) {
+    if (!a || !b) return false;
+    return USER_SYNC_KEYS.every((key) => {
+      if (key === "is_super") return isSuper(a) === isSuper(b);
+      return String(a[key] ?? "") === String(b[key] ?? "");
+    });
+  }
+
+  /** Another same-origin tab wrote/cleared one of the shared storage keys. */
+  function onStorageSync(event) {
+    try {
+      if (event.storageArea && window.localStorage && event.storageArea !== window.localStorage) return;
+      const key = event.key;
+      const watched = [LS.session, LS.user, LS.base, LS.access];
+      if (key !== null && !watched.includes(key)) return;
+      // A pure user-metadata rewrite (e.g. last_login_at) with the same identity/permissions needs no reload.
+      if (key === LS.user && event.newValue) {
+        try {
+          const incoming = JSON.parse(event.newValue);
+          if (incoming && state.user && sameUserSemantic(state.user, incoming)) {
+            state.user = { ...state.user, ...incoming };
+            return;
+          }
+        } catch (_) { /* corrupt value -> reload */ }
+      }
+      // Loop guard: two tabs converging on the same server state should settle within one reload.
+      if (Date.now() - state.lastStorageReloadAt < 1500) return;
+      state.lastStorageReloadAt = Date.now();
+      window.location.reload();
+    } catch (_) { /* storage unavailable; focus validation still covers session loss */ }
+  }
+
+  /** Validate the session when the tab regains focus/visibility; never polls. */
+  async function syncSessionOnFocus(force = false) {
+    if (state.view !== "app" || !state.sessionToken || state.loggingOut) return;
+    if (document.visibilityState === "hidden" && !force) return;
+    if (state.focusSyncInFlight) return;
+    const now = Date.now();
+    if (!force && now - state.lastFocusSyncAt < 1200) return;
+    state.lastFocusSyncAt = now;
+    state.focusSyncInFlight = true;
+    const tokenAtStart = state.sessionToken;
+    try {
+      const me = await api("/api/auth/me");
+      if (state.view !== "app" || state.sessionToken !== tokenAtStart) return;
+      const fresh = me && me.user;
+      if (!fresh || typeof fresh !== "object") return;
+      const prev = state.user || {};
+      if (prev.id && fresh.id && String(prev.id) !== String(fresh.id)) {
+        // Session token now resolves to another account (switched elsewhere): rebootstrap cleanly.
+        window.location.reload();
+        return;
+      }
+      if (fresh.role !== "admin") {
+        state.user = { ...prev, ...fresh };
+        persistSession();
+        closeAllDialogs();
+        resetDashboardState();
+        state.authMode = "no-access";
+        state.authError = "";
+        state.authErrorHint = "";
+        state.openServer = false;
+        state.authNotice = "账号权限已变更：当前账号不再是管理员。";
+        showAuthView();
+        return;
+      }
+      const semanticChanged = !sameUserSemantic(prev, fresh);
+      state.user = { ...prev, ...fresh };
+      persistSession();
+      if (semanticChanged) {
+        updateAdminChip();
+        await reloadAll();
+      }
+    } catch (error) {
+      if (state.view !== "app") return;
+      if (error && error.status === 401) {
+        handleAuthFailure(error);
+        return;
+      }
+      // Transient network failures must not log the user out.
+    } finally {
+      state.focusSyncInFlight = false;
+    }
+  }
+
+  function scheduleSessionSync() {
+    if (state.view !== "app" || !state.sessionToken || state.loggingOut) return;
+    if (document.visibilityState === "hidden") return;
+    if (state.focusSyncInFlight) return;
+    if (Date.now() - state.lastFocusSyncAt < 1200) return;
+    syncSessionOnFocus();
+  }
+
+  // Android hardware back: close topmost dialog, otherwise return to the terminal (same-origin).
+  // Native MainActivity reads the synchronous return value ('handled' | 'exit').
+  window.__handleAndroidBack = function handleAndroidBack() {
+    try {
+      const openDialogs = Array.from(document.querySelectorAll("dialog[open]"));
+      if (openDialogs.length) {
+        closeModal(openDialogs[openDialogs.length - 1]);
+        return "handled";
+      }
+      window.location.href = getBackHref();
+      return "handled";
+    } catch (_) {
+      return "exit";
+    }
+  };
 
   // =========================================================================
   // Dialog behavior & static event wiring
@@ -2911,7 +3495,18 @@
       if (retry) manualRefresh(retry);
     });
 
-    on($("allowRegistrationToggle"), "change", onRegistrationToggleChange);
+    on($("allowRegistrationToggle"), "change", onSettingsChanged);
+    ["maxUsersInput", "maxSessionsInput"].forEach((id) => {
+      const input = $(id);
+      on(input, "input", onSettingsChanged);
+      on(input, "keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          const saveBtn = $("saveSettingsBtn");
+          if (saveBtn && !saveBtn.disabled && !state.settingsSaving) saveSettings();
+        }
+      });
+    });
     on($("saveSettingsBtn"), "click", saveSettings);
 
     on($("authPanel"), "click", onAuthPanelClick);
@@ -2965,6 +3560,16 @@
 
     window.addEventListener("scroll", scheduleNavSpy, { passive: true });
     window.addEventListener("resize", () => { measureHeader(); scheduleNavSpy(); }, { passive: true });
+
+    // Cross-tab sync (shared localStorage keys) and focus/visibility revalidation.
+    window.addEventListener("storage", onStorageSync);
+    window.addEventListener("focus", scheduleSessionSync);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") scheduleSessionSync();
+    });
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) scheduleSessionSync();
+    });
     if (typeof ResizeObserver !== "undefined") {
       const header = $("appHeader");
       if (header) {

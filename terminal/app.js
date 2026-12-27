@@ -66,6 +66,17 @@
     sessionRevoking: false,
     passwordSaving: false,
     loggingOut: false,
+    sessionRevalidating: false,
+    lastRevalidateAt: 0,
+    authRevalidatePending: false,
+    authRevalidateTimer: null,
+    kline: null,
+    klineExpanded: false,
+    klineHome: null,
+    klineRO: null,
+    klineRaf: 0,
+    paperListOnly: false,
+    detailReqSeq: 0,
     resizeTimer: null,
   };
 
@@ -84,7 +95,13 @@
   let AUTH_BOOTING = true;
   let AUTH_PENDING = false;
   let lastExpiryNoticeAt = 0;
+  let AUTH_LIMITS = { max_users: 0, max_sessions_per_user: 0 };
+  let AUTH_ACTIVE_SESSIONS = null;
   const isAdmin = () => CURRENT_USER?.role === "admin";
+  const isSuper = () => CURRENT_USER?.role === "admin" && Boolean(CURRENT_USER?.is_super);
+  const KLINE_MIN_BARS = 20;
+  const KLINE_DEFAULT_BARS = 250;
+  const KLINE_RANGES = { "3m": 60, "6m": 120, "1y": 250, "all": Infinity };
   const isNativeShell = () => Boolean(window.Capacitor?.isNativePlatform?.()) || location.protocol === "capacitor:" || (location.hostname === "localhost" && !location.port);
   function normalizeServerUrl(raw) {
     let v = String(raw || "").trim();
@@ -748,6 +765,7 @@
       toast(`AI 生成失败：${error.message}`, "error", 6500);
     } finally {
       S.aiBusy = false;
+      if (S.authRevalidatePending) revalidateSession("after-stream");
       renderAI();
     }
   }
@@ -829,7 +847,14 @@
       }
     } finally {
       S.aiStreaming = false; S.aiStreamText = ""; S.aiStreamController = null;
-      try { await loadConversations(); } catch (_) { /* ignore */ }
+      const revalidatingAfterStream = Boolean(S.authRevalidatePending);
+      if (revalidatingAfterStream) revalidateSession("after-stream");
+      // If a session revalidation is pending (focus during streaming), skip the post-chat conversation
+      // refresh: an expired session will be handled by revalidateSession() and show the login gate without
+      // an extra 401 warning behind it. A valid session reloads its conversations on the next AI view open.
+      if (!revalidatingAfterStream && SESSION_TOKEN && !($("authGate") && !$("authGate").hidden)) {
+        try { await loadConversations(); } catch (_) { /* ignore */ }
+      }
       renderAI();
       { const a = $("aiFullMarkdown"); if (a) a.scrollTop = a.scrollHeight; }
     }
@@ -928,6 +953,7 @@
   async function setExecMode(mode) {
     if (!isAdmin()) { toast("需要管理员权限：实盘账户与条件单仅管理员可操作。", "error", 4200); return; }
     S.execMode = mode === "accounts" ? "accounts" : "conditional";
+    S.paperListOnly = false;
     try { window.localStorage.setItem("quantdesk_exec_mode", S.execMode); } catch (_) { /* ignore */ }
     renderExecMode();
     if (S.execMode === "conditional") { if (!S.conditional) await loadConditional(S.condSelectedGroup); else renderConditional(); }
@@ -1123,6 +1149,8 @@
     const mainEl = document.querySelector(".account-main");
     $("accountOnboarding").hidden = Boolean(acc);
     if (mainEl) mainEl.classList.toggle("is-empty", !acc);
+    const layoutEl = document.querySelector(".accounts-layout");
+    if (layoutEl) layoutEl.classList.toggle("paper-list-only", Boolean(S.paperListOnly) && S.accounts.length > 0);
     renderBrokerList();
     const rt = S.qmtRuntime || S.brokers?.find((b) => b.id === "qmt_real")?.runtime || {};
     if (!acc) {
@@ -1384,8 +1412,10 @@
     if (!isAdmin()) { toast("需要管理员权限：实盘账户仅管理员可用。", "error", 4200); return; }
     if (!S.accounts.some((a) => a.id === id)) return;
     S.selectedAccountId = id; S.autoFormAccount = null; S.lastAutoResult = null;
+    S.paperListOnly = false;
     try { window.localStorage.setItem("quantdesk_account", id); } catch (_) { /* ignore */ }
     renderAccounts(true);
+    if (window.matchMedia("(max-width: 800px)").matches) { const main = document.querySelector(".account-main"); if (main) main.scrollIntoView({ behavior: "smooth", block: "start" }); }
     await loadAudit();
   }
   function legacyOpenAccountDialog() {
@@ -1552,6 +1582,7 @@
       return;
     }
     if (view === "paper") {
+      S.paperListOnly = false;
       renderExecMode();
       if (S.execMode === "conditional") loadConditional(S.condSelectedGroup).catch((e) => toast(`条件单清单刷新失败：${e.message}`, "error"));
       else loadAccounts(S.selectedAccountId).catch((e) => toast(`账户刷新失败：${e.message}`, "error"));
@@ -1574,92 +1605,455 @@
     }
     return out;
   }
-  function drawKline(canvas, allBars) {
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width < 30 || allBars.length < 3) return;
-    const dpr = window.devicePixelRatio || 1;
-    const W = rect.width, H = rect.height;
-    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-    const ctx = canvas.getContext("2d");
-    ctx.scale(dpr, dpr);
-    const closes = allBars.map((b) => b.close);
-    const ma = { 5: calcMA(closes, 5), 10: calcMA(closes, 10), 20: calcMA(closes, 20), 60: calcMA(closes, 60) };
-    const displayCount = Math.min(120, allBars.length);
-    const start = allBars.length - displayCount;
-    const visible = allBars.slice(start);
-    const left = 5, right = 47, top = 11, bottom = 17, gap = 8, volH = 42;
-    const plotW = W - left - right, priceH = H - top - bottom - gap - volH;
-    const hi = Math.max(...visible.map((b) => b.high)), lo = Math.min(...visible.map((b) => b.low));
-    const pad = (hi - lo) * .09 || 1;
-    const yMax = hi + pad, yMin = lo - pad;
-    const yP = (p) => top + ((yMax - p) / (yMax - yMin)) * priceH;
-    const maxVol = Math.max(...visible.map((b) => b.volume)) || 1;
-    const xOf = (j) => left + ((j + .5) / displayCount) * plotW;
-    const cw = Math.max(2.2, Math.min(7, (plotW / displayCount) * .62));
-    const tooltip = $("klineTooltip");
-    function base(hover = -1) {
-      ctx.clearRect(0, 0, W, H);
-      ctx.font = "9px 'Cascadia Code', Consolas, monospace";
-      ctx.textBaseline = "middle";
-      ctx.lineWidth = 1;
-      for (let g = 0; g <= 4; g++) {
-        const y = top + (g / 4) * priceH;
-        ctx.strokeStyle = "#182638"; ctx.beginPath(); ctx.moveTo(left, y + .5); ctx.lineTo(W - right, y + .5); ctx.stroke();
-        ctx.fillStyle = "#60758f"; ctx.textAlign = "left"; ctx.fillText(fmtNum(yMax - (g / 4) * (yMax - yMin), 2), W - right + 5, y);
-      }
-      // volume grid + bars
-      const volTop = top + priceH + gap;
-      ctx.strokeStyle = "#182638"; ctx.beginPath(); ctx.moveTo(left, volTop - .5); ctx.lineTo(W - right, volTop - .5); ctx.stroke();
-      for (let j = 0; j < displayCount; j++) {
-        const g = start + j, b = allBars[g], up = b.close >= b.open;
-        const x = xOf(j), y1 = yP(b.open), y2 = yP(b.close);
-        ctx.strokeStyle = up ? "#ff5364" : "#16d192"; ctx.fillStyle = up ? "#ff5364" : "#16d192";
-        ctx.beginPath(); ctx.moveTo(x, yP(b.high)); ctx.lineTo(x, yP(b.low)); ctx.stroke();
-        const topY = Math.min(y1, y2), bodyH = Math.max(1, Math.abs(y2 - y1));
-        if (up) { ctx.fillStyle = "rgba(255,83,100,.2)"; ctx.fillRect(x - cw / 2, topY, cw, bodyH); ctx.strokeRect(x - cw / 2, topY, cw, bodyH); }
-        else ctx.fillRect(x - cw / 2, topY, cw, bodyH);
-        const vh = Math.max(1, (b.volume / maxVol) * volH);
-        ctx.globalAlpha = .54; ctx.fillRect(x - cw / 2, volTop + volH - vh, cw, vh); ctx.globalAlpha = 1;
-      }
-      // moving averages
-      for (const [period, color] of [[5, "#f4c15e"], [10, "#4abcfa"], [20, "#b29aff"], [60, "#ff8d78"]]) {
-        ctx.strokeStyle = color; ctx.lineWidth = 1.05; ctx.beginPath(); let started = false;
-        for (let j = 0; j < displayCount; j++) {
-          const val = ma[period][start + j]; if (val === null) continue;
-          const x = xOf(j), y = yP(val); if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
-        }
-        ctx.stroke();
-      }
-      // last price line + tag
-      const last = allBars[allBars.length - 1], lastUp = last.close >= last.open;
-      ctx.strokeStyle = lastUp ? "rgba(255,83,100,.68)" : "rgba(22,209,146,.68)"; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(left, yP(last.close)); ctx.lineTo(W - right, yP(last.close)); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = lastUp ? "#ff5364" : "#16d192"; const tagY = Math.max(top + 8, Math.min(top + priceH - 8, yP(last.close)));
-      ctx.fillRect(W - right + 1, tagY - 7, right - 2, 14); ctx.fillStyle = "#071019"; ctx.textAlign = "left"; ctx.font = "700 9px 'Cascadia Code', Consolas, monospace"; ctx.fillText(fmtNum(last.close, 2), W - right + 4, tagY + .5);
-      // date labels
-      ctx.font = "8.5px 'Cascadia Code', Consolas, monospace"; ctx.fillStyle = "#5e758d"; ctx.textAlign = "center";
-      const tickN = W < 360 ? 3 : 4;
-      for (let t = 0; t < tickN; t++) { const j = Math.round((t / (tickN - 1)) * (displayCount - 1)); ctx.fillText(fmtDateShort(visible[j].date), Math.min(W - right - 16, Math.max(left + 16, xOf(j))), H - 6); }
-      if (hover >= 0) {
-        const hb = allBars[start + hover], hx = xOf(hover), hy = yP(hb.close);
-        ctx.strokeStyle = "rgba(180,210,235,.42)"; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(hx, top); ctx.lineTo(hx, volTop + volH); ctx.moveTo(left, hy); ctx.lineTo(W - right, hy); ctx.stroke(); ctx.setLineDash([]);
-        ctx.fillStyle = "#dcecff"; ctx.strokeStyle = "#0b121d"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(hx, hy, 3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      }
+  // ------------------------- V3.7 interactive K-line -------------------------
+  function defaultKlineRange(n) {
+    if (n <= 60) return "3m";
+    if (n <= 120) return "6m";
+    if (n <= 250) return "all";
+    return "1y";
+  }
+  function createKlineState(bars) {
+    const n = bars.length;
+    const closes = bars.map((b) => Number(b.close));
+    const range = defaultKlineRange(n);
+    const count = range === "all" ? n : Math.min(KLINE_RANGES[range] || KLINE_DEFAULT_BARS, n);
+    return {
+      bars, n, range, count, start: Math.max(0, n - count),
+      ma: { 5: calcMA(closes, 5), 10: calcMA(closes, 10), 20: calcMA(closes, 20), 60: calcMA(closes, 60) },
+      hover: null, layout: null, W: 0, H: 0,
+    };
+  }
+  function clampKlineView(st) {
+    const minC = Math.min(KLINE_MIN_BARS, st.n);
+    st.count = Math.max(minC, Math.min(st.n, st.count));
+    st.start = Math.max(0, Math.min(st.n - st.count, st.start));
+  }
+  function klineRangeKeyFor(st) {
+    if (Math.abs(st.start + st.count - st.n) > 0.01) return "custom";
+    for (const key of ["3m", "6m", "1y", "all"]) {
+      const target = key === "all" ? st.n : Math.min(KLINE_RANGES[key], st.n);
+      if (Math.abs(st.count - target) < 0.5) return key;
     }
-    base(-1);
-    // Mouse crosshair. Re-bind on the newly rendered canvas.
-    canvas.onmousemove = (ev) => {
-      const cr = canvas.getBoundingClientRect(); const x = ev.clientX - cr.left;
-      const j = Math.round(((x - left) / plotW) * displayCount - .5);
-      if (j < 0 || j >= displayCount) { if (tooltip) tooltip.hidden = true; base(-1); return; }
-      base(j);
-      if (tooltip) {
-        const b = allBars[start + j], prev = allBars[start + j - 1] || b; const ch = prev.close ? (b.close / prev.close - 1) * 100 : 0;
-        tooltip.hidden = false;
-        tooltip.innerHTML = `${esc(b.date)}<br>开 ${fmtNum(b.open, 2)}　高 ${fmtNum(b.high, 2)}<br>低 ${fmtNum(b.low, 2)}　收 <span class="${pctClass(ch)}">${fmtNum(b.close, 2)} ${fmtSignedPct(ch, 2)}</span>`;
-        tooltip.style.left = `${Math.max(6, Math.min(W - 150, x + 12))}px`; tooltip.style.top = `${Math.max(4, Math.min(priceH - 64, ev.clientY - cr.top - 55))}px`;
+    return "custom";
+  }
+  function hideKlineTooltip() { const tip = $("klineTooltip"); if (tip) tip.hidden = true; }
+  function scheduleKlineRedraw() {
+    if (S.klineRaf) return;
+    S.klineRaf = window.requestAnimationFrame(() => {
+      S.klineRaf = 0;
+      const cv = $("klineCanvas");
+      if (!cv || !S.kline) return;
+      drawKline(cv, S.kline.bars);
+    });
+  }
+  function resetKlineZoom() {
+    const st = S.kline; if (!st) return;
+    const count = Math.max(Math.min(KLINE_MIN_BARS, st.n), Math.min(KLINE_DEFAULT_BARS, st.n));
+    st.count = count; st.start = Math.max(0, st.n - count); st.hover = null;
+    st.range = klineRangeKeyFor(st);
+    hideKlineTooltip(); scheduleKlineRedraw();
+  }
+  function applyKlineZoom(anchorIndex, anchorFrac, newCount) {
+    const st = S.kline; if (!st) return;
+    const minC = Math.min(KLINE_MIN_BARS, st.n);
+    newCount = Math.max(minC, Math.min(st.n, newCount));
+    if (newCount >= st.n - 0.001) { st.count = st.n; st.start = 0; }
+    else {
+      st.count = newCount;
+      st.start = Math.max(0, Math.min(st.n - newCount, anchorIndex - anchorFrac * newCount));
+    }
+    st.hover = null; st.range = klineRangeKeyFor(st);
+    hideKlineTooltip(); scheduleKlineRedraw();
+  }
+  function setKlineRange(key) {
+    const st = S.kline; if (!st) return;
+    const target = key === "all" ? st.n : (KLINE_RANGES[key] || KLINE_DEFAULT_BARS);
+    const count = Math.max(Math.min(KLINE_MIN_BARS, st.n), Math.min(st.n, target));
+    st.count = count; st.start = Math.max(0, st.n - count); st.hover = null;
+    st.range = klineRangeKeyFor(st);
+    hideKlineTooltip(); scheduleKlineRedraw();
+  }
+  function barIndexAt(st, x) {
+    const layout = st && st.layout; if (!layout) return -1;
+    const f = (x - layout.left) / layout.plotW;
+    if (f < 0 || f > 1) return -1;
+    return Math.max(0, Math.min(st.n - 1, Math.floor(st.start + f * st.count)));
+  }
+  function syncKlineUi() {
+    const st = S.kline; if (!st) return;
+    const bars = st.bars, n = st.n;
+    const total = $("klineRangeInfo");
+    if (total) total.textContent = `数据 ${bars[0].date} ~ ${bars[n - 1].date} · ${n} 个交易日`;
+    const i0 = Math.max(0, Math.floor(st.start)), i1 = Math.min(n - 1, Math.ceil(st.start + st.count - 1));
+    const view = $("klineViewInfo");
+    if (view) view.textContent = `当前显示 ${bars[i0].date} ~ ${bars[i1].date} · ${i1 - i0 + 1} 根`;
+    $$("[data-kline-range]").forEach((b) => {
+      const on = b.dataset.klineRange === st.range;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    const exp = $("klineExpandBtn");
+    if (exp) {
+      exp.classList.toggle("is-expanded", S.klineExpanded);
+      exp.setAttribute("aria-expanded", S.klineExpanded ? "true" : "false");
+      exp.setAttribute("aria-label", S.klineExpanded ? "退出全屏K线" : "全屏查看K线");
+      exp.title = S.klineExpanded ? "退出全屏" : "全屏/放大图表";
+      const icon = S.klineExpanded
+        ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 4.5v5h-5M14.5 4.5v5h5M9.5 19.5v-5h-5M14.5 19.5v-5h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+        : `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      exp.innerHTML = `${icon}<span>${S.klineExpanded ? "退出全屏" : "全屏"}</span>`;
+    }
+  }
+  function expandKlineChart() {
+    if (S.klineExpanded) return;
+    const card = $("klineCard"), overlay = $("klineOverlay");
+    if (!card || !overlay || !card.parentNode) return;
+    S.klineHome = { parent: card.parentNode, next: card.nextSibling };
+    overlay.appendChild(card);
+    overlay.hidden = false; overlay.setAttribute("aria-hidden", "false");
+    document.body.classList.add("kline-expanded-open");
+    S.klineExpanded = true;
+    const st = S.kline; if (st) { st.hover = null; st.W = 0; st.H = 0; }
+    hideKlineTooltip(); syncKlineUi();
+    window.requestAnimationFrame(() => {
+      const cv = $("klineCanvas");
+      if (cv && S.kline) drawKline(cv, S.kline.bars);
+      const btn = $("klineExpandBtn"); if (btn) { try { btn.focus({ preventScroll: true }); } catch (_) { /* ignore */ } }
+    });
+  }
+  function collapseKlineExpand(options = {}) {
+    if (!S.klineExpanded) return false;
+    const card = $("klineCard"), overlay = $("klineOverlay"), home = S.klineHome;
+    if (card && home && home.parent) {
+      if (home.next && home.next.parentNode === home.parent) home.parent.insertBefore(card, home.next);
+      else home.parent.appendChild(card);
+    }
+    if (overlay) { overlay.hidden = true; overlay.setAttribute("aria-hidden", "true"); }
+    document.body.classList.remove("kline-expanded-open");
+    S.klineExpanded = false; S.klineHome = null;
+    const st = S.kline; if (st) { st.hover = null; st.W = 0; st.H = 0; }
+    hideKlineTooltip(); syncKlineUi();
+    if (!options.silent) {
+      window.requestAnimationFrame(() => {
+        const cv = $("klineCanvas"); if (cv && S.kline) drawKline(cv, S.kline.bars);
+        const btn = $("klineExpandBtn"); if (btn) { try { btn.focus({ preventScroll: true }); } catch (_) { /* ignore */ } }
+      });
+    }
+    return true;
+  }
+  function toggleKlineExpand() { if (S.klineExpanded) collapseKlineExpand(); else expandKlineChart(); }
+  function resetKlineChart() {
+    if (S.klineRO) { try { S.klineRO.disconnect(); } catch (_) { /* ignore */ } S.klineRO = null; }
+    if (S.klineRaf) { try { window.cancelAnimationFrame(S.klineRaf); } catch (_) { /* ignore */ } S.klineRaf = 0; }
+    if (S.klineExpanded) collapseKlineExpand({ silent: true });
+    S.kline = null;
+    hideKlineTooltip();
+  }
+  function observeKlineSize(canvas) {
+    if (S.klineRO) { try { S.klineRO.disconnect(); } catch (_) { /* ignore */ } S.klineRO = null; }
+    if (typeof ResizeObserver === "undefined") return;
+    const wrap = canvas?.parentElement; if (!wrap) return;
+    S.klineRO = new ResizeObserver(() => { if (S.kline && S.detail && $("klineCanvas")) scheduleKlineRedraw(); });
+    S.klineRO.observe(wrap);
+  }
+  function bindKlineInteractions(canvas) {
+    if (!canvas || canvas.__klineBound) return;
+    canvas.__klineBound = true;
+    const pointers = new Map();
+    let gesture = null;
+    let longTimer = null;
+    let downInfo = null;
+    const getPos = (ev) => { const r = canvas.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; };
+    const clearLong = () => { if (longTimer) { window.clearTimeout(longTimer); longTimer = null; } };
+    const endDragClass = () => { canvas.parentElement?.classList.remove("dragging"); };
+    const showAt = (st, x, y, touch) => {
+      if (!st.layout) return;
+      if (x < st.layout.left || x > st.layout.left + st.layout.plotW) return;
+      const idx = barIndexAt(st, x);
+      if (idx < 0) return;
+      st.hover = { index: idx, px: x, py: y, touch: Boolean(touch) };
+      scheduleKlineRedraw();
+    };
+    canvas.addEventListener("pointerdown", (ev) => {
+      const st = S.kline; if (!st) return;
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      const p = getPos(ev);
+      pointers.set(ev.pointerId, { x: p.x, y: p.y, clientX: ev.clientX, clientY: ev.clientY });
+      try { canvas.setPointerCapture(ev.pointerId); } catch (_) { /* ignore */ }
+      if (pointers.size === 1) {
+        downInfo = { pointerType: ev.pointerType, x: ev.clientX, y: ev.clientY, moved: false, longFired: false };
+        if (ev.pointerType !== "mouse") {
+          clearLong();
+          longTimer = window.setTimeout(() => {
+            longTimer = null;
+            if (!downInfo || downInfo.moved || pointers.size !== 1) return;
+            const cur = Array.from(pointers.values())[0]; if (!cur) return;
+            downInfo.longFired = true;
+            showAt(S.kline, cur.x, cur.y, true);
+          }, 420);
+        }
+      } else if (pointers.size === 2) {
+        clearLong(); downInfo = null;
+        if (st.layout) { st.hover = null; hideKlineTooltip(); }
+        endDragClass();
+        const pts = Array.from(pointers.values());
+        const mid = { x: (pts[0].x + pts[1].x) / 2 };
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+        const layout = st.layout;
+        const f = layout ? Math.max(0, Math.min(1, (mid.x - layout.left) / layout.plotW)) : 0.5;
+        gesture = { type: "pinch", startDist: dist, startCount: st.count, anchorIndex: st.start + f * st.count };
+        scheduleKlineRedraw();
+      }
+    });
+    canvas.addEventListener("pointermove", (ev) => {
+      const st = S.kline; if (!st) return;
+      const p = getPos(ev);
+      const ptr = pointers.get(ev.pointerId);
+      if (ptr) { ptr.x = p.x; ptr.y = p.y; ptr.clientX = ev.clientX; ptr.clientY = ev.clientY; }
+      if (pointers.size >= 2 && gesture?.type === "pinch") {
+        ev.preventDefault();
+        const layout = st.layout; if (!layout) return;
+        const pts = Array.from(pointers.values());
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const f = Math.max(0, Math.min(1, (midX - layout.left) / layout.plotW));
+        const minC = Math.min(KLINE_MIN_BARS, st.n);
+        const newCount = Math.max(minC, Math.min(st.n, gesture.startCount * (gesture.startDist / dist)));
+        st.count = newCount;
+        st.start = Math.max(0, Math.min(st.n - newCount, gesture.anchorIndex - f * newCount));
+        st.range = klineRangeKeyFor(st);
+        st.hover = null;
+        scheduleKlineRedraw();
+        return;
+      }
+      if (ptr && pointers.size === 1) {
+        const dx = ev.clientX - (downInfo?.x ?? ev.clientX), dy = ev.clientY - (downInfo?.y ?? ev.clientY);
+        if (downInfo && !downInfo.moved && Math.hypot(dx, dy) > 7) {
+          clearLong();
+          downInfo.moved = true;
+          if (downInfo.pointerType === "mouse" || Math.abs(dx) >= Math.abs(dy)) {
+            gesture = { type: "pan", lastX: p.x };
+            st.hover = null; hideKlineTooltip();
+            canvas.parentElement?.classList.add("dragging");
+          } else {
+            gesture = { type: "scroll" };
+          }
+        }
+        if (gesture?.type === "pan") {
+          if (ev.pointerType !== "mouse") ev.preventDefault();
+          const layout = st.layout; if (!layout) return;
+          const dxPix = p.x - gesture.lastX; gesture.lastX = p.x;
+          st.start = Math.max(0, Math.min(st.n - st.count, st.start - (dxPix / layout.plotW) * st.count));
+          st.range = klineRangeKeyFor(st);
+          scheduleKlineRedraw();
+          return;
+        }
+        if (gesture?.type === "scroll") return;
+      }
+      if (ev.pointerType === "mouse" && !pointers.size) {
+        const layout = st.layout; if (!layout) return;
+        if (p.x < layout.left || p.x > layout.left + layout.plotW || p.y < layout.top || p.y > layout.plotBottom) {
+          if (st.hover) { st.hover = null; scheduleKlineRedraw(); }
+          return;
+        }
+        const idx = barIndexAt(st, p.x); if (idx < 0) return;
+        const prev = st.hover;
+        if (prev && prev.index === idx && Math.abs((prev.px ?? -1) - p.x) < 12) { prev.py = p.y; return; }
+        st.hover = { index: idx, px: p.x, py: p.y, touch: false };
+        scheduleKlineRedraw();
+      }
+    });
+    const finishPointer = (ev, cancelled = false) => {
+      const st = S.kline; if (!st) return;
+      pointers.delete(ev.pointerId);
+      clearLong();
+      if (gesture?.type === "pinch") {
+        if (pointers.size < 2) { gesture = null; if (downInfo) downInfo.moved = true; }
+        return;
+      }
+      if (gesture?.type === "pan") {
+        if (pointers.size === 0) { gesture = null; endDragClass(); downInfo = null; }
+        else if (pointers.size === 1) { const rest = Array.from(pointers.values())[0]; gesture = { type: "pan", lastX: rest.x }; }
+        return;
+      }
+      if (pointers.size === 0) {
+        const wasScroll = gesture?.type === "scroll";
+        gesture = null; endDragClass();
+        if (downInfo && !cancelled && !wasScroll) {
+          const p = getPos(ev);
+          const moved = Math.hypot(ev.clientX - downInfo.x, ev.clientY - downInfo.y);
+          if (!downInfo.moved && moved <= 8) showAt(st, p.x, p.y, downInfo.pointerType !== "mouse");
+        }
+        downInfo = null;
       }
     };
-    canvas.onmouseleave = () => { if (tooltip) tooltip.hidden = true; base(-1); };
+    canvas.addEventListener("pointerup", (ev) => finishPointer(ev, false));
+    canvas.addEventListener("pointercancel", (ev) => {
+      pointers.delete(ev.pointerId); clearLong();
+      if (pointers.size === 0) {
+        const st = S.kline; if (st) { st.hover = null; hideKlineTooltip(); scheduleKlineRedraw(); }
+        gesture = null; downInfo = null; endDragClass();
+      }
+    });
+    canvas.addEventListener("pointerleave", (ev) => {
+      if (ev.pointerType !== "mouse") return;
+      const st = S.kline; if (!st || pointers.size) return;
+      if (st.hover) { st.hover = null; scheduleKlineRedraw(); }
+    });
+    canvas.addEventListener("wheel", (ev) => {
+      const st = S.kline; if (!st || !st.layout) return;
+      ev.preventDefault();
+      const r = canvas.getBoundingClientRect(); const x = ev.clientX - r.left;
+      const layout = st.layout;
+      const f = Math.max(0, Math.min(1, (x - layout.left) / layout.plotW));
+      const anchor = st.start + f * st.count;
+      const delta = ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaY;
+      const factor = Math.max(0.5, Math.min(2, Math.exp(delta * 0.0016)));
+      applyKlineZoom(anchor, f, st.count * factor);
+    }, { passive: false });
+    canvas.addEventListener("contextmenu", (ev) => ev.preventDefault());
+    canvas.addEventListener("dblclick", () => { resetKlineZoom(); });
+  }
+  function drawKline(canvas, allBars) {
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(4, window.devicePixelRatio || 1);
+    if (rect.width < 40 || rect.height < 60 || !Array.isArray(allBars) || allBars.length < 3) {
+      const w = Math.max(1, Math.round(rect.width || 1)), h = Math.max(1, Math.round(rect.height || 1));
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+      const c = canvas.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+      c.fillStyle = "#6f8aa3"; c.font = "11px 'Microsoft YaHei UI', 'PingFang SC', sans-serif"; c.textAlign = "center"; c.textBaseline = "middle";
+      c.fillText(allBars && allBars.length ? "K线数据不足，暂无法绘图" : "暂无K线数据", w / 2, h / 2);
+      hideKlineTooltip();
+      const info = $("klineRangeInfo"); if (info) info.textContent = "K线数据不足";
+      return;
+    }
+    if (!S.kline || S.kline.bars !== allBars) {
+      if (S.klineRO) { try { S.klineRO.disconnect(); } catch (_) { /* ignore */ } S.klineRO = null; }
+      S.kline = createKlineState(allBars);
+      observeKlineSize(canvas);
+    }
+    bindKlineInteractions(canvas);
+    const st = S.kline;
+    const W = Math.round(rect.width), H = Math.round(rect.height);
+    if (st.W !== W || st.H !== H) { st.W = W; st.H = H; st.hover = null; hideKlineTooltip(); }
+    clampKlineView(st);
+    const bw = Math.round(W * dpr), bh = Math.round(H * dpr);
+    if (canvas.width !== bw || canvas.height !== bh) { canvas.width = bw; canvas.height = bh; }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const narrow = W < 420;
+    const left = 6, right = narrow ? 50 : 56, top = 12, bottom = 20, gap = 8, volH = 44;
+    const plotW = Math.max(20, W - left - right);
+    const priceH = Math.max(40, H - top - bottom - gap - volH);
+    const volTop = top + priceH + gap;
+    const plotBottom = volTop + volH;
+    const start = st.start, count = st.count, n = st.n;
+    const i0 = Math.max(0, Math.floor(start)), i1 = Math.min(n - 1, Math.ceil(start + count - 1));
+    const xOf = (i) => left + ((i + 0.5 - start) / count) * plotW;
+    const step = plotW / count;
+    const cw = Math.max(1, Math.min(9, step * 0.68));
+    let hi = -Infinity, lo = Infinity, maxVol = 0;
+    for (let i = i0; i <= i1; i++) {
+      const b = st.bars[i]; if (b.high > hi) hi = b.high; if (b.low < lo) lo = b.low; if ((b.volume || 0) > maxVol) maxVol = b.volume || 0;
+    }
+    if (!Number.isFinite(hi) || !Number.isFinite(lo)) { hideKlineTooltip(); return; }
+    const last = st.bars[n - 1];
+    const lastVisible = i1 >= n - 1 && last && last.close != null;
+    if (lastVisible) { if (last.close > hi) hi = last.close; if (last.close < lo) lo = last.close; }
+    const pad = (hi - lo) * 0.08 || Math.max(0.01, Math.abs(hi) * 0.01);
+    const yMax = hi + pad, yMin = lo - pad;
+    const yP = (p) => top + ((yMax - p) / (yMax - yMin)) * priceH;
+    st.layout = { left, right, top, priceH, plotW, volTop, volH, W, H, plotBottom, xOf, yP, step };
+
+    ctx.lineWidth = 1; ctx.textBaseline = "middle";
+    ctx.font = "10px 'Cascadia Code', Consolas, monospace";
+    for (let g = 0; g <= 4; g++) {
+      const y = Math.round(top + (g / 4) * priceH) + .5;
+      ctx.strokeStyle = "#182638"; ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(W - right, y); ctx.stroke();
+      ctx.fillStyle = "#7089a2"; ctx.textAlign = "left"; ctx.fillText(fmtNum(yMax - (g / 4) * (yMax - yMin), 2), W - right + 5, y);
+    }
+    ctx.strokeStyle = "#182638"; ctx.beginPath(); ctx.moveTo(left, Math.round(volTop) + .5); ctx.lineTo(W - right, Math.round(volTop) + .5); ctx.stroke();
+    ctx.fillStyle = "#607c96"; ctx.textAlign = "left"; ctx.fillText("成交量", W - right + 5, volTop + 11);
+
+    ctx.save(); ctx.beginPath(); ctx.rect(left, top, plotW, plotBottom - top); ctx.clip();
+    for (let i = i0; i <= i1; i++) {
+      const b = st.bars[i]; if (b.close == null || b.open == null) continue;
+      const up = b.close >= b.open, x = Math.round(xOf(i)) + .5;
+      ctx.strokeStyle = up ? "#ff5364" : "#16d192"; ctx.fillStyle = up ? "#ff5364" : "#16d192"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, yP(b.high)); ctx.lineTo(x, yP(b.low)); ctx.stroke();
+      const topY = Math.min(yP(b.open), yP(b.close)), bodyH = Math.max(1, Math.abs(yP(b.close) - yP(b.open)));
+      const bx = Math.round(xOf(i) - cw / 2);
+      if (up) { ctx.fillStyle = "rgba(255,83,100,.2)"; ctx.fillRect(bx, topY, cw, bodyH); ctx.strokeStyle = "#ff5364"; ctx.strokeRect(bx + .5, topY + .5, Math.max(1, cw - 1), Math.max(1, bodyH - 1)); }
+      else ctx.fillRect(bx, topY, cw, bodyH);
+      const vh = Math.max(1, ((b.volume || 0) / (maxVol || 1)) * volH);
+      ctx.globalAlpha = .5; ctx.fillStyle = up ? "#ff5364" : "#16d192"; ctx.fillRect(bx, volTop + volH - vh, cw, vh); ctx.globalAlpha = 1;
+    }
+    for (const [period, color] of [[5, "#f4c15e"], [10, "#4abcfa"], [20, "#b29aff"], [60, "#ff8d78"]]) {
+      const ma = st.ma[period]; if (!ma) continue;
+      ctx.strokeStyle = color; ctx.lineWidth = 1.2; ctx.beginPath(); let started = false;
+      for (let i = i0; i <= i1; i++) {
+        const val = ma[i]; if (val == null || !Number.isFinite(val)) continue;
+        const x = xOf(i), y = yP(val); if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    if (lastVisible) {
+      const lastUp = last.close >= last.open;
+      ctx.strokeStyle = lastUp ? "rgba(255,83,100,.72)" : "rgba(22,209,146,.72)"; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(left, yP(last.close)); ctx.lineTo(W - right, yP(last.close)); ctx.stroke(); ctx.setLineDash([]);
+    }
+    const hover = st.hover;
+    const hoverBar = hover && hover.index >= i0 && hover.index <= i1 ? st.bars[hover.index] : null;
+    if (hoverBar && hoverBar.close != null) {
+      const hx = xOf(hover.index), hy = yP(hoverBar.close);
+      ctx.strokeStyle = "rgba(190,216,238,.5)"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(hx, top); ctx.lineTo(hx, plotBottom); ctx.moveTo(left, hy); ctx.lineTo(W - right, hy); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = "#e3f0ff"; ctx.strokeStyle = "#0b121d"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(hx, hy, 3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.restore();
+
+    // right-gutter price tags (drawn outside the plot clip so they are never cut off)
+    ctx.font = "700 10px 'Cascadia Code', Consolas, monospace"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    if (lastVisible) {
+      const lastUp = last.close >= last.open;
+      const tagY = Math.max(top + 9, Math.min(top + priceH - 9, yP(last.close)));
+      ctx.fillStyle = lastUp ? "#ff5364" : "#16d192"; ctx.fillRect(W - right + 2, tagY - 8, right - 4, 16);
+      ctx.fillStyle = "#071019"; ctx.fillText(fmtNum(last.close, 2), W - right + 6, tagY + .5);
+    }
+    if (hoverBar && hoverBar.close != null) {
+      const tagY = Math.max(top + 9, Math.min(top + priceH - 9, yP(hoverBar.close)));
+      ctx.fillStyle = "#294b6c"; ctx.fillRect(W - right + 2, tagY - 8, right - 4, 16);
+      ctx.fillStyle = "#eef7ff"; ctx.fillText(fmtNum(hoverBar.close, 2), W - right + 6, tagY + .5);
+    }
+    // date labels
+    ctx.font = "10px 'Cascadia Code', Consolas, monospace"; ctx.fillStyle = "#718ba5"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const spanDays = (Date.parse(st.bars[i1].date) - Date.parse(st.bars[i0].date)) / 86400000;
+    const dateFmt = (d) => (spanDays > 150 ? String(d).slice(0, 7) : String(d).slice(5, 10));
+    const tickN = narrow ? 3 : 5;
+    for (let t = 0; t < tickN; t++) {
+      const idx = Math.max(i0, Math.min(i1, Math.round(start + (t / (tickN - 1)) * (count - 1))));
+      const x = Math.max(left + 22, Math.min(W - right - 22, xOf(idx)));
+      ctx.fillText(dateFmt(st.bars[idx].date), x, H - 9);
+    }
+    // crosshair tooltip, clamped inside the chart wrap
+    const tip = $("klineTooltip");
+    if (tip) {
+      if (hover && hover.index >= 0 && hover.index < n && st.bars[hover.index]) {
+        const hb = st.bars[hover.index], prev = st.bars[hover.index - 1] || hb;
+        const ch = prev.close ? (hb.close / prev.close - 1) * 100 : 0;
+        tip.innerHTML = `<b>${esc(hb.date)}</b><br>开 ${fmtNum(hb.open, 2)}　高 ${fmtNum(hb.high, 2)}<br>低 ${fmtNum(hb.low, 2)}　收 <span class="${pctClass(ch)}">${fmtNum(hb.close, 2)} ${fmtSignedPct(ch, 2)}</span>`;
+        tip.hidden = false;
+        const tw = tip.offsetWidth, th = tip.offsetHeight;
+        const px = hover.px != null ? hover.px : xOf(hover.index), py = hover.py != null ? hover.py : top + 20;
+        let tx = px + 14; if (tx + tw > W - 6) tx = px - tw - 14;
+        tx = Math.max(6, Math.min(Math.max(6, W - tw - 6), tx));
+        let ty = py - th - 12; if (ty < 6) ty = py + 16;
+        ty = Math.max(6, Math.min(Math.max(6, H - th - 6), ty));
+        tip.style.left = `${Math.round(tx)}px`; tip.style.top = `${Math.round(ty)}px`;
+      } else tip.hidden = true;
+    }
+    syncKlineUi();
   }
   function drawRadar(canvas, factors) {
     const rect = canvas.getBoundingClientRect();
@@ -2015,15 +2409,38 @@
         </form>
         <p class="sim-hint-detail"><b>不模拟撮合。</b>QMT实盘账户：先同步券商，再提交限价单，成交以券商回报为准、未成交不记持仓；真实人工账本：只生成待办，请到券商官方App真实成交后回账户中心回填。尚未连接真实券商时不会产生任何订单。</p>
       </div>` : `<div class="sim-box"><div class="sim-head"><strong>真实账户下单</strong><span>尚未连接真实券商</span></div><p class="sim-hint-detail">本版本已下线模拟撮合。请先到“账户交易”连接 QMT / miniQMT 官方柜台，或登记真实券商人工确认账本；未连接真实账户前不提供下单入口，也不会伪造持仓或成交。</p></div>`;
-    return `<button class="drawer-close" type="button" data-close-drawer aria-label="关闭详情">×</button>
+    return `<div class="drawer-header">
       <div class="drawer-top">
         <div class="drawer-id"><div class="drawer-overline">${esc(s.name)} · ${esc(s.board)} · ${esc(s.symbol.toUpperCase())}</div><div class="drawer-name-row"><h2>${esc(s.name)}</h2><span class="drawer-company-code">${esc(s.code)}</span><span class="board-pill">${esc(s.board)}</span></div></div>
         <div class="drawer-price-wrap"><span class="drawer-price">${fmtNum(s.price, 2)}</span><span class="drawer-change ${pctClass(s.change_pct)}">${fmtSignedPct(s.change_pct, 2)}</span></div>
+        <button class="drawer-close" type="button" data-close-drawer aria-label="关闭详情" title="关闭详情（Esc）">×</button>
       </div>
       <div class="drawer-status-row">${chipHtml(meta.label, meta.cls)}<span class="drawer-status-note">${statusNote}</span></div>
+      </div>
       ${plan}
       <div class="detail-two-col">
-        <div class="chart-card"><div class="chart-head"><h3>日K线 · 前复权</h3><div class="chart-legend"><span class="ma5-color"><i class="ma5-color" style="background:#f4c15e"></i>MA5</span><span class="ma10-color"><i style="background:#4abcfa"></i>MA10</span><span class="ma20-color"><i style="background:#b29aff"></i>MA20</span><span class="ma60-color"><i style="background:#ff8d78"></i>MA60</span></div></div><div class="kline-wrap"><canvas id="klineCanvas"></canvas><div id="klineTooltip" class="kline-tooltip" hidden></div></div></div>
+        <div class="chart-card kline-card" id="klineCard">
+          <div class="chart-head kline-head">
+            <div class="kline-title-block"><h3>日K线 · 前复权</h3><div id="klineRangeInfo" class="kline-meta">—</div></div>
+            <div class="chart-legend"><span class="ma5-color"><i class="ma5-color" style="background:#f4c15e"></i>MA5</span><span class="ma10-color"><i style="background:#4abcfa"></i>MA10</span><span class="ma20-color"><i style="background:#b29aff"></i>MA20</span><span class="ma60-color"><i style="background:#ff8d78"></i>MA60</span></div>
+          </div>
+          <div class="kline-toolbar">
+            <div class="kline-ranges" role="group" aria-label="K线时间范围">
+              <button type="button" class="kline-chip" data-kline-range="3m" aria-pressed="false" title="近 60 个交易日">3月</button>
+              <button type="button" class="kline-chip" data-kline-range="6m" aria-pressed="false" title="近 120 个交易日">6月</button>
+              <button type="button" class="kline-chip" data-kline-range="1y" aria-pressed="false" title="近 250 个交易日（默认）">1年</button>
+              <button type="button" class="kline-chip" data-kline-range="all" aria-pressed="false" title="全部可用数据（最多 300 个交易日）">全部</button>
+            </div>
+            <div class="kline-actions" role="group" aria-label="K线缩放与全屏">
+              <button type="button" class="kline-btn" data-kline-zoom="out" aria-label="缩小K线" title="缩小">−</button>
+              <button type="button" class="kline-btn" data-kline-zoom="in" aria-label="放大K线" title="放大">＋</button>
+              <button type="button" class="kline-btn" data-kline-zoom="reset" aria-label="重置为近一年" title="重置为近一年">↺</button>
+              <button type="button" class="kline-btn kline-expand-btn" id="klineExpandBtn" aria-label="全屏查看K线" aria-expanded="false" title="全屏/放大图表"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>全屏</span></button>
+            </div>
+          </div>
+          <div class="kline-viewline"><span id="klineViewInfo">—</span><span class="kline-hint">双指缩放 · 拖动平移 · 滚轮缩放 · 点按查看十字光标</span></div>
+          <div class="kline-wrap"><canvas id="klineCanvas" aria-label="日K线图，支持缩放、平移与十字光标"></canvas><div id="klineTooltip" class="kline-tooltip" hidden></div></div>
+        </div>
         <div class="radar-card"><div class="chart-head"><h3>${isFund ? "基金五因子雷达" : "六因子雷达"}</h3><span class="tiny-muted">${isFund ? "0–100 · 基金池截面 · 无估值" : "0–100 · 全市场截面"}</span></div><div class="radar-wrap"><canvas id="radarCanvas"></canvas></div><div class="factor-list">${factorsList}</div></div>
       </div>
       ${metricsHtml(s)}
@@ -2040,29 +2457,50 @@
       ${orderBox}
       <div class="source-foot">行情：${esc(detail.history_source || "腾讯证券公开行情")} · K线：${esc(detail.history_source || "腾讯前复权")} · 个股数据更新 ${esc(fmtDateTime(S.data.meta.fetched_at))} · 最新K线日期 ${esc(t.last_date || "—")}<br>${esc(S.data.app.disclaimer)}</div>`;
   }
+  function drawerLoadingHtml(symbol) {
+    return `<div class="drawer-top">
+        <div class="drawer-id"><div class="drawer-overline">STOCK DOSSIER · LOADING</div><div class="drawer-name-row"><h2>正在加载 ${esc(symbol)}…</h2></div></div>
+        <button class="drawer-close" type="button" data-close-drawer aria-label="关闭详情" title="关闭详情（Esc）">×</button>
+      </div>
+      <div class="drawer-state"><div class="drawer-loading-row" aria-hidden="true"><i></i><i></i><i></i></div><strong>正在加载 K 线、因子和交易计划…</strong><small>读取近一年以上日K（最多 300 个交易日）、订单流、筹码与新闻情绪数据。加载过程中可随时关闭。</small></div>`;
+  }
+  function drawerErrorHtml(symbol, message) {
+    return `<div class="drawer-top">
+        <div class="drawer-id"><div class="drawer-overline">STOCK DOSSIER · UNAVAILABLE</div><div class="drawer-name-row"><h2>${esc(symbol)} · 详情加载失败</h2></div></div>
+        <button class="drawer-close" type="button" data-close-drawer aria-label="关闭详情" title="关闭详情（Esc）">×</button>
+      </div>
+      <div class="drawer-state error"><strong>无法加载该股票的深度数据</strong><small>${esc(message || "请稍后重试")}</small><div class="drawer-state-actions"><button type="button" class="btn btn-outline" data-retry-detail="${esc(symbol)}">重试</button><button type="button" class="btn btn-quiet" data-close-drawer>关闭</button></div></div>`;
+  }
   async function openDetail(symbol) {
     $("searchDropdown").hidden = true;
     S.lastFocus = document.activeElement;
+    resetKlineChart();
+    S.detail = null; S.detailSymbol = symbol;
+    const seq = ++S.detailReqSeq;
     const drawer = $("stockDrawer");
     $("drawerBackdrop").hidden = false;
     drawer.classList.add("open");
     drawer.setAttribute("aria-hidden", "false");
     drawer.scrollTop = 0;
     document.body.classList.add("drawer-open");
-    $("drawerContent").innerHTML = `<button class="drawer-close" type="button" data-close-drawer aria-label="关闭详情">×</button><div style="padding:50px 20px;color:#7c96af;text-align:center">正在加载 K 线、因子和交易计划…</div>`;
+    $("drawerContent").innerHTML = drawerLoadingHtml(symbol);
     try {
       const detail = await api(`/api/stock/${encodeURIComponent(symbol)}`);
+      if (seq !== S.detailReqSeq || !drawer.classList.contains("open")) return;
       S.detail = detail; S.detailSymbol = symbol;
       $("drawerContent").innerHTML = detailHtml(detail);
       window.requestAnimationFrame(() => window.requestAnimationFrame(drawDetailCharts));
     } catch (error) {
-      $("drawerContent").innerHTML = `<button class="drawer-close" type="button" data-close-drawer aria-label="关闭详情">×</button><div style="padding:50px 25px;color:#ff9ba3">无法加载详情：${esc(error.message)}</div>`;
+      if (seq !== S.detailReqSeq || !drawer.classList.contains("open")) return;
+      $("drawerContent").innerHTML = drawerErrorHtml(symbol, error.message);
       toast(`个股详情加载失败：${error.message}`, "error");
     }
   }
   function closeDrawer() {
     const drawer = $("stockDrawer");
     if (!drawer.classList.contains("open")) return;
+    S.detailReqSeq = (S.detailReqSeq || 0) + 1;
+    resetKlineChart();
     drawer.classList.remove("open"); drawer.setAttribute("aria-hidden", "true");
     document.body.classList.remove("drawer-open");
     S.detail = null; S.detailSymbol = null;
@@ -2087,15 +2525,26 @@
 
   // ------------------------- settings & model dialogs -------------------------
   function handleMobileAction(action) {
-    const dlg = $("mobileSettingsDialog"); if (dlg && dlg.open) dlg.close();
+    const dlg = $("mobileSettingsDialog");
+    if (action === "logout") {
+      if (!window.confirm("确定退出当前账号吗？\n\n仅退出当前设备，不会影响其他设备上的登录。")) return;
+      if (dlg && dlg.open) dlg.close();
+      logoutCurrent();
+      return;
+    }
+    if (dlg && dlg.open) dlg.close();
     if (action === "server") { openServerDialog().catch(() => {}); return; }
     if (action === "account") { openAccountDialog(); return; }
     if (action === "admin") { openAdminConsole(); return; }
     if (action === "strategy") { openStrategyDialog(); return; }
     if (action === "llm") { if (!isAdmin()) { toast("仅管理员可配置模型", "info"); return; } openLlmDialog(); return; }
     if (action === "refresh") { refreshAll(); return; }
+    if (action === "tips") {
+      toast("使用提示：底部 7 项导航切换模块；‘我的’管理账号、登录设备、服务器与设置；K 线支持双指/滚轮缩放、拖动平移、全屏与十字光标；Android 返回键会先关闭弹窗、抽屉、K 线全屏与子页面，再退出。", "info", 7200);
+      return;
+    }
     if (action === "about") {
-      toast("量策 QuantDesk V3.6 · 多用户账号与角色权限 · AI策略中枢多对话 · 手机底部7项导航 · 同花顺指标策略回测/影子模拟盘/每日复盘 · SQLite schema v9", "info", 5200);
+      toast("量策 QuantDesk V3.7.0 · 超级管理员与角色权限 · 我的中心 · K线一年数据/缩放/全屏 · 管理后台无缝切换 · Android 返回键 · SQLite schema 10", "info", 5600);
       return;
     }
   }
@@ -2256,6 +2705,12 @@
     S.labSelectedId = id; S.labDetail = null; renderLab();
     const el = $("labStrategyDetail"); if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
     await loadStrategyDetail(id);
+  }
+  function closeLabDetailForBack() {
+    S.labDetail = null; S.labSelectedId = null; S.labDetailBusy = false;
+    if (S.view === "lab" && S.labTab === "strategies") renderLab();
+    const list = $("labStrategyList");
+    if (list) { try { list.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (_) { /* ignore */ } }
   }
   async function loadSimAccount(id, render = true) {
     if (!id) return;
@@ -2599,6 +3054,26 @@
     document.addEventListener("click", async (event) => {
       const nav = event.target.closest("[data-view]");
       if (nav) { switchView(nav.dataset.view); return; }
+      if (event.target.id === "klineOverlay") { collapseKlineExpand(); return; }
+      const klineRangeBtn = event.target.closest("[data-kline-range]");
+      if (klineRangeBtn) { setKlineRange(klineRangeBtn.dataset.klineRange); return; }
+      const klineZoomBtn = event.target.closest("[data-kline-zoom]");
+      if (klineZoomBtn) {
+        const st = S.kline;
+        if (st) {
+          const mode = klineZoomBtn.dataset.klineZoom;
+          if (mode === "reset") resetKlineZoom();
+          else {
+            const atRight = st.start + st.count >= st.n - 0.01;
+            const frac = atRight ? 1 : 0.5;
+            applyKlineZoom(st.start + frac * st.count, frac, st.count * (mode === "in" ? 0.72 : 1.38));
+          }
+        }
+        return;
+      }
+      if (event.target.closest("#klineExpandBtn")) { toggleKlineExpand(); return; }
+      const retryDetail = event.target.closest("[data-retry-detail]");
+      if (retryDetail) { openDetail(retryDetail.dataset.retryDetail); return; }
       const searchResult = event.target.closest("[data-search-symbol]");
       if (searchResult) { chooseSearch(searchResult.dataset.searchSymbol); return; }
       const mobileCard = event.target.closest("[data-open-symbol]");
@@ -2718,7 +3193,7 @@
       if (convPin) { togglePinConversation(convPin.dataset.convPin); return; }
       const convDel = event.target.closest("[data-conv-del]");
       if (convDel) { deleteConversation(convDel.dataset.convDel); return; }
-      if (event.target.closest("#mobileSettingsBtn")) { const md = $("mobileSettingsDialog"); if (md) md.showModal(); return; }
+      if (event.target.closest("#mobileSettingsBtn")) { openMobileProfile(); return; }
       const mobileAction = event.target.closest("[data-mobile-action]");
       if (mobileAction) { handleMobileAction(mobileAction.dataset.mobileAction); return; }
       if (event.target.closest("#userChip")) { openAccountDialog(); return; }
@@ -2762,6 +3237,7 @@
       if (aiBtn) { aiStockAnalyze(aiBtn); return; }
     });
     document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && S.klineExpanded) { collapseKlineExpand(); return; }
       if (event.key === "Escape" && S.detailSymbol) { closeDrawer(); return; }
       if ($("authGate") && !$("authGate").hidden) return; // login gate is modal: keep app shortcuts inert
       const tgt = event.target;
@@ -2923,7 +3399,7 @@
   // V3.6 · Auth gate (first-run setup / login / register), account security & role UI
   // ==========================================================================
   const AUTH_COPY = {
-    setup: { eyebrow: "FIRST-RUN SETUP", title: "初始化管理员账号", subtitle: "首次启动：创建第一个管理员账号，开始使用量策 QuantDesk。", submit: "创建管理员并进入", pending: "正在创建管理员…" },
+    setup: { eyebrow: "FIRST-RUN SETUP", title: "初始化管理员账号", subtitle: "首次启动：第一个账号将成为超级管理员，并接管现有本机数据。", submit: "创建管理员并进入", pending: "正在创建管理员…" },
     login: { eyebrow: "ACCOUNT LOGIN", title: "登录", subtitle: "使用已有账号进入你的研究终端。", submit: "登录", pending: "正在登录…" },
     register: { eyebrow: "CREATE ACCOUNT", title: "注册成员账号", subtitle: "创建你的个人账号，拥有独立的 AI 对话与策略参数。", submit: "注册并进入", pending: "正在注册…" },
   };
@@ -2953,16 +3429,65 @@
     S.simSelectedId = null; S.simState = null; S.simBusy = false;
     S.reviewState = null; S.reviewBusy = false; S.reviewLoaded = false;
     S.detail = null; S.detailSymbol = null; S.searchResults = []; S.searchFocus = -1;
+    S.paperListOnly = false; AUTH_ACTIVE_SESSIONS = null;
+    try { resetKlineChart(); } catch (_) { /* ignore */ }
     try { $("searchDropdown").hidden = true; } catch (_) { /* ignore */ }
   }
-  function userRoleLabel(user = CURRENT_USER) { return user?.role === "admin" ? "管理员" : "成员"; }
+  function userRoleLabel(user = CURRENT_USER) {
+    if (user?.role === "admin") return user?.is_super ? "超级管理员" : "管理员";
+    return "普通成员";
+  }
   function userInitial(user = CURRENT_USER) {
     const name = String(user?.display_name || user?.username || "?").trim();
     return Array.from(name)[0] || "?";
   }
+  function serverHostLabel() {
+    if (!API_BASE) return "本机直连";
+    try { const u = new URL(API_BASE); return u.host || API_BASE; } catch (_) { return API_BASE; }
+  }
+  function registrationOpen() {
+    if (!AUTH_STATUS) return true;
+    if (AUTH_STATUS.allow_registration === false) return false;
+    if (AUTH_STATUS.registration_full === true) return false;
+    return true;
+  }
+  function registrationClosedMessage() {
+    if (AUTH_STATUS && AUTH_STATUS.allow_registration === false) return "管理员已关闭自助注册，请联系管理员创建账号。";
+    if (AUTH_STATUS && AUTH_STATUS.registration_full === true) {
+      const n = AUTH_STATUS.max_users || AUTH_STATUS.user_count || "—";
+      return `账号数量已达上限（${n} 个），请联系超级管理员在管理后台“系统设置”中调高上限。`;
+    }
+    return "当前暂不可自助注册。";
+  }
+  function currentLimits() {
+    const s = AUTH_STATUS || {};
+    return {
+      maxUsers: Number(AUTH_LIMITS.max_users || s.max_users || 0) || 0,
+      maxSessions: Number(AUTH_LIMITS.max_sessions_per_user || s.max_sessions_per_user || 0) || 0,
+    };
+  }
+  function renderAuthLimits(sessionCountOverride, limitOverride) {
+    const lim = currentLimits();
+    const limit = Number(limitOverride || lim.maxSessions || 0) || 0;
+    const hasOverride = sessionCountOverride !== undefined && sessionCountOverride !== null && Number.isFinite(Number(sessionCountOverride));
+    const count = hasOverride ? Number(sessionCountOverride) : (AUTH_ACTIVE_SESSIONS !== null && Number.isFinite(Number(AUTH_ACTIVE_SESSIONS)) ? Number(AUTH_ACTIVE_SESSIONS) : null);
+    const set = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+    const dev = count === null ? "—" : (limit ? `${count} / ${limit} 台` : `${count} 台`);
+    set("accountLimits", `登录设备 ${dev}${lim.maxUsers ? ` · 账号上限 ${lim.maxUsers} 个` : ""}`);
+    set("accountSessionsLimit", count === null ? "" : (limit ? `当前 ${count} / ${limit} 台` : `当前 ${count} 台`));
+    set("mobileProfileDevices", dev);
+    set("mobileAccountSecurityHint", count === null ? "修改密码 · 我的登录设备 · 退出登录" : `修改密码 · 登录设备 ${dev} · 退出登录`);
+  }
+  function setRoleBadgeClass(el, admin, superAdmin) {
+    if (!el) return;
+    el.classList.toggle("is-super", superAdmin);
+    el.classList.toggle("is-member", !admin);
+  }
   function applyRoleUi() {
     const admin = isAdmin();
+    const superAdmin = isSuper();
     document.documentElement.classList.toggle("is-admin", admin);
+    document.documentElement.classList.toggle("is-super", superAdmin);
     const u = CURRENT_USER;
     if (!u) return;
     const name = u.display_name || u.username || "用户";
@@ -2972,11 +3497,23 @@
     set("userChipAvatar", initial); set("userChipName", name); set("userChipRole", role);
     set("accountAvatar", initial); set("accountDisplayName", name); set("accountUsername", `@${u.username || "—"}`);
     set("accountRoleBadge", role);
-    set("accountRoleDesc", admin ? "管理员 · 全部研究功能 + 实盘账户 / 条件单 / 模型配置 / 管理后台" : "普通成员 · 行情 / 选股 / 因子 / 自己的 AI 与参数；策略实验室只读");
+    set("accountRoleDesc", superAdmin
+      ? "超级管理员 · 全部权限：管理管理员与普通成员、修改系统设置、撤销管理员会话；实盘账户 / 条件单 / 模型配置 / 管理后台"
+      : (admin
+        ? "管理员 · 可管理普通成员与会话；不可管理其他管理员或修改系统设置；实盘账户 / 条件单 / 模型配置 / 管理后台"
+        : "普通成员 · 行情 / 选股 / 因子 / 自己的 AI 与参数；策略实验室只读；实盘与模型配置仅管理员可用"));
     set("accountServer", API_BASE || "本机（同源）");
     set("mobileAccountAvatar", initial); set("mobileAccountName", name);
-    set("mobileAccountMeta", `@${u.username || "—"} · ${API_BASE || "本机（同源）"}`);
+    set("mobileAccountHandle", `@${u.username || "—"}`);
     set("mobileAccountRole", role);
+    set("mobileProfileServer", serverHostLabel());
+    const conn = $("mobileProfileConn");
+    if (conn) { const online = navigator.onLine !== false; conn.classList.toggle("offline", !online); conn.innerHTML = `<i></i>${online ? "在线" : "离线"}`; }
+    set("mobileAdminItemHint", superAdmin ? "超级管理员：管理员/用户管理、系统设置、会话与审计" : (admin ? "管理员：管理普通成员、会话与审计（系统设置只读）" : "用户管理、会话设备与操作审计（仅管理员）"));
+    setRoleBadgeClass($("accountRoleBadge"), admin, superAdmin);
+    setRoleBadgeClass($("mobileAccountRole"), admin, superAdmin);
+    const chipRole = $("userChipRole"); if (chipRole) chipRole.classList.toggle("is-super", superAdmin);
+    renderAuthLimits();
     const chip = $("userChip");
     if (chip) { chip.title = `${name} · @${u.username || ""} · ${role}`; chip.setAttribute("aria-label", `账号与安全：${name}，${role}`); }
     const pill = $("llmPill");
@@ -2996,7 +3533,7 @@
     $$("#authForm input").forEach((i) => i.removeAttribute("aria-invalid"));
   }
   function setAuthMode(mode, options = {}) {
-    const allowReg = AUTH_STATUS ? Boolean(AUTH_STATUS.allow_registration) : true;
+    const allowReg = registrationOpen();
     let target = ["setup", "login", "register"].includes(mode) ? mode : "login";
     if (target === "setup" && AUTH_STATUS && !AUTH_STATUS.needs_setup) target = "login";
     if (target === "register" && !allowReg) target = "login";
@@ -3039,7 +3576,8 @@
     if (loginNote) {
       if (target === "login" && !allowReg) {
         loginNote.hidden = false; loginNote.classList.add("is-warn");
-        loginNote.innerHTML = `<b>自助注册已关闭：</b>管理员已关闭自助注册，请联系管理员创建账号。`;
+        const full = AUTH_STATUS && AUTH_STATUS.allow_registration !== false && AUTH_STATUS.registration_full === true;
+        loginNote.innerHTML = `<b>${full ? "注册受限" : "自助注册已关闭"}：</b>${esc(registrationClosedMessage())}`;
       } else { loginNote.hidden = true; loginNote.innerHTML = ""; loginNote.classList.remove("is-warn"); }
     }
     if (!options.keepMessage) setAuthGateMessage("none", "");
@@ -3076,6 +3614,62 @@
     const now = Date.now();
     if (now - lastExpiryNoticeAt > 1500) { lastExpiryNoticeAt = now; toast(message, "info", 4200); }
   }
+  // V3.7 cross-tab / focus sync: revalidate the session when the tab becomes visible again,
+  // without interrupting an in-flight AI stream. Token/server changes via storage -> clean reboot.
+  function revalidateSession(reason = "focus") {
+    if (!CURRENT_USER || !SESSION_TOKEN || AUTH_BOOTING) return;
+    const gate = $("authGate"); if (gate && !gate.hidden) return;
+    // Another tab may have cleared/switched session, server URL or access token without us seeing a storage event.
+    try {
+      if ((window.localStorage.getItem(SESSION_TOKEN_KEY) || "") !== SESSION_TOKEN) { window.location.reload(); return; }
+      if ((window.localStorage.getItem("quantdesk_api_base") || "") !== API_BASE) { window.location.reload(); return; }
+      if ((window.localStorage.getItem("quantdesk_access_token") || "") !== ACCESS_TOKEN) { window.location.reload(); return; }
+      if (!window.localStorage.getItem(USER_KEY)) { window.location.reload(); return; }
+    } catch (_) { /* ignore storage access errors */ }
+    if (S.aiStreaming || S.aiBusy) {
+      S.authRevalidatePending = true;
+      if (!S.authRevalidateTimer) S.authRevalidateTimer = window.setTimeout(() => { S.authRevalidateTimer = null; revalidateSession("deferred"); }, 1600);
+      return;
+    }
+    const now = Date.now();
+    if (S.sessionRevalidating || now - (S.lastRevalidateAt || 0) < 1000) {
+      if (S.authRevalidatePending && !S.authRevalidateTimer) S.authRevalidateTimer = window.setTimeout(() => { S.authRevalidateTimer = null; revalidateSession("deferred"); }, 1100);
+      return;
+    }
+    S.authRevalidatePending = false;
+    S.sessionRevalidating = true;
+    S.lastRevalidateAt = now;
+    fetchAuthMeRaw().then(({ res, body }) => {
+      if (res.status === 401) {
+        if (isAccessTokenError(body)) {
+          clearAuthSession(); resetClientStateForAuth();
+          showAuthGate("login", { notice: "访问口令已失效：请在“服务器连接 / 访问口令”重新填写后再登录。" });
+          openServerDialog().catch(() => {}).then(() => { serverResult(false, `${esc(safeApiMessage(body, 401))} 请输入电脑端显示的访问口令，再点“测试并连接”。`); });
+        } else {
+          handleSessionExpired("登录已过期，请重新登录");
+        }
+        return;
+      }
+      if (!res.ok || !body?.user) return;
+      if (body.limits) {
+        AUTH_LIMITS = {
+          max_users: Number(body.limits.max_users || 0) || AUTH_LIMITS.max_users || 0,
+          max_sessions_per_user: Number(body.limits.max_sessions_per_user || 0) || AUTH_LIMITS.max_sessions_per_user || 0,
+        };
+      }
+      if (Number.isFinite(Number(body.active_sessions))) AUTH_ACTIVE_SESSIONS = Number(body.active_sessions);
+      const old = CURRENT_USER || {};
+      const nu = body.user;
+      const permChanged = old.id !== nu.id || old.username !== nu.username || old.role !== nu.role || Boolean(old.is_super) !== Boolean(nu.is_super) || old.status !== nu.status;
+      CURRENT_USER = nu;
+      try { window.localStorage.setItem(USER_KEY, JSON.stringify(nu)); } catch (_) { /* ignore */ }
+      if (permChanged) { window.location.reload(); return; }
+      applyRoleUi();
+      if ($("accountDialog")?.open) loadSessionsList({ force: true });
+      if ($("mobileSettingsDialog")?.open) loadProfileSummary();
+    }).catch(() => { /* transient network failure: keep current UI; the next API call revalidates */ })
+      .finally(() => { S.sessionRevalidating = false; });
+  }
   function authFieldFail(input, message) {
     if (input) {
       const field = input.closest(".auth-field");
@@ -3091,8 +3685,8 @@
     clearAuthFieldErrors();
     setAuthGateMessage("none", "");
     const mode = AUTH_MODE;
-    const allowReg = AUTH_STATUS ? Boolean(AUTH_STATUS.allow_registration) : true;
-    if (mode === "register" && !allowReg) { setAuthMode("login"); setAuthGateMessage("error", "管理员已关闭自助注册，请联系管理员创建账号。"); return; }
+    const allowReg = registrationOpen();
+    if (mode === "register" && !allowReg) { setAuthMode("login"); setAuthGateMessage("error", registrationClosedMessage()); return; }
     const displayName = $("authDisplayName")?.value.trim() || "";
     const username = $("authUsername")?.value.trim() || "";
     const password = $("authPassword")?.value || "";
@@ -3122,7 +3716,7 @@
           setAuthGateMessage("error", `${msg} 请点击下方“服务器连接 / 访问口令”，填写电脑端显示的访问口令后重试。`);
         } else if (res.status === 401 && mode === "login") {
           authFieldFail($("authPassword"), msg);
-        } else if (res.status === 409) {
+        } else if (res.status === 409 && mode !== "login" && /已被使用/.test(msg)) {
           authFieldFail($("authUsername"), msg);
         } else {
           setAuthGateMessage("error", msg);
@@ -3176,6 +3770,17 @@
     $("passwordForm")?.addEventListener("submit", submitPasswordChange);
     $("sessionsRefreshBtn")?.addEventListener("click", () => { loadSessionsList({ force: true }); });
     $("logoutBtn")?.addEventListener("click", logoutCurrent);
+    // V3.7 cross-tab sync (main app ↔ /admin): any auth/server credential change in another tab -> clean reboot.
+    window.addEventListener("storage", (event) => {
+      if (AUTH_BOOTING) return;
+      const keys = ["quantdesk_session_token", "quantdesk_user", "quantdesk_api_base", "quantdesk_access_token"];
+      if (event.key === null || keys.includes(event.key)) window.location.reload();
+    });
+    window.addEventListener("focus", () => revalidateSession("focus"));
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") revalidateSession("visible"); });
+    window.addEventListener("pageshow", (event) => { if (event.persisted) revalidateSession("pageshow"); });
+    window.addEventListener("online", () => applyRoleUi());
+    window.addEventListener("offline", () => applyRoleUi());
   }
   async function fetchAuthMeRaw() {
     const res = await fetch(apiUrl("/api/auth/me"), { cache: "no-store", headers: authHeaders() });
@@ -3262,6 +3867,13 @@
       $("warningBanner").hidden = false;
       return;
     }
+    if (meBody.limits) {
+      AUTH_LIMITS = {
+        max_users: Number(meBody.limits.max_users || AUTH_STATUS?.max_users || 0) || 0,
+        max_sessions_per_user: Number(meBody.limits.max_sessions_per_user || AUTH_STATUS?.max_sessions_per_user || 0) || 0,
+      };
+    }
+    AUTH_ACTIVE_SESSIONS = Number.isFinite(Number(meBody.active_sessions)) ? Number(meBody.active_sessions) : null;
     CURRENT_USER = meBody.user;
     try { window.localStorage.setItem(USER_KEY, JSON.stringify(CURRENT_USER)); } catch (_) { /* ignore */ }
     try {
@@ -3341,8 +3953,29 @@
     const dlg = $("accountDialog"); if (dlg?.open) dlg.close();
     const md = $("mobileSettingsDialog"); if (md?.open) md.close();
     if (isNativeShell()) { window.location.href = "/admin.html"; return; }
-    const url = API_BASE ? `${API_BASE}/admin` : "/admin";
+    // V3.7: the admin console is always served by the SAME origin as this page. It reads the shared
+    // same-origin localStorage (api_base / access_token / session_token), so no re-login is needed even
+    // when API_BASE points at another origin (e.g. page 127.0.0.1:8791 → API http://localhost:8791).
+    const url = "/admin";
     try { window.open(url, "_blank", "noopener"); } catch (_) { window.location.href = url; }
+  }
+  function openMobileProfile() {
+    if (!CURRENT_USER) return;
+    applyRoleUi();
+    const dlg = $("mobileSettingsDialog");
+    if (!dlg) return;
+    if (!dlg.open) dlg.showModal();
+    loadProfileSummary();
+  }
+  async function loadProfileSummary() {
+    if (!CURRENT_USER) return;
+    try {
+      const res = await api("/api/auth/sessions");
+      const sessions = (res.sessions || []).filter((x) => x && x.active !== false);
+      AUTH_ACTIVE_SESSIONS = sessions.length;
+      if (res.limit) AUTH_LIMITS.max_sessions_per_user = Number(res.limit) || AUTH_LIMITS.max_sessions_per_user;
+      renderAuthLimits(sessions.length, res.limit);
+    } catch (_) { renderAuthLimits(); }
   }
   function openAccountDialog() {
     if (!CURRENT_USER) return;
@@ -3402,7 +4035,11 @@
     if (options.force || !box.querySelector(".session-item")) box.innerHTML = `<div class="account-empty">正在读取登录设备…</div>`;
     try {
       const res = await api("/api/auth/sessions");
-      renderSessions(res.sessions || []);
+      const sessions = (res.sessions || []).filter((x) => x && x.active !== false);
+      AUTH_ACTIVE_SESSIONS = sessions.length;
+      if (res.limit) AUTH_LIMITS.max_sessions_per_user = Number(res.limit) || AUTH_LIMITS.max_sessions_per_user;
+      renderSessions(sessions);
+      renderAuthLimits(sessions.length, res.limit);
     } catch (error) {
       if (error?.status !== 401) box.innerHTML = `<div class="account-empty">登录设备读取失败：${esc(error.message)}<br><button type="button" class="btn btn-quiet btn-small" data-sessions-retry style="margin-top:8px">重试</button></div>`;
     } finally { S.sessionsLoading = false; }
@@ -3415,7 +4052,10 @@
     if (button) { button.disabled = true; button.textContent = "正在退出…"; }
     try {
       const res = await api(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
-      renderSessions(res.sessions || []);
+      const sessions = (res.sessions || []).filter((x) => x && x.active !== false);
+      AUTH_ACTIVE_SESSIONS = sessions.length;
+      renderSessions(sessions);
+      renderAuthLimits(sessions.length);
       toast("已退出该设备。", "success", 3200);
     } catch (error) {
       if (error?.status !== 401) toast(`退出设备失败：${error.message}`, "error", 4800);
@@ -3469,6 +4109,59 @@
     try { window.localStorage.removeItem("quantdesk_account"); } catch (_) { /* ignore */ }
     window.location.reload();
   }
+
+  // ==========================================================================
+  // V3.7 · Android hardware back hook (synchronous; called by native MainActivity)
+  // Priority: open dialog -> expanded K-line -> stock drawer -> search dropdown
+  //           -> lab detail/list -> lab sub-tab -> paper detail/list -> conditional -> exit
+  // No module-to-module back: at a top-level module the native shell backgrounds the app.
+  // ==========================================================================
+  function handleAndroidBack() {
+    try {
+      // 1) topmost open native <dialog> (last in DOM order = top of the modal stack)
+      const openDialogs = $$("dialog[open]");
+      if (openDialogs.length) {
+        const d = openDialogs[openDialogs.length - 1];
+        try {
+          if (d.id === "conditionalDialog") S.pendingCondLegId = null;
+          if (d.id === "fillDialog") S.confirmOrderId = null;
+          d.close();
+        } catch (_) { try { d.removeAttribute("open"); } catch (__) { /* ignore */ } }
+        return "handled";
+      }
+      // Auth gate / first-run setup without a dialog: hand control back to the native shell.
+      if ($("authGate") && !$("authGate").hidden) return "exit";
+      // 2) full-screen K-line overlay sits on top of the drawer
+      if (S.klineExpanded) { collapseKlineExpand(); return "handled"; }
+      // 3) stock detail drawer
+      if ($("stockDrawer")?.classList.contains("open")) { closeDrawer(); return "handled"; }
+      // 4) global search dropdown
+      const dd = $("searchDropdown");
+      if (dd && !dd.hidden) { dd.hidden = true; $("globalSearch")?.blur(); return "handled"; }
+      // 5) strategy lab sub-pages
+      if (S.view === "lab") {
+        if (S.labTab === "strategies" && (S.labDetail || S.labDetailBusy || (S.labData && S.labSelectedId))) { closeLabDetailForBack(); return "handled"; }
+        if (S.labTab !== "strategies") { setLabTab("strategies"); return "handled"; }
+      }
+      // 6) paper sub-views (admin): account detail -> account list -> conditional workbench
+      if (S.view === "paper" && isAdmin() && S.execMode === "accounts") {
+        if (S.accounts.length && !S.paperListOnly) {
+          S.paperListOnly = true;
+          renderAccounts(false);
+          const layout = document.querySelector(".accounts-layout");
+          if (layout) { try { layout.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (_) { /* ignore */ } }
+          return "handled";
+        }
+        setExecMode("conditional");
+        return "handled";
+      }
+      // 7) top-level module (terminal/market/factors/ai/paper/lab) or closed "我的": exit.
+      return "exit";
+    } catch (_) {
+      return "exit";
+    }
+  }
+  window.__handleAndroidBack = handleAndroidBack;
 
   async function init() {
     bindEvents(); updateClock();
