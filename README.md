@@ -1,14 +1,63 @@
-# 量策 QuantDesk V3.6 · 账号注册/登录与多用户隔离 · 独立管理后台 · AI策略中枢多对话 · 手机七项导航/安全区 · 公网远程
+# 量策 QuantDesk V3.7 · 我的个人中心 · K线近一年缩放 · 超级管理员/登录上限 · 系统返回键 · 管理后台无缝切换 · 公网远程
 > **QuantDesk (量策)** is a local-first A-share & on-exchange fund research terminal: multi-factor screening, deep order-flow/cost analytics, a streaming AI strategy hub with persistent multi-conversation memory, broker-native conditional-order worklists, QMT gateway, strategy backtest lab, virtual shadow portfolios, daily review, and a Capacitor Android app. Built with FastAPI + SQLite + vanilla JS; tested with pytest + Playwright.
 >
 > **GitHub 仓库：[fubai-creator/QuantDesk](https://github.com/fubai-creator/QuantDesk)**　｜　**运行地址：[http://127.0.0.1:8765](http://127.0.0.1:8765)**　｜　Python 3.13 / FastAPI / SQLite WAL / 原生前端 / Capacitor Android / PyInstaller
+> **V3.7 新增（2026-12-27晚，针对本轮 6 项反馈）：** ① **管理后台↔客户端无缝切换**：浏览器端打开同源 `/admin`（不再拼 API 地址导致跨 origin 丢会话），进入后台/返回客户端均免重连免重登；跨标签同步登录/退出/服务器变更。② **超级管理员 + 登录数量限制**：首个账号自动为超级管理员（`is_super=true`），**不可被删除/停用/降级**；普通管理员只能管理普通成员；新增 `max_users`（默认20）与 `max_sessions_per_user`（默认3，第 N+1 台设备登录返回409），管理端“系统设置”可调。③ **K线近一年 + 可缩放**：日K由160根扩到 **300个交易日（约1年以上）**（实测 2025-09-29→2026-12-25），默认近一年，支持 3月/6月/1年/全部、双指捏合/拖动平移/滚轮/按钮缩放、全屏放大、十字光标与高清重绘。④ **Android 返回键逐级返回**：点击弹窗→关闭、抽屉→收起、策略/账户子页→上一级；一级导航模块或登录页按返回才回桌面（原生 `OnBackPressedDispatcher` 已编译进 APK）。⑤ **抽屉排版**：× 移入头部独立列，≥44px 点击区，320–430px/1440px 均不压股价。⑥ **“设置”改“我的”**：个人中心含资料/角色徽章/服务器/设备数、账号与安全/退出、设置（服务器/策略/AI模型/刷新/管理后台）、关于；普通成员隐藏管理员项。
 > **V3.6 新增（2026-12-27晚，账号体系/多用户/管理端）：** ① **SQLite 账号体系（schema v9）**：注册/登录/退出、PBKDF2-SHA256 密码（24万次迭代+随机盐）、30天会话（DB只存token哈希）、登录限流、改密/我的设备/管理员重置密码、本地管理员恢复脚本；首个账号自动为管理员并**认领 V3.5 旧 AI 对话与策略参数**。② **独立用户识别**：AI对话/消息与策略参数按用户隔离（跨用户404、不复制全局AI报告）；每台手机登录都是独立会话，可在账号/管理端逐设备撤销。③ **角色权限**：普通成员可用行情/选股/深研/AI/自己的参数与只读策略库/影子盘/复盘；实盘账户、条件单、审计、模型配置、刷新、回测/模拟写操作、管理端仅管理员（中间件403 + 前端锁定/隐藏）。④ **独立管理后台 `/admin`**：概览统计、用户管理（新增/编辑/重置密码/停用/删除/撤销会话）、在线会话/设备、自助注册开关、操作日志；APK内置 `/admin.html`。⑤ **公网地址/跨网连接**：免费隧道不保证永久固定地址；启动器优先保留 Cloudflare Quick Tunnel（无外网拦截页、跨网络更可靠；本机自检失败也不会丢弃已注册隧道），Cloudflare 不可用时才回退 LocalTunnel（固定子域名优先）/Serveo；重连期间保留原URL并显示新地址；永久固定需 ngrok静态域名/Cloudflare Named Tunnel/Tailscale Funnel/云主机（见[ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)）。⑥ V3.5 的手机安全区/底部7项导航/AI多对话与V3.0–V3.5策略/影子盘/复盘全部保留。
 
-![量策 QuantDesk V3.6 · 登录与多用户入口](screenshots/v3/72-desktop-login-1440.png)
-![量策 QuantDesk V3.6 · 独立管理后台](screenshots/v3/75-admin-console-overview-1440.png)
+![量策 QuantDesk V3.7 · “我的”个人中心（超级管理员）](screenshots/v3/85-mobile-my-super-390.png)
+![量策 QuantDesk V3.7 · 恒生电子近一年K线全屏缩放](screenshots/v3/89-mobile-kline-fullscreen-390.png)
 
 > 当前行情：**2026-12-25 周五收盘快照**（抓取 2026-12-26 18:16:31，周六休市）。演示快照使用本机保存的示例参数：**本金¥10,000 / 单票50% / 最多4只 / 单笔风险5% / 盈亏比2.5 / 最低分75**。
-> 示例数据库状态：真实券商账户0（QMT/真实人工账本未连接）；旧版模拟撮合已下线；V3.2/V3.3有**2个虚拟影子模拟盘**（各¥100,000、仅模拟资金、不连接券商/同花顺）、`strategy_reports=11`、`sim_pending_orders=6`、`sim_signals=6`、`sim_equity=2`、`review_snapshots=2`；`conditional_rules=6`全部`draft`，`audit_logs=1`，`ai_conversations=1/ai_messages=5`，审计链`ok=true`；V3.6已迁移到 **SQLite schema v9**（`users`/`user_sessions`/`user_settings`/`admin_events` + `ai_conversations.pinned/user_id`），本地示例库当前 `users=0`（首次打开由你初始化管理员并认领原对话/参数；公网库已有用户测试数据，升级后同样由首次初始化管理员认领）。
+> 示例数据库状态：真实券商账户0（QMT/真实人工账本未连接）；旧版模拟撮合已下线；V3.2/V3.3有**2个虚拟影子模拟盘**（各¥100,000、仅模拟资金、不连接券商/同花顺）、`strategy_reports=11`、`sim_pending_orders=6`、`sim_signals=6`、`sim_equity=2`、`review_snapshots=2`；`conditional_rules=6`全部`draft`，`audit_logs=1`，`ai_conversations=1/ai_messages=5`，审计链`ok=true`；V3.7 已迁移到 **SQLite schema v10**（V3.6 的 `users`/`user_sessions`/`user_settings`/`admin_events` + `ai_conversations.pinned/user_id`，V3.7 新增 `users.super_admin`；`system_settings` 增加 `max_users`/`max_sessions_per_user`，缺省 20/3）。本地示例库当前 `users=0`（首次打开由你初始化超级管理员并认领原对话/参数；公网库已有用户数据，升级后原最早管理员自动成为超级管理员，原数据保留）。
+
+---
+
+## V3.7 本轮交付（2026-12-27晚）：我的 · K线一年可缩放 · 超级管理员与登录上限 · 返回键 · 管理后台无缝切换
+
+> 这 6 项来自你的手机截图反馈：①管理后台↔客户端反复连接 ②超级管理员（不可删除）+ 账户登录数量限制 ③K线不能缩放、不清晰、只能看到2026年7月 ④手机返回键直接回桌面 ⑤×与股价重叠 ⑥“设置”改“我的”并加必要功能。完整账号/权限/上限见 [ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)，手机细节见 [MOBILE_APP.md](docs/MOBILE_APP.md)。
+
+**V3.7 截图：** [我的·超级管理员](screenshots/v3/85-mobile-my-super-390.png) · [我的·普通成员](screenshots/v3/86-mobile-my-member-390.png) · [抽屉头部：×与股价分离](screenshots/v3/87-mobile-drawer-header-390.png) · [近一年K线](screenshots/v3/88-mobile-kline-year-390.png) · [全屏K线/十字光标](screenshots/v3/89-mobile-kline-fullscreen-390.png) · [管理后台概览](screenshots/v3/90-admin-v37-overview-1440.png) · [超级管理员与受保护操作](screenshots/v3/91-admin-v37-users-super-1440.png) · [账号/设备上限设置](screenshots/v3/92-admin-v37-settings-limits-1440.png) · [普通管理员受限视图](screenshots/v3/93-admin-v37-opsadmin-users-1440.png) · [普通管理员只读设置](screenshots/v3/94-admin-v37-opsadmin-settings-1440.png) · [第3台设备登录被拒（409）](screenshots/v3/95-mobile-login-limit-390.png)
+
+### 1. 管理后台↔客户端反复连接（根因+修复）
+- **根因**：浏览器端“进入管理后台”打开的是 `API_BASE + "/admin"`。当客户端页面由局域网/本机地址提供、而 API_BASE 指向公网或另一个 origin 时，`/admin` 在另一个 origin 打开，读不到当前 origin localStorage 里的服务器地址/访问口令/会话 → 后台要求重新连接/登录；返回客户端时若地址/会话又变，就再次要求连接。
+- **修复**：浏览器端始终打开**同源** `/admin`（Capacitor 原生仍 `/admin.html`），同源页面共享 localStorage；管理端继续用其中保存的 API_BASE/口令/会话调用实际 API；后台“返回终端”同源返回 `/`（原生 `/index.html`）。主应用/管理端监听 `storage` 与 `focus/visibilitychange`：跨标签退出/切换账号/切换服务器自动回到正确登录或连接页。
+- **实测**：页面 `http://127.0.0.1:8791`、API 设为 `http://localhost:8791`（不同 origin）→ 登录 → 打开管理后台直接进入概览（无连接页/登录页）→ 返回客户端仍保持登录；在另一标签退出后切回自动回登录页。
+
+### 2. 超级管理员与登录/账号数量限制
+- **超级管理员**：首个初始化账号自动成为超级管理员（接口 `is_super: true`，角色仍为 `admin`）；现有库迁移时最早创建的启用中管理员自动成为超级管理员，原用户/对话/参数不动。**任何人（包括自己）都不能删除、停用或降级超级管理员**（后端403 + 管理端禁用）；超级管理员可管理其他管理员和系统设置；忘记密码用 `scripts/reset_admin_password.py`，需要转移最高权限用 `scripts/set_super_admin.py --username <启用中的管理员>`。
+- **普通管理员**：可进入后台、管理普通成员（创建/改显示名/重置密码/停用启用/删除/撤销会话）；不能创建/提升/修改/删除管理员、不能撤销管理员会话、不能改系统设置（API 403 + 管理端对应按钮禁用/只读并显示原因）。
+- **登录数量限制**：`max_sessions_per_user` 默认 **3**（1–10，可在“管理后台→系统设置”由超级管理员调整）。同一账号已有 N 台设备在线时，第 N+1 台登录/注册自动登录返回 HTTP 409：“该账号最多同时在 N 台设备登录…请先在‘我的 → 登录设备’中退出其他设备，或联系管理员在管理后台撤销会话。” 旧设备会话保持有效；在“我的→账号与安全→我的登录设备”或管理后台撤销一台后即可重新登录。
+- **账号数量限制**：`max_users` 默认 **20**（1–500，且不得低于当前账号数）。达到上限后自助注册和管理员新建账号都返回 409，需超级管理员调高；“系统设置”显示 `已使用 X / 20`。首个初始化账号不受限制。
+- **接口**：`GET /api/admin/settings` → `{allow_registration,max_users,max_sessions_per_user,user_count,can_edit}`；`PATCH` 仅超级管理员、可只传要改字段；`/api/auth/status` 增加 `max_users/max_sessions_per_user/registration_full`；`/api/auth/me` 增加 `limits/active_sessions`；`/api/auth/sessions` 增加 `limit`；`/api/admin/overview` 增加 `viewer/stats.super_admins/limits`；`/api/admin/sessions` 带 `is_super`。
+- **界面**：“我的”资料头、桌面头像/账号弹窗、管理端用户/会话都显示“超级管理员”徽章；普通管理员视角下管理员行的管理按钮与系统设置输入框禁用并附说明。
+
+### 3. K线：为什么只到2026年7月 + 现在近一年可缩放
+- **之前的原因**：不是连接器限制，而是后端 `fetch_kline/get_kline` 默认只保留 **160 根**日K（约8个月），前端又固定只画最近 **120 根**；所以最新到2026-12、最早只能看到2026年7月附近。
+- **现在**：默认读取 **300 个交易日**（`KLINE_DAYS=300`），抓取起始日改为“当前日期往前480天”，保证任何月份都取满一年以上；旧160根缓存会自动重抓一次；`/api/stock/{symbol}` 返回最多300根，`history_source` 标明“近300个交易日，约1年以上”。实测 `600570`：**2025-09-29 → 2026-12-25，300根，452天**；`603383` 同样 300 根/452天。新上市股票不足300根时按实际返回。
+- **前端体验**：默认展示近一年（约250根），标题旁显示实际日期范围与交易日数；范围快捷 `3月 / 6月 / 1年 / 全部`；`＋ / − / 重置`；移动端双指捏合缩放（以中点为锚）与单指横向拖动平移（竖向仍可滚动抽屉），桌面滚轮缩放/拖动；全屏放大按钮（移动端把图表放大到全屏浮层）；鼠标悬停与触屏点按/长按显示十字光标+OHLC/涨跌幅 tooltip，并限制在图表内不裁切；canvas 按 devicePixelRatio 重绘、字体加大、250根时按可用宽度自适应蜡烛宽度、全屏/旋转时重绘。
+- **筹码模型**：仍是最近 **160 日**换手衰减（与展示窗口分开，不改变原有因子口径）。
+
+### 4. 手机返回键：子页面→上一级，一级模块→桌面
+- **原因**：APK 里没有拦截 Android 返回键，系统默认直接退出 Activity 回桌面。
+- **原生**：`MainActivity` 用 `OnBackPressedDispatcher` 拦截返回，执行页面 `window.__handleAndroidBack()`；页面同步返回 `'handled'` 只关闭当前层，返回 `'exit'`（或函数缺失/异常）才调用 `moveTaskToBack(true)` 回桌面并保留App状态；`AndroidManifest` 显式关闭 predictive back 兼容旧设备。
+- **客户端层级**：最上层打开的弹窗（账号/我的/策略/LLM/服务器/回填/条件单等）→ 关闭；个股抽屉 → 收起；搜索下拉 → 关闭；策略模拟的策略详情 → 回策略列表；策略模拟子标签（运行/复盘/指南）→ 回策略列表；交易账户详情 → 回账户列表；其他子层同理；都在一级导航模块（决策终端/全市场选股/深研因子/AI策略中枢/交易账户/策略模拟，“我的”弹窗关闭后）或登录页 → 才 `exit` 回桌面。**一级模块之间不互相回退**。
+- **管理后台**：有弹窗先关闭；否则返回客户端（原生 `/index.html`，浏览器 `/`）。网页层返回逻辑已自动化验证；返回键与双指捏合依赖真机/模拟器，本机无 Android 设备可装，已编译进 APK，请真机确认。
+
+### 5. 抽屉排版：× 不再压住股价
+- 关闭按钮从 `position:fixed`（相对视口）改为抽屉头部正常流中的独立列（sticky 头部），与股价/名称不再重叠；点击区 ≥44×44、安全区顶部留白、焦点可见；窄屏名称/代码/板块与价格/涨跌合理换行，加载中与加载失败状态同样有正确位置的关闭按钮。
+- 覆盖宽度：320 / 360 / 390 / 414 / 430px 与 1440px 桌面；审计关闭按钮与价格/名称的矩形不相交、无横向溢出、无 JS 错误。
+
+### 6. “设置”→“我的”
+- 底部第7项改为 **我的**（个人轮廓图标），位置不变、AI 仍居中；点击打开个人中心：资料头（头像首字、显示名、@用户名、**超级管理员/管理员/普通成员**徽章、当前服务器、已登录设备数/上限）；分组“账号”（账号与安全=改密/我的登录设备、退出登录）、“设置”（服务器连接/访问口令、策略参数、AI模型设置[管理员]、刷新全市场[管理员]、管理后台[管理员]）、“其他”（关于 3.7.0/schema 10）。普通成员自动隐藏管理员项；设置类功能全部保留在“我的”里；桌面顶部头像与“账号与安全”弹窗同步显示角色与登录限制。
+
+### 7. 实测与版本
+- 后端：**pytest 109 passed**（V3.6 83项 + V3.7 新增 `tests/test_v37_super_limits.py` 26项：schema10迁移/超管保护/权限优先级/设置校验/账号与设备上限/K线300/恢复脚本子进程等）；`python scripts/verify.py --url <url> --token <口令> --username <管理员> --password <密码>` 在8791全部 **24/24 PASS**（3.7.0/schema 10、超级管理员、设置与限制、300根K线/452天、原有策略/模拟/复盘/审计全部通过）。
+- 前端：管理端 **221/221**（核心/权限/上限 155 + 跨源/跨标签/返回键/移动 66，`build/v37-admin-*-report.txt`）；客户端 **443/443**（UI/角色/个人中心/同源后台 `v37-ui-test.py` 134、返回键层级 `v37-back-test.py` 57、K线 `v37-kline-test.py` 72、抽屉排版 `v37-drawer-test.py` 132、限制闭环 `v37-limits-test.py` 26、注册/成员 `v37-register-test.py` 22）；负责人集成 E2E **76/76**（跨 origin `127.0.0.1→localhost:8791` 登录→同源 `/admin` 自动进入→返回免登录→跨标签退出/登录同步→后台返回键；我的/成员隐藏/返回键层级/K线300+250+范围+缩放+滚轮+拖动+双指+全屏；320/360/390/414/430/1440 抽屉×不重叠；设置保存、第3台设备409、普通管理员越权403）。
+- 截图：`screenshots/v3/85–95`（我的超管/成员、抽屉头部、近一年K线、全屏K线、管理后台概览/超管用户/上限设置/普通管理员受限与只读、手机第3台设备登录被拒）；管理端截图已脱敏网络地址，演示账号为本地示例库（林知远/周明/陈研）。
+- 版本：EXE/前端 **3.7.0**、APK **3.7.0(versionCode38)**、SQLite **schema v10**、Service Worker `quantdesk-shell-v3.7.0`。
+- 升级迁移：旧库自动加 `super_admin` 并把最早管理员设为超级管理员；`settings.json` 与对话保留；既有用户无需重注册/改密；默认上限 20 用户 / 每账号 3 台设备，可在“系统设置”调整。
+- **公网部署（2026-12-27 23:05）**：V3.7.0 EXE（schema 10）已覆盖部署到 `C:\Users\Public\QuantDesk` 并重启独立远程窗口（Cloudflare Quick Tunnel；当前地址/口令以远程窗口与 `remote_url.txt`/`access_token.txt` 为准，不写入仓库）。Public 库自动从 schema9 迁移到 schema10，原有账号/对话/消息保留；最早创建的启用中管理员自动成为超级管理员；当前 7 个账号，默认上限 20 用户 / 每账号 3 台设备，自助注册开启（可在“系统设置”调整）。公网验证：外部抓取根页面 200、标题为 V3.7（无 LocalTunnel 拦截页/511）；无口令 401、带口令 200（3.7.0/schema10）；`/api/auth/status` 返回新 limits；未登录 `/api/market` 返回401 `login_required`；`/admin` 登录页可打开；CORS 预检允许 PATCH/DELETE 且放行 Capacitor/局域网来源；公网登录页正确显示 V3.7 登录门（未提交任何生产账号密码）。
 
 ---
 
@@ -356,7 +405,7 @@
 
 ## 5. 数据库与核心技术栈
 
-### 5.1 SQLite（WAL，schema v9）· `data/quant/quantdesk.db`
+### 5.1 SQLite（WAL，schema v10）· `data/quant/quantdesk.db`
 
 | 域 | 表 |
 |---|---|
@@ -366,13 +415,13 @@
 | V3.2 策略/模拟 | `strategy_reports`（11份回测报告：全期/训练/样本外指标+净值+交易明细）；`sim_accounts`（2个虚拟影子盘）、`sim_positions`、`sim_trades`、`sim_pending_orders`（6条待买）、`sim_equity`（2行起点）、`sim_signals`（6条） |
 | V3.3 复盘 | `review_snapshots`（每个影子盘每个交易日一份复盘：实际开/收偏差、回撤/滚动超额/连亏/市场状态、触发与建议、防守模式） |
 | 研究缓存 | `fund_flow_daily`（7,320行）, `minute_bars`（94,762行）, `news_items`（1,164）, `research_reports`（420）, `deep_fetch_log`, `market_sentiment`, `factor_snapshots`（240）, `signals`（8） |
-| V3.6 账号/会话/管理 | `users`（用户名/显示名/角色/状态/密码哈希/最近登录）、`user_sessions`（设备会话，token哈希/IP/UA/到期/撤销）、`user_settings`（每用户策略参数）、`system_settings`（注册开关等）、`admin_events`（管理操作日志） |
+| V3.6/V3.7 账号/会话/管理 | `users`（用户名/显示名/角色/状态/密码哈希/最近登录；V3.7新增 `super_admin` 受保护超级管理员标记）、`user_sessions`（设备会话，token哈希/IP/UA/到期/撤销）、`user_settings`（每用户策略参数）、`system_settings`（注册开关 + V3.7 `max_users`/`max_sessions_per_user`；缺省20/3）、`admin_events`（管理操作日志） |
 | AI会话 | `ai_conversations`（1；V3.5 `pinned` + V3.6 `user_id` 归属；多对话CRUD）, `ai_messages`（5；基础报告+2轮真实追问） |
 
 - 最终状态：真实券商账户`accounts=0`、`orders=0`、`fills=0`、`broker_*=0`、`conditional_rules=6`（全部`draft`）、`audit_logs=1`（仅`conditional.generated`；链校验通过）、`ai_conversations=1/ai_messages=5`、`strategy_reports=11`、`sim_accounts=2`、`sim_pending_orders=6`、`sim_signals=6`、`sim_equity=2`；**没有真实券商账户/假成交**；2个影子盘是纯虚拟资金研究模拟，不发送券商委托、不连接同花顺，也不写入真实交易审计链。券商条件单是本地填写清单，未向任何券商发送；要开始真实交易请按券商条件单工作台手动设置，或连接QMT/真实人工账本。
 - 审计哈希链：`SHA256(prev_hash|ts|account_id|event|payload_json)`；同步/下单/撤单/失败/人工回填/账户创建均写链；不可删除历史审计行（否则链断）。
 - AI会话：`ai_conversations`（含`pinned`、`user_id`）+ `ai_messages(...)`；`/api/ai/conversation`读取完整线程，`/api/ai/conversations`列表/新建/改名/置顶/删除；所有查询按当前登录用户过滤（跨用户不可见），`pinned`优先+`updated_at`降序。
-- 账号与权限：V3.6 新增 `users/user_sessions/user_settings` 等表；PBKDF2-SHA256 密码哈希、会话 token 哈希存储、30天过期；首个账号初始化管理员并认领旧对话/参数；普通成员仅只读共享研究数据，实盘/条件单/模型配置/全局写操作/管理端仅管理员。详见 [docs/ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)。
+- 账号与权限：V3.6 新增 `users/user_sessions/user_settings` 等表；PBKDF2-SHA256 密码哈希、会话 token 哈希存储、30天过期；首个账号初始化**超级管理员**并认领旧对话/参数；V3.7 超级管理员不可删除/停用/降级，普通管理员只能管理普通成员、不能改系统设置；默认每账号最多 3 台设备同时在线、最多 20 个账号（可调）。普通成员仅只读共享研究数据，实盘/条件单/模型配置/全局写操作/管理端仅管理员。详见 [docs/ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)。
 - 架构与迁移说明：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ### 5.2 核心技术栈归纳
@@ -393,7 +442,7 @@
 
 ---
 
-## 6. 界面与截图（V3.6版本）
+## 6. 界面与截图（V3.7版本）
 
 | 截图 | 内容 |
 |---|---|
@@ -413,6 +462,7 @@
 | V3.2 策略模拟/回测 | [策略库1440](screenshots/v3/30-strategy-lab-1440.png) · [策略详情/净值/交易明细](screenshots/v3/31-strategy-detail-1440.png) · [影子模拟盘](screenshots/v3/32-shadow-sim-1440.png) · [同花顺/边界指南](screenshots/v3/33-howto-guide-1440.png) · [手机策略库](screenshots/v3/34-mobile-strategy-lab-390.png) · [手机净值明细](screenshots/v3/35-mobile-strategy-detail-390.png) · [手机模拟盘](screenshots/v3/36-mobile-shadow-sim-390.png) |
 | V3.3 远程/复盘 | [访问口令保护](screenshots/v3/37-auth-required-1440.png) · [每日复盘/偏差预警](screenshots/v3/38-daily-review-1440.png) · [信号vs实际开盘收盘偏差表](screenshots/v3/39-execution-drift-1440.png) · [手机每日复盘](screenshots/v3/40-mobile-daily-review-390.png) |
 | V3.4 手机适配 | [手机多因子卡片第1页](screenshots/v3/50-mobile-screener-page1-390.png) · [第2页](screenshots/v3/51-mobile-screener-page2-390.png) · [名称搜索](screenshots/v3/52-mobile-screener-search-390.png) · [动量因子降序](screenshots/v3/53-mobile-screener-sort-390.png) · [AI表格完整显示](screenshots/v3/54-mobile-ai-table-fit-390.png) · [桌面搜索/排序工具栏](screenshots/v3/55-desktop-screener-tools-1440.png) · [460px全页长截图](screenshots/v3/56-mobile-full-460.png) · [公网APK等价加载顶部](screenshots/v3/57-mobile-v34-public-top-390.png) · [公网加载第2页](screenshots/v3/58-mobile-v34-public-page2-390.png) |
+| V3.7 我的/K线/超管/上限 | [我的·超级管理员](screenshots/v3/85-mobile-my-super-390.png) · [我的·普通成员](screenshots/v3/86-mobile-my-member-390.png) · [抽屉头部无重叠](screenshots/v3/87-mobile-drawer-header-390.png) · [近一年K线](screenshots/v3/88-mobile-kline-year-390.png) · [全屏K线+光标](screenshots/v3/89-mobile-kline-fullscreen-390.png) · [后台概览](screenshots/v3/90-admin-v37-overview-1440.png) · [超管/受保护行](screenshots/v3/91-admin-v37-users-super-1440.png) · [上限设置](screenshots/v3/92-admin-v37-settings-limits-1440.png) · [普通管理员受限](screenshots/v3/93-admin-v37-opsadmin-users-1440.png) · [普通管理员只读设置](screenshots/v3/94-admin-v37-opsadmin-settings-1440.png) · [第3台设备409](screenshots/v3/95-mobile-login-limit-390.png) |
 | V3.6 账号/管理端 | [登录页](screenshots/v3/72-desktop-login-1440.png) · [初始化管理员](screenshots/v3/73-desktop-setup-admin-1440.png) · [手机登录](screenshots/v3/74-mobile-login-390.png) · [管理后台概览](screenshots/v3/75-admin-console-overview-1440.png) · [用户管理](screenshots/v3/76-admin-console-users-1440.png) · [手机管理端](screenshots/v3/77-admin-console-mobile-390.png) · [账号与安全](screenshots/v3/78-account-security-1440.png) · [成员交易账户锁定](screenshots/v3/79-member-mobile-paper-locked-390.png) · [成员实验室只读](screenshots/v3/80-member-mobile-lab-readonly-390.png) · [会话与设备](screenshots/v3/81-admin-console-sessions-1440.png) · [系统设置](screenshots/v3/82-admin-console-settings-1440.png) · [手机设置](screenshots/v3/83-member-mobile-settings-390.png) · [手机注册](screenshots/v3/84-mobile-register-390.png) |
 | V3.5 导航/AI中枢 | [手机安全区+七项导航](screenshots/v3/60-mobile-terminal-safearea-390.png) · [手机AI多对话](screenshots/v3/62-mobile-ai-hub-390.png) · [新建对话](screenshots/v3/63-mobile-ai-new-chat-390.png) · [保留置顶](screenshots/v3/64-mobile-ai-pinned-390.png) · [手机设置](screenshots/v3/65-mobile-settings-dialog-390.png) · [桌面三栏AI中枢](screenshots/v3/66-desktop-ai-hub-1440.png) · [桌面AI入口卡](screenshots/v3/67-desktop-terminal-ai-entry-1440.png) · [360px AI中枢](screenshots/v3/69-mobile-ai-hub-360.png) · [公网AI中枢](screenshots/v3/70-mobile-v35-public-ai-390.png) · [公网终端](screenshots/v3/71-mobile-v35-public-terminal-390.png) |
 
@@ -430,10 +480,10 @@ python -m pytest -q tests
 ```
 
 - 依赖：`requirements.txt`（运行时，含 `xtquant`、`akshare`、`curl_cffi`）；`requirements-dev.txt`（pytest/playwright）。
-- V3.6 公网/带口令实例体检：`python scripts/verify.py --url <公网地址> --token <访问口令> --username <管理员用户名> --password <管理员密码>`（或环境变量 `QUANTDESK_VERIFY_USER/QUANTDESK_VERIFY_PASSWORD`）；首次部署先打开页面初始化管理员，再创建成员账号。
+- V3.7 公网/带口令实例体检：`python scripts/verify.py --url <公网地址> --token <访问口令> --username <管理员用户名> --password <管理员密码>`（或环境变量 `QUANTDESK_VERIFY_USER/QUANTDESK_VERIFY_PASSWORD`）；首次部署先打开页面初始化管理员，再创建成员账号。
 - 本机源码模式重启读缓存约1–2秒交互；全新数据目录首次全量约58秒（首次运行会生成本地 `data/quant`，不随仓库提交）。
 - 可配置环境变量：`QUANTDESK_DSH_CREDENTIALS`（DSH凭据位置）；`OPENAI_API_KEY`/`DEEPSEEK_API_KEY`（OpenAI兼容）；`QUANTDESK_QMT_PATH`/`QMT_USERDATA_PATH`（QMT终端自动探测提示）。LLM配置保存在`data/quant/llm_config.json`，不入库不回显。
-- `GET /api/health`：版本3.6.0、A股/基金数、深研数、DB counts/审计、QMT运行态、真实券商连接状态。
+- `GET /api/health`：版本3.7.0、A股/基金数、深研数、DB counts/审计、QMT运行态、真实券商连接状态。
 - **主要新增/变更API**：
 
 | 方法 | 路径 | 说明 |
@@ -455,7 +505,7 @@ python -m pytest -q tests
 | POST | `/api/orders/{id}/cancel` | QMT真实撤单请求；人工待办作废 |
 | POST | `/api/orders/{id}/confirm` | 仅真实人工账本回填实际成交（支持部分成交） |
 | POST | `/api/accounts/{id}/automation` | 真实人工待办规则；QMT自动规则当前不启用 |
-| GET | `/api/audit` · `/api/db/stats` | 审计链、行数、schema v9（仅管理员） |
+| GET | `/api/audit` · `/api/db/stats` | 审计链、行数、schema v10（仅管理员） |
 | GET/POST | `/api/conditional` · `/api/conditional/generate` · `/api/conditional/legs/{id}/status` · `/api/conditional/export?format=txt|csv` | 券商条件单工作台（GET自动按最新计划生成/读取，POST重生成/本地状态/导出）；详见[docs/CONDITIONAL_ORDERS.md](docs/CONDITIONAL_ORDERS.md) |
 | GET | `/api/network` | 电脑局域网地址/是否`--lan`，供手机连接向导显示 |
 | GET/POST | `/api/strategies` · `/api/strategies/{id}` · `/api/strategies/backtest` | V3.2策略库、回测明细、重算（9示例+2改进候选、训练/样本外） |

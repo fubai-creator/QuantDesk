@@ -1,5 +1,21 @@
 # Changelog
 
+## V3.7.0 — 2026-12-27晚 · 我的中心 · K线近一年缩放 · 超级管理员/登录上限 · 系统返回键 · 管理后台无缝切换
+
+- **超级管理员（schema v10）**：`users` 新增 `super_admin`；首个初始化账号自动成为超级管理员（`role=admin` + `is_super=true`），迁移旧库时最早创建的启用中管理员自动提升，始终保证存在一位启用中的超级管理员。**任何情况下不可被删除/停用/降级**（含本人；后端403 + 管理端禁用）；可用 `scripts/set_super_admin.py --username <管理员>` 本地转移。公共用户对象（登录/注册/me/用户列表/概览/会话）统一带 `is_super`。
+- **管理员权限分层**：普通管理员只能创建/管理普通成员（改显示名、重置密码、停用/启用、删除、撤销会话）；不能创建管理员、提升/降级/停用/删除/重置管理员、不能撤销管理员会话、不能修改系统设置（403 明确中文提示）。超级管理员可管理其他管理员与系统设置；自身仍不可被停用/降级/删除。中间件/路由/auth 三层校验，管理端界面同步禁用/隐藏并显示原因。
+- **登录与账号数量限制**：`system_settings` 新增 `max_users`（默认20，范围1–500，不得低于当前账号数）与 `max_sessions_per_user`（默认3，范围1–10）；`GET/PATCH /api/admin/settings` 返回/接受 `{allow_registration, max_users, max_sessions_per_user}` + `{user_count, can_edit}`（仅超级管理员可 PATCH）。每账号有效会话达到上限时新登录/注册自动登录返回 **409**（旧会话保留）；账号总数达到上限时自助注册/管理员新建返回 **409**；`/api/auth/status` 增加 `max_users/max_sessions_per_user/registration_full`，`/api/auth/me` 增加 `limits/active_sessions`，`/api/auth/sessions` 增加 `limit`，`/api/admin/overview` 增加 `viewer/stats.super_admins/limits`，管理端设置页可编辑并显示使用量，支持 1–10 台设备限制测试。
+- **近一年 K 线 + 可缩放清晰图表**：`market.fetch_kline/get_kline` 默认 **300 个交易日**（`KLINE_DAYS=300`；抓取起始日改为当前日期-480天，保证任何月份可取满约一年；缓存记录请求窗口并兼容旧160根缓存自动刷新）；`/api/stock/{symbol}` 返回最多300根、`history_source` 更新为“近300个交易日，约1年以上”；筹码/主力成本模型仍保留160日窗口。前端个股详情：默认近一年（约250根）、3月/6月/1年/全部范围、双指捏合/单指平移/桌面滚轮/＋－/重置、全屏放大、十字光标与tooltip、高DPI/大字体/自适应重绘，标题显示实际日期范围与交易日数。
+- **个股抽屉排版**：关闭按钮移出视口固定定位，改为头部独立列（44px点击区、安全区、窄屏换行）；320/360/390/414/430px 与桌面1440px 均不与股价/名称重叠、不横向溢出；加载/失败状态同样适配。
+- **“我的”个人中心**：底部第7项“设置”→“我的”（位置/AI居中不变）；个人资料头（头像、显示名、@用户名、超级管理员/管理员/普通成员徽章、当前服务器、已登录设备数/上限）；分组：账号（账号与安全=改密/登录设备、退出登录）、设置（服务器连接/口令、策略参数、AI模型设置、刷新全市场、管理后台）、其他（关于/版本）；普通成员隐藏管理员项；桌面用户头像/账号弹窗同步显示超管与登录限制。
+- **Android 返回键逐级返回**：`MainActivity` 使用 `OnBackPressedDispatcher` 拦截返回，调用 `window.__handleAndroidBack()`；页面返回 `'handled'` 只关闭当前层，`'exit'` 才 `moveTaskToBack(true)` 回桌面（保留状态）；AndroidManifest 明确 `enableOnBackInvokedCallback=false` 保证兼容。客户端顺序：最上层 dialog → 个股抽屉 → 搜索下拉 → 策略模拟子页/策略详情 → 交易账户子视图 → 其他子层 → 一级模块才 exit；登录页 exit。管理后台：先关弹窗，否则返回客户端。原生拦截已编译进 APK；网页层通过自动化验证，真机返回/捏合仍需你实机确认。
+- **管理后台↔客户端无缝切换**：根因是浏览器端打开 `API_BASE + "/admin"` 造成跨 origin、丢失同源 localStorage 的服务器地址/口令/会话。改为同源 `/admin`（原生仍 `/admin.html`）；管理与客户端共用存储，进入后台/返回终端均免重连免重登；两端增加 `storage` + `focus/visibilitychange` 会话同步（跨标签退出/登录/切换服务器自动回到正确页面，不打断流式输出）。
+- **本地恢复/管理脚本**：`scripts/reset_admin_password.py`（重置管理员密码）、`scripts/set_super_admin.py`（转移超级管理员）；`scripts/verify.py` 升级为 V3.7 体检（schema 10、超级管理员、设置/限制、300根K线跨度≥300天）。
+- **测试**：`tests/test_v37_super_limits.py` 新增 26 项（schema10/迁移、超管保护、普通管理员越权403与优先级、设置类型/范围校验、账号/设备上限、K线与缓存、恢复脚本子进程）；全量 **pytest 109 passed**（83+26）。`scripts/verify.py` 在8791 **24/24 PASS**。管理端 **221/221**（核心155+同步66）；客户端 **443/443**（UI134/返回键57/K线72/抽屉132/限制26/注册22）；负责人集成 E2E **76/76**。
+- **截图**：`screenshots/v3/85–95`（我的·超级管理员/普通成员、抽屉头部×与股价分离、近一年K线、全屏K线+光标、管理后台概览/超管与受保护行/上限设置/普通管理员受限与只读设置、手机第3台设备登录被拒409）；管理端截图已脱敏网络地址。
+- **公网部署验证（2026-12-27 23:05）**：V3.7.0 EXE 部署到 Public，Public 库自动迁移 schema9→10（原账号/对话/消息保留；最早创建的启用中管理员自动成为超级管理员；7 个账号、默认上限20/3）；公网外部抓取根页面200且为V3.7（无511）、无口令401、带口令200（3.7.0/schema10）、CORS预检放行PATCH/DELETE、`/admin`登录页与主页面V3.7登录门正常。新地址/口令只写远程窗口与 Public 文件，不写入仓库。
+- **版本**：EXE/前端 **3.7.0**、APK **3.7.0(versionCode38)**、SQLite **schema v10**、Service Worker `quantdesk-shell-v3.7.0`（含 `v9.css`）。保留 V3.6 账号/多用户/管理后台、V3.5 AI 多对话/底部七项导航/安全区与 V3.0–V3.5 全部能力。
+
 ## V3.6.0 — 2026-12-27晚 · 账号注册/登录 · 多用户隔离 · 独立管理后台 · 公网地址说明
 
 - **SQLite 账号体系（schema v9）**：新增 `users`、`user_sessions`、`user_settings`、`system_settings`、`admin_events`；`ai_conversations` 新增 `user_id`（旧库自动迁移，旧行保留）。新增 `quantdesk/auth.py`（stdlib 实现）：PBKDF2-HMAC-SHA256（240,000 次迭代、随机盐）、256-bit 会话 token（DB 只存 SHA-256）、30 天过期、停用/改密/重置密码自动撤销会话、登录/注册限流、最后管理员/自身保护、删除用户级联清理其对话/消息/设置/会话。
