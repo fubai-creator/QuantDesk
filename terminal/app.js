@@ -115,7 +115,10 @@
 
   const $ = (id) => document.getElementById(id);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
-  // Server base: empty means same-origin desktop. Packaged Android app stores an explicit LAN URL.
+  // Server base: empty means same-origin desktop. The packaged Android app defaults to the fixed
+  // public HTTPS endpoint and only needs an explicit URL for a private/LAN deployment.
+  const DEFAULT_REMOTE_BASE = "https://quantai.dpdns.org";
+  const LEGACY_QUICK_TUNNEL_RE = /\.trycloudflare\.com$/i;
   let API_BASE = "";
   let ACCESS_TOKEN = "";
   // V3.6 two-layer auth: optional server access token (X-QuantDesk-Token) + per-user session (Authorization: Bearer).
@@ -127,6 +130,9 @@
   let AUTH_MODE = "login";
   let AUTH_BOOTING = true;
   let AUTH_PENDING = false;
+  // True once market data (live or cached) has been painted; lets a transient refresh failure keep
+  // the cached terminal on screen instead of kicking the user back to the login gate.
+  let APP_DATA_READY = false;
   let lastExpiryNoticeAt = 0;
   let AUTH_LIMITS = { max_users: 0, max_sessions_per_user: 0 };
   let AUTH_ACTIVE_SESSIONS = null;
@@ -136,6 +142,9 @@
   const KLINE_DEFAULT_BARS = 250;
   const KLINE_RANGES = { "3m": 60, "6m": 120, "1y": 250, "all": Infinity };
   const isNativeShell = () => Boolean(window.Capacitor?.isNativePlatform?.()) || location.protocol === "capacitor:" || (location.hostname === "localhost" && !location.port);
+  function isLegacyQuickTunnel(url) {
+    try { return LEGACY_QUICK_TUNNEL_RE.test(new URL(url).hostname); } catch (_) { return false; }
+  }
   function normalizeServerUrl(raw) {
     let v = String(raw || "").trim();
     if (!v) return "";
@@ -156,15 +165,32 @@
     const qp = params.get("server");
     const qt = params.get("token") || "";
     const stored = window.localStorage.getItem("quantdesk_api_base") || "";
-    API_BASE = normalizeServerUrl(qp || stored) || "";
+    const native = isNativeShell();
+    let storedNorm = normalizeServerUrl(stored);
+    if (storedNorm && isLegacyQuickTunnel(storedNorm)) storedNorm = "";
+    const qpNorm = normalizeServerUrl(qp);
+    if (native) {
+      // V3.9.1: the APK no longer asks for a server address. It automatically connects to the
+      // fixed Named Tunnel domain; only an explicit user-saved LAN/private URL overrides it.
+      API_BASE = qpNorm || storedNorm || DEFAULT_REMOTE_BASE;
+      document.documentElement.classList.add("native-shell");
+      // Persist the resolved base so cross-tab/focus checks and the advanced dialog agree on it.
+      try { window.localStorage.setItem("quantdesk_api_base", API_BASE); } catch (_) { /* ignore */ }
+    } else {
+      API_BASE = qpNorm || storedNorm || "";
+      // A stored ephemeral Quick Tunnel URL is dead once the tunnel restarts; fall back to the
+      // desktop app's own origin instead of trapping the browser on an obsolete address.
+      if (isLegacyQuickTunnel(stored)) {
+        try { window.localStorage.removeItem("quantdesk_api_base"); } catch (_) { /* ignore */ }
+      }
+    }
     ACCESS_TOKEN = String(qt || window.localStorage.getItem("quantdesk_access_token") || "").trim();
     SESSION_TOKEN = String(window.localStorage.getItem(SESSION_TOKEN_KEY) || "").trim();
     if (qt) {
       try { window.localStorage.setItem("quantdesk_access_token", ACCESS_TOKEN); } catch (_) { /* ignore */ }
       try { params.delete("token"); const qs = params.toString(); history.replaceState(null, "", location.pathname + (qs ? "?" + qs : "") + location.hash); } catch (_) { /* ignore */ }
     }
-    if (isNativeShell()) document.documentElement.classList.add("native-shell");
-  } catch (_) { API_BASE = ""; }
+  } catch (_) { API_BASE = isNativeShell() ? DEFAULT_REMOTE_BASE : ""; }
   function authHeaders(extra = {}) {
     // Layer 1: optional server access token (remote/tunnel mode). Layer 2: per-user session token.
     // Tunnel warning-skipping headers are harmless for other transports.
@@ -3570,11 +3596,11 @@
     if (action === "llm") { if (!isAdmin()) { toast("仅管理员可配置模型", "info"); return; } openLlmDialog(); return; }
     if (action === "refresh") { refreshAll(); return; }
     if (action === "tips") {
-      toast("使用提示：底部 5 项导航（决策 / 选股 / AI策略 / 交易 / 我的）；选股含全市场选股、深研因子、短线强势（观察/复盘，不是买入推荐）；交易含规则交易（生成同花顺口令/风控/回测，可保存我的计划）、策略库、影子盘、复盘、条件单·实盘；个股抽屉可“制定交易规则”；K 线支持双指/滚轮缩放、拖动平移、全屏与十字光标；Android 返回键逐级关闭弹窗、抽屉与子页面。", "info", 8600);
+      toast("使用提示：App 已内置固定服务器地址并自动连接，一般无需填写地址或访问口令；用个人账号登录一次后，会话 30 天滑动续期，活跃设备无需反复登录。底部 5 项导航（决策 / 选股 / AI策略 / 交易 / 我的）；K 线支持双指/滚轮缩放、拖动平移、全屏与十字光标；Android 返回键逐级关闭弹窗、抽屉与子页面。", "info", 8600);
       return;
     }
     if (action === "about") {
-      toast("量策 QuantDesk V3.9.0 · 五项导航（决策/选股/AI策略/交易/我的）· 短线强势观察 · 规则交易工作台（同花顺口令+风控+回测+我的计划）· 执行分/过热扣分 · K线一年数据/缩放/全屏 · SQLite schema 11", "info", 6600);
+      toast("量策 QuantDesk V3.9.1 · 内置固定地址自动连接 · 账号会话 30 天滑动续期 · 五项导航 · 短线强势观察 · 规则交易工作台 · 执行分/过热扣分 · SQLite schema 12", "info", 6600);
       return;
     }
   }
@@ -4399,7 +4425,11 @@
     $("conditionalForm").addEventListener("click", (event) => { if (event.target.closest("[data-close='conditionalDialog']")) { S.pendingCondLegId = null; } });
     $("serverForm").addEventListener("submit", async (event) => { event.preventDefault(); await connectToServer($("serverUrlInput").value, $("serverTokenInput").value); });
     $("serverTestBtn").addEventListener("click", async () => { await connectToServer($("serverUrlInput").value, $("serverTokenInput").value); });
-    $("serverResetBtn").addEventListener("click", async () => { $("serverUrlInput").value = ""; $("serverTokenInput").value = ""; await connectToServer("", ""); });
+    $("serverResetBtn").addEventListener("click", async () => {
+      const target = isNativeShell() ? DEFAULT_REMOTE_BASE : "";
+      $("serverUrlInput").value = target; $("serverTokenInput").value = "";
+      await connectToServer(target, "");
+    });
     document.addEventListener("change", async (event) => {
       if (event.target.id === "condGroupSelect") { S.condSelectedGroup = event.target.value; await loadConditional(event.target.value); }
       if (event.target.matches?.("[data-plan-status]")) { await updateRulePlan(event.target.dataset.planStatus, { status: event.target.value }); }
@@ -4498,18 +4528,22 @@
     if (tokenInput) tokenInput.value = ACCESS_TOKEN || "";
     result.hidden = true; result.textContent = ""; result.className = "llm-test-result";
     hint.textContent = "";
+    let tokenRequired = Boolean(ACCESS_TOKEN);
     try {
       const ctrl = new AbortController(); const timer = window.setTimeout(() => ctrl.abort(), 4500);
       let net = null;
       try { net = await api("/api/network", { signal: ctrl.signal }); } finally { window.clearTimeout(timer); }
+      if (net?.auth_required) tokenRequired = true;
       if (net.public_url) {
-        hint.innerHTML = `<b>公网远程地址：</b>${net.public_url.startsWith("https://") ? `<code>${esc(net.public_url)}</code>` : `<code>${esc(net.public_url)}</code>`} ${net.auth_required ? "（需访问口令；手机任意网络可用）" : "（⚠ 未启用口令保护，请勿公网使用）"}${net.lan_urls?.length ? `；同一Wi-Fi备选：${net.lan_urls.slice(0, 2).map((u) => `<code>${esc(u)}</code>`).join("、")}` : ""}`;
+        hint.innerHTML = `<b>当前公网地址：</b><code>${esc(net.public_url)}</code> ${net.auth_required ? "（启用了访问口令）" : "（访问口令层未启用；仍强制账号登录）"}${net.lan_urls?.length ? `；同一Wi-Fi备选：${net.lan_urls.slice(0, 2).map((u) => `<code>${esc(u)}</code>`).join("、")}` : ""}`;
       } else if (net.lan_urls?.length) {
         hint.innerHTML = net.lan_enabled
           ? `电脑端局域网地址：${net.lan_urls.map((u) => `<code>${esc(u)}</code>`).join("、")}（同一Wi-Fi）；跨网络请用电脑端 <code>start-quantdesk-remote.cmd</code> 开启公网隧道。`
           : `当前电脑端仅本机监听，手机还连不上。同一Wi-Fi请用 <code>start-quantdesk-lan.cmd</code>；不同网络请用 <code>start-quantdesk-remote.cmd</code> 生成公网地址+访问口令。${net.notice ? " " + esc(net.notice) : ""}`;
       } else hint.textContent = net.notice || "当前为电脑本机直连。";
-    } catch (_) { hint.textContent = "当前未通过访问口令验证或无法读取电脑端网络信息。公网/远程模式请输入电脑端显示的访问口令；本机无口令模式请确认服务已启动。"; }
+    } catch (_) { hint.textContent = "暂时无法读取电脑端网络信息（可能当前离线）。默认固定地址已内置，通常无需修改；保持当前地址直接关闭即可。"; }
+    const tokenDetails = $("serverTokenDetails");
+    if (tokenDetails) tokenDetails.open = tokenRequired;
     $("serverDialog").showModal();
   }
   function serverResult(ok, html) {
@@ -4518,20 +4552,24 @@
   }
   async function connectToServer(raw, tokenRaw) {
     const norm = normalizeServerUrl(raw);
+    const native = isNativeShell();
+    // V3.9.1: clearing the address in the APK means "use the built-in fixed endpoint", never
+    // Capacitor's local asset origin (https://localhost).
+    const target = norm || (native ? DEFAULT_REMOTE_BASE : "");
     const token = String(tokenRaw ?? $("serverTokenInput")?.value ?? "").trim();
-    if (String(raw || "").trim() && !norm) { serverResult(false, "地址格式错误：同一Wi-Fi填 <code>http://192.168.1.100:8765</code>（含端口）；公网隧道填 <code>https://xxx.trycloudflare.com</code> 或 <code>http://IP:端口</code>。"); return; }
-    if (!norm && !token) {
+    if (String(raw || "").trim() && !norm) { serverResult(false, "地址格式错误：默认请留空（自动使用固定地址 <code>https://quantai.dpdns.org</code>）；私有部署可填 <code>https://你的域名</code> 或同一Wi-Fi的 <code>http://192.168.1.100:8765</code>（含端口）。"); return; }
+    if (!target && !token) {
       API_BASE = ""; ACCESS_TOKEN = "";
       try { window.localStorage.removeItem("quantdesk_api_base"); window.localStorage.removeItem("quantdesk_access_token"); } catch (_) { /* ignore */ }
       window.location.reload(); return;
     }
-    serverResult(true, `正在测试 <code>${esc(norm || location.origin)}</code>${token ? "（携带访问口令）" : ""} …`);
+    serverResult(true, `正在测试 <code>${esc(target || location.origin)}</code>${token ? "（携带访问口令）" : ""} …`);
     try {
-      const health = await fetchServerHealth(norm || "", token);
-      API_BASE = norm;
+      const health = await fetchServerHealth(target || "", token);
+      API_BASE = target;
       ACCESS_TOKEN = token;
       try {
-        if (norm) window.localStorage.setItem("quantdesk_api_base", norm); else window.localStorage.removeItem("quantdesk_api_base");
+        if (target) window.localStorage.setItem("quantdesk_api_base", target); else window.localStorage.removeItem("quantdesk_api_base");
         if (token) window.localStorage.setItem("quantdesk_access_token", token); else window.localStorage.removeItem("quantdesk_access_token");
         window.localStorage.setItem("quantdesk_exec_mode", "conditional");
       } catch (_) { /* ignore */ }
@@ -4540,9 +4578,9 @@
     } catch (error) {
       const msg = error?.name === "AbortError" ? "连接超时（9秒）" : (error?.message || String(error));
       const netHint = /Failed to fetch|NetworkError|Load failed|fetch/i.test(msg)
-        ? `<br><b>为什么 Failed to fetch：</b>通常不是口令错，而是这个公网地址已经失效——电脑上的远程窗口/QuantDesk已关闭，或你重启过远程模式（免费隧道每次重启会换新地址）。请回到电脑远程窗口抄<b>当前最新公网地址</b>再试；同时确认电脑开机联网、手机未开会拦截该域名的代理/VPN。`
+        ? `<br><b>为什么 Failed to fetch：</b>通常不是口令错，而是连不上该地址——电脑端 QuantDesk/固定域名隧道离线、手机网络或代理/VPN 拦截，或地址填错。请确认电脑开机联网；默认固定地址请留空即可，无需手动填写。`
         : "";
-      serverResult(false, `连接失败：${esc(msg)}。${netHint}<br>同一Wi-Fi：电脑运行 <code>start-quantdesk-lan.cmd</code>，地址 <code>http://电脑局域网IP:8765</code>。<br>不同网络/4G/5G：电脑运行 <code>start-quantdesk-remote.cmd</code>，填窗口显示的<b>当前</b>公网地址 + 访问口令；电脑必须保持开机联网。访问口令错误会显示 HTTP 401。`);
+      serverResult(false, `连接失败：${esc(msg)}。${netHint}<br>默认固定地址：<code>${esc(DEFAULT_REMOTE_BASE)}</code>（访问口令留空即可；仍强制账号登录）。<br>私有部署 / 同一Wi-Fi：可填 <code>http://电脑局域网IP:8765</code>，电脑运行 <code>start-quantdesk-lan.cmd</code>；自建公网需在电脑端开启隧道/反代，并按需启用访问口令。`);
     }
   }
   // ==========================================================================
@@ -4569,6 +4607,7 @@
     applyRoleUi();
   }
   function resetClientStateForAuth() {
+    APP_DATA_READY = false;
     try { S.aiStreamController?.abort(); } catch (_) { /* ignore */ }
     S.data = null; S.accounts = []; S.brokers = []; S.selectedAccountId = null; S.qmtRuntime = null;
     S.auditLogs = []; S.auditChain = null; S.dbMeta = null;
@@ -4596,7 +4635,8 @@
     try { const u = new URL(API_BASE); return u.host || API_BASE; } catch (_) { return API_BASE; }
   }
   function registrationOpen() {
-    if (!AUTH_STATUS) return true;
+    // Unknown/unreachable server: never advertise self-registration until /api/auth/status says it is allowed.
+    if (!AUTH_STATUS) return false;
     if (AUTH_STATUS.allow_registration === false) return false;
     if (AUTH_STATUS.registration_full === true) return false;
     return true;
@@ -4793,8 +4833,7 @@
       if (res.status === 401) {
         if (isAccessTokenError(body)) {
           clearAuthSession(); resetClientStateForAuth();
-          showAuthGate("login", { notice: "访问口令已失效：请在“服务器连接 / 访问口令”重新填写后再登录。" });
-          openServerDialog().catch(() => {}).then(() => { serverResult(false, `${esc(safeApiMessage(body, 401))} 请输入电脑端显示的访问口令，再点“测试并连接”。`); });
+          showAccessTokenRequired(safeApiMessage(body, 401));
         } else {
           handleSessionExpired("登录已过期，请重新登录");
         }
@@ -4863,7 +4902,7 @@
       if (!res.ok) {
         const msg = safeApiMessage(body, res.status);
         if (res.status === 401 && isAccessTokenError(body)) {
-          setAuthGateMessage("error", `${msg} 请点击下方“服务器连接 / 访问口令”，填写电脑端显示的访问口令后重试。`);
+          setAuthGateMessage("error", `${msg} 请点击下方“服务器连接（高级）”，填写电脑端显示的访问口令后重试。`);
         } else if (res.status === 401 && mode === "login") {
           authFieldFail($("authPassword"), msg);
         } else if (res.status === 409 && mode !== "login" && /已被使用/.test(msg)) {
@@ -4883,8 +4922,8 @@
       return;
     } catch (error) {
       const msg = String(error?.message || error || "");
-      if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) {
-        setAuthGateMessage("error", "无法连接服务器（Failed to fetch）。请检查服务器地址，或点击下方“服务器连接 / 访问口令”重新连接。");
+      if (isNetworkFailureMessage(msg)) {
+        setAuthGateMessage("error", "无法连接服务器。请检查手机/电脑网络、确认电脑端已开机联网后重试；已内置固定地址时会自动连接，无需填写服务器或访问口令。");
       } else {
         setAuthGateMessage("error", `请求失败：${msg}`);
       }
@@ -4936,6 +4975,22 @@
     window.addEventListener("online", () => applyRoleUi());
     window.addEventListener("offline", () => applyRoleUi());
   }
+  function isNetworkFailureMessage(msg) {
+    return /Failed to fetch|NetworkError|Load failed|fetch failed|timed out|timeout/i.test(String(msg || ""));
+  }
+  function showAppWarning(message) {
+    const wb = $("warningBanner"); if (!wb) return;
+    wb.textContent = message; wb.hidden = false;
+  }
+  // V3.9.1: connection problems are shown inline on the login gate / app banner. The server
+  // connection dialog is an explicit "advanced" action only and is never opened automatically.
+  function showAuthConnectionError(prefix = "无法连接服务器") {
+    const target = API_BASE || "本机服务";
+    showAuthGate("login", { error: `${prefix}（${target}）。请检查网络并确认电脑端 QuantDesk 已开机联网，然后再次点击“登录”重试。已内置固定地址时会自动连接，无需填写服务器或访问口令。` });
+  }
+  function showAccessTokenRequired(message) {
+    showAuthGate("login", { error: `${message} 当前电脑端启用了访问口令：请点击下方“服务器连接（高级）”填写后再登录；固定域名默认部署无需访问口令。` });
+  }
   async function fetchAuthMeRaw() {
     const res = await fetch(apiUrl("/api/auth/me"), { cache: "no-store", headers: authHeaders() });
     let body = null; try { body = await res.json(); } catch (_) { /* ignore */ }
@@ -4943,12 +4998,12 @@
   }
   async function bootAuth() {
     AUTH_BOOTING = true;
-    showLoading("正在验证账号与会话…", "双层鉴权：服务器访问口令 + 账号会话 · 本地优先进入你的研究终端");
+    APP_DATA_READY = false;
+    showLoading("正在验证账号与会话…", "安全连接 · 账号会话 · 本地优先进入你的研究终端");
     if (isNativeShell() && !API_BASE) {
-      hideLoading();
-      AUTH_BOOTING = false;
-      await openServerDialog().catch(() => {});
-      return;
+      // Defensive fallback; app initialization already defaults the APK to DEFAULT_REMOTE_BASE.
+      API_BASE = DEFAULT_REMOTE_BASE;
+      try { window.localStorage.setItem("quantdesk_api_base", API_BASE); } catch (_) { /* ignore */ }
     }
     // V3.9: issue /api/auth/me in parallel with /api/auth/status to save a full tunnel round-trip.
     const mePromise = SESSION_TOKEN ? fetchAuthMeRaw().catch((err) => ({ __error: err })) : null;
@@ -4959,11 +5014,8 @@
       if (!res.ok) {
         hideLoading();
         AUTH_BOOTING = false;
-        if (res.status === 401) {
-          $("warningBanner").hidden = true;
-          await openServerDialog().catch(() => {});
-          const msg = isAccessTokenError(body) ? safeApiMessage(body, 401) : "需要访问口令：当前电脑端启用了公网/远程访问保护（HTTP 401）。";
-          serverResult(false, `${esc(msg)} 请输入电脑端 <code>start-quantdesk-remote.cmd</code> 窗口显示的访问口令，再点“测试并连接”。本机无口令模式请留空。`);
+        if (res.status === 401 && isAccessTokenError(body)) {
+          showAccessTokenRequired(safeApiMessage(body, 401));
           return;
         }
         throw Object.assign(new Error(safeApiMessage(body, res.status)), { status: res.status, body: body || null });
@@ -4973,14 +5025,13 @@
       hideLoading();
       AUTH_BOOTING = false;
       const msg = String(error?.message || error || "");
-      if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) {
-        $("warningBanner").hidden = true;
-        await openServerDialog().catch(() => {});
-        serverResult(false, `无法连接已保存的服务器 <code>${esc(API_BASE || "当前地址")}</code>：<b>Failed to fetch</b>。免费隧道重启后公网地址会变化，或电脑远程窗口/QuantDesk已关闭。请到电脑远程窗口抄<b>当前最新公网地址</b>填入上方，再点“测试并连接”。`);
+      if (isNetworkFailureMessage(msg)) {
+        // V3.9.1: no automatic server/token popup. Stay on the login gate with an actionable note;
+        // tapping 登录 retries the fixed endpoint. The advanced dialog is always user-opened.
+        showAuthConnectionError();
         return;
       }
-      $("warningBanner").textContent = `终端初始化失败：${msg}。请确认本地服务正在运行并刷新页面。`;
-      $("warningBanner").hidden = false;
+      showAuthGate("login", { error: `终端初始化失败：${msg}。请稍后重试；若持续失败，请检查电脑端服务状态。` });
       return;
     }
     AUTH_STATUS = status || {};
@@ -4992,14 +5043,11 @@
       hideLoading();
       AUTH_BOOTING = false;
       const msg = String(error?.message || error || "");
-      if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) {
-        $("warningBanner").hidden = true;
-        await openServerDialog().catch(() => {});
-        serverResult(false, `无法连接已保存的服务器 <code>${esc(API_BASE || "当前地址")}</code>：<b>Failed to fetch</b>。免费隧道重启后公网地址会变化，或电脑远程窗口/QuantDesk已关闭。请到电脑远程窗口抄<b>当前最新公网地址</b>填入上方，再点“测试并连接”。`);
+      if (isNetworkFailureMessage(msg)) {
+        showAuthConnectionError();
         return;
       }
-      $("warningBanner").textContent = `终端初始化失败：${msg}。请确认本地服务正在运行并刷新页面。`;
-      $("warningBanner").hidden = false;
+      showAuthGate("login", { error: `终端初始化失败：${msg}。请稍后重试。` });
       return;
     }
     const { res: meRes, body: meBody } = me;
@@ -5007,9 +5055,7 @@
       hideLoading();
       AUTH_BOOTING = false;
       if (meRes.status === 401 && isAccessTokenError(meBody)) {
-        $("warningBanner").hidden = true;
-        await openServerDialog().catch(() => {});
-        serverResult(false, `${esc(safeApiMessage(meBody, 401))} 请输入电脑端 <code>start-quantdesk-remote.cmd</code> 窗口显示的访问口令，再点“测试并连接”。`);
+        showAccessTokenRequired(safeApiMessage(meBody, 401));
         return;
       }
       if (meRes.status === 401 || !meBody?.user) {
@@ -5019,8 +5065,7 @@
         toast("登录已过期，请重新登录", "info", 4200);
         return;
       }
-      $("warningBanner").textContent = `终端初始化失败：${safeApiMessage(meBody, meRes.status)}。请刷新页面重试。`;
-      $("warningBanner").hidden = false;
+      showAuthGate("login", { error: `终端初始化失败：${safeApiMessage(meBody, meRes.status)}。请稍后重试。` });
       return;
     }
     if (meBody.limits) {
@@ -5045,21 +5090,22 @@
           return;
         }
         if (isAccessTokenError(error.body)) {
-          $("warningBanner").hidden = true;
-          await openServerDialog().catch(() => {});
-          serverResult(false, `${esc(safeApiMessage(error.body, 401))} 请输入电脑端 <code>start-quantdesk-remote.cmd</code> 窗口显示的访问口令，再点“测试并连接”。`);
+          showAccessTokenRequired(safeApiMessage(error.body, 401));
           return;
         }
       }
       const msg = String(error?.message || error || "");
-      if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) {
-        $("warningBanner").hidden = true;
-        await openServerDialog().catch(() => {});
-        serverResult(false, `无法连接已保存的服务器 <code>${esc(API_BASE || "当前地址")}</code>：<b>Failed to fetch</b>。免费隧道重启后公网地址会变化，或电脑远程窗口/QuantDesk已关闭。请到电脑远程窗口抄<b>当前最新公网地址</b>填入上方，再点“测试并连接”。`);
+      if (APP_DATA_READY) {
+        // The user already completed login and the terminal is painted (possibly from the local
+        // cache). Keep the app usable and surface the outage as a banner instead of a modal.
+        showAppWarning(`暂时无法获取最新行情（${msg}）。当前显示上次缓存，请检查网络后刷新重试。`);
         return;
       }
-      $("warningBanner").textContent = `终端初始化失败：${msg}。请确认本地服务正在运行并刷新页面。`;
-      $("warningBanner").hidden = false;
+      if (isNetworkFailureMessage(msg)) {
+        showAuthConnectionError("暂时无法获取行情数据");
+        return;
+      }
+      showAuthGate("login", { error: `终端初始化失败：${msg}。请稍后重试。` });
     }
   }
   async function loadInitialData() {
@@ -5073,7 +5119,7 @@
       S.data = cached.data;
       S.accounts = []; S.brokers = []; S.qmtRuntime = null; S.dbMeta = null; S.auditChain = null; S.auditLogs = [];
       S.selectedAccountId = null; S.execMode = "conditional";
-      renderAll(); hideLoading();
+      renderAll(); hideLoading(); APP_DATA_READY = true;
     } else {
       showLoading("正在接入沪深A股与场内基金行情…", "沪深A股快照 + 场内基金列表 → 六因子初筛 → 订单流/大单成本获利/热力/情绪深研 → 基金独立模型");
     }
@@ -5102,6 +5148,7 @@
     renderAll();
     renderExecMode();
     hideLoading();
+    APP_DATA_READY = true;
     AUTH_BOOTING = false;
     // V3.9: fill the full universe in the background (fast first paint) and poll the freshness probe
     // soon after boot so an auto/opened refresh is shown within seconds rather than after a manual reload.

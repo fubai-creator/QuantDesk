@@ -287,3 +287,44 @@ TypeError: unsupported format string passed to NoneType.__format__
 - 已完成：① Named Tunnel 切换并验证固定域名 `https://quantai.dpdns.org` + 看门狗自愈；② Cloudflare Active/NS 核对。
 - **开机自启（已完成并实测）**：计划任务创建被拒（当前无管理员），`install_startup.ps1` 回退为启动文件夹快捷方式 `QuantDesk Named Tunnel.lnk` → 隐藏运行 `C:\Users\Public\QuantDesk\start_named_stack.ps1`（同时拉起后端/命名隧道/看门狗，互斥幂等）；运行时副本在 Public。19:00:46 手动停掉全部相关进程（backend/cloudflared/watchdog），19:00:47 执行隐藏启动脚本 → 19:00:49 后端启动、19:00:53 就绪、命名隧道与看门狗启动、**19:00:57 固定域名恢复 200**；`startup.log` 留痕。需用户登录 Windows（可锁屏）；系统服务级需管理员。
 - 尚未完成：① 手机 App “服务器连接”改为 `https://quantai.dpdns.org`（口令留空）后复测；② 真机 Android 安装 3.9.0 APK 验证 device_id 持久化/返回键/双指缩放；③ 固定域名外部链路仍 2–7s，若体验仍不佳可考虑 VPS/更优线路。
+
+## 10. 2026-12-28 晚 V3.9.1：去掉启动服务器/口令弹窗、内置固定地址、安全免口令
+
+> 用户最新反馈：地址已经固定，每次打开不应再弹出填服务器地址/口令的窗口，应自动填好并直接连接；访问口令只是安全手段之一，目前暂时关闭；正式发布如何在不要求每次输入口令的前提下保证安全——“有好办法直接执行即可”。
+
+### 10.1 启动不再弹窗：内置固定地址 + 失败内联提示
+
+- `terminal/app.js` 增加 `DEFAULT_REMOTE_BASE = "https://quantai.dpdns.org"`：`isNativeShell()` 为真时默认使用该地址；旧版保存的 `*.trycloudflare.com` 临时地址自动丢弃并迁移为固定地址；旧存储会被写为固定地址，避免跨标签/focus 重新加载；非原生浏览器保持同源，不影响桌面开发/局域网。
+- `bootAuth` 与 `revalidateSession` 中所有自动 `openServerDialog()` 调用移除：`/api/auth/status`/`/api/auth/me` 网络失败、HTTP 401 访问口令错误、`bootApp` 失败都只显示登录页内联错误或已登录页顶部提示；用户再次点“登录”即可重试。已加载缓存行情后刷新失败时保留终端并显示顶部横幅，不再强制回登录页。
+- `serverDialog` 只保留用户主动入口（登录页“服务器连接（高级）”、顶栏图标、我的菜单）；文案改为“正常情况下无需打开/修改”。访问口令字段移入 `<details id="serverTokenDetails">` 折叠区，默认收起；若电脑端启用访问口令则打开该区。服务器地址留空在 APK 中仍解析为固定地址；重置按钮在 APK 中恢复固定地址，在桌面浏览器中清除自定义地址回同源。
+- 登录页文案改为“默认自动连接固定服务器，无需填写服务器地址或访问口令”；新增 30 天滑动会话说明；`registrationOpen()` 在 `/api/auth/status` 未知时返回 false，离线时不显示自助注册入口。
+- Playwright 原生壳模拟 **19/19 PASS**：默认固定地址、请求只到固定域、无自动弹窗、地址预填、口令折叠、旧 trycloudflare 迁移、离线内联错误（含“自动连接/无需填写”文案）、无 JS 错误。
+
+### 10.2 安全方案：把共享口令换成账号 + 设备级滑动会话 + 限流
+
+- **为什么**：共享访问口令是部署层门禁，无法识别个人、泄露影响全体、新设备每次要输入。正式软件应为 HTTPS + 个人账号 + 长期设备会话 + 可撤销 + 限流；共享口令保留作私有部署可选层。
+- **滑动会话（`quantdesk/auth.py`）**：`SESSION_RENEW_BEFORE_DAYS=15`；`get_session_user` 在有效会话剩余不足 15 天时把 `expires_at` 延长到 `now+30天` 并持久化（与 `last_seen_at` 120s 节流同一事务）；剩余 ≥15 天不写库；已过期/已撤销/被停用会话不续期；并发已撤销/过期时 UPDATE 的 `WHERE revoked_at IS NULL AND expires_at>now` 保护避免“复活”。
+- **登录限流（`quantdesk/main.py`）**：新增 `login-ip:{ip}` 40 次/5 分钟；保留 `login:{ip}:{username}` 10 次/5 分钟；触发返回 429 + `Retry-After: 300`；先检查 IP 预算，被 IP 限流时不进入密码校验。注册 20 次/5 分钟 + 生产关闭注册仍保留。
+- **基础安全头**：新增中间件设置 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Permissions-Policy: camera=(), microphone=(), geolocation=()`；`X-Forwarded-Proto: https`/https 时增加 HSTS `max-age=31536000`。生产实测全部经 Cloudflare 透传。
+- **文档**：新增 [docs/SECURITY.md](SECURITY.md) 说明现状、控制、残余风险与路线图（TOTP/Passkeys、Android Keystore、CSP、边缘 WAF/限流、登录安全审计、release 签名 APK）。
+- **测试**：更新 `tests/test_v36_auth_admin.py` 两个旧 TTL 测试以符合滑动语义；新增 IP 全局/账号限流、安全头、滑动续期阈值/持久化/旧到期后仍有效/30 天闲置过期等断言。`pytest` 全量 **136 passed**。
+
+### 10.3 版本、构建、部署与生产核验
+
+- 版本 **3.9.1** / schema **12**；APK **3.9.1 / versionCode 41**（4.11MB，签名 SHA-256 与旧版一致 `c5eeb8a7…62078b`）；EXE **82.76MB**；SW `quantdesk-shell-v3.9.1`；`app.js?v=3.9.1`。
+- 构建：APK 19:52:15；EXE 19:56:07（含安全头中间件重建）。APK 内 `assets/public/assets/app.js`、`index.html` 与磁盘一致，含默认固定地址。
+- 部署：19:56–19:58 `scripts\update_backend.ps1 -NoToken`，保留命名隧道 PID/固定域名；新后端就绪 3.9.1/schema 12。部署窗口内 19:57:52–19:58:09 Cloudflare 边缘 QUIC 出现 `no recent network activity` 重连，外部一度 502/530，cloudflared 自动重连后恢复；这不是新版本接口故障，之后连续核验通过。
+- **生产核验 33/33 PASS**：
+  - `/api/health`=3.9.1/schema 12；`/api/auth/status`=version 3.9.1、user_count 7、allow_registration=false、max_sessions=5；无登录 `/api/market`=401 `login_required`；根页引用 `app.js?v=3.9.1`；部署版 `app.js` 含固定地址与内联连接错误函数。
+  - 安全头：nosniff / DENY / no-referrer / Permissions-Policy / HSTS 全部存在且经 Cloudflare。
+  - 无口令登录 200；新会话 TTL≈30 天。把临时诊断会话到期改到 10 天后 → `/api/auth/me` 后到期自动续到约 30 天后并写入 DB，再请求保持不变；退出后删除临时行，未触碰原 Android 会话与 7 账号/14 报告/29294 资金流。
+  - 真实生产链路 + 原生壳模拟（本地页面资源 + Android UA + Capacitor 注入）：自动选择固定域、`serverDialog` 打开次数 0；填账号密码后登录成功；登录完成约 8.9s、全量 universe 约 25.7s（受 Cloudflare 外部链路影响）；全部 11 次 API 请求指向固定域，device_id 已生成，页面无 JS 错误；测试浏览器会话调用 logout 并删除行。
+- dev `scripts/verify.py` **31/31 PASS**；本地非原生 UI smoke 通过（登录→首屏约 1s、设备 id 生成、无 JS 错误）。
+- 手机端：安装 3.9.1 APK 后无需再填地址/口令；旧 trycloudflare 存储自动迁移；账号会话若仍有效可直接进入。旧 3.9.0 APK 仍可用但需手动保持旧地址/旧版本行为，建议升级。
+
+### 10.4 下一步（未完成/不夸大）
+
+- 真机安装 3.9.1 APK 验证：覆盖升级保留会话/设备 id、旧 trycloudflare 迁移、无弹窗、返回键、K 线手势；若覆盖后会话已失效，重新登录一次即可。
+- TOTP/Passkeys（新设备/敏感操作二次验证）、Android Keystore 加密令牌 + 生物识别、CSP 收敛、Cloudflare WAF/边缘限流、登录失败安全审计/告警、release 签名 APK。
+- 管理员密码仍为用户自管；建议改为强且唯一密码并开启 Cloudflare/GitHub 2FA（密码不写入仓库/文档）。
+- 免费 Cloudflare 外部链路仍有波动（本次登录后全量加载 25.7s）；打开秒开/缓存与固定域名已就绪，若正式发布对首屏稳定性要求高，建议迁到更优线路/VPS。

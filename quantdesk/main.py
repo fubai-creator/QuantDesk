@@ -149,6 +149,26 @@ async def _access_guard(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    """V3.9.1 baseline hardening headers for the public web/API surface.
+
+    CSP is intentionally not enabled yet (the terminal supports private/custom API origins and
+    dynamic inline styles); it remains on the security roadmap in docs/SECURITY.md.
+    """
+
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    # HSTS only over HTTPS. Cloudflare terminates TLS and forwards X-Forwarded-Proto to the origin.
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if request.url.scheme == "https" or proto == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
+
+
 def _current_user(request: Request) -> dict[str, Any]:
     user = getattr(request.state, "user", None)
     if not user:
@@ -196,6 +216,12 @@ def _client_meta(request: Request) -> tuple[str, str]:
 
 _AUTH_THROTTLE: dict[str, list[float]] = {}
 _AUTH_THROTTLE_LOCK = threading.Lock()
+# V3.9.1 brute-force limits for POST /api/auth/login (5-minute sliding window).
+# - per client IP + normalized username: 10 attempts (existing behaviour)
+# - per client IP overall: 40 attempts, so rotating usernames from one address is also capped.
+LOGIN_ACCOUNT_LIMIT = 10
+LOGIN_IP_LIMIT = 40
+LOGIN_WINDOW_SECONDS = 300
 
 
 def _throttle_allowed(key: str, *, limit: int = 10, window_seconds: int = 300) -> bool:
@@ -617,9 +643,20 @@ def auth_register(payload: RegisterRequest, http_request: Request) -> JSONRespon
 @app.post("/api/auth/login")
 def auth_login(payload: LoginRequest, http_request: Request) -> JSONResponse:
     ip, _ = _client_meta(http_request)
+    # Check the broader per-IP budget first so a blocked address does not consume username budget.
+    if not _throttle_allowed(f"login-ip:{ip}", limit=LOGIN_IP_LIMIT, window_seconds=LOGIN_WINDOW_SECONDS):
+        raise HTTPException(
+            status_code=429,
+            detail="该网络登录尝试次数过多，请 5 分钟后再试。",
+            headers={"Retry-After": str(LOGIN_WINDOW_SECONDS)},
+        )
     throttle_key = f"login:{ip}:{str(payload.username or '').strip().lower()[:64]}"
-    if not _throttle_allowed(throttle_key, limit=10, window_seconds=300):
-        raise HTTPException(status_code=429, detail="登录尝试次数过多，请 5 分钟后再试。")
+    if not _throttle_allowed(throttle_key, limit=LOGIN_ACCOUNT_LIMIT, window_seconds=LOGIN_WINDOW_SECONDS):
+        raise HTTPException(
+            status_code=429,
+            detail="登录尝试次数过多，请 5 分钟后再试。",
+            headers={"Retry-After": str(LOGIN_WINDOW_SECONDS)},
+        )
     try:
         user = auth.authenticate(payload.username, payload.password)
         ip, ua = _client_meta(http_request)

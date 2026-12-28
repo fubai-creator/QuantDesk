@@ -632,3 +632,9 @@
   .short-bt-vs { justify-self: center; }
   .short-bt-side > strong { font-size: 19px; }
 }
+
+/* V3.9.1: the optional access-token field lives in a collapsed private-deployment section. */
+.server-token-details { margin: 2px 0 10px; border: 1px solid #253e57; border-radius: 8px; padding: 8px 10px; background: rgba(8, 20, 33, 0.4); }
+.server-token-details > summary { cursor: pointer; font-size: 10px; color: #91abc4; line-height: 1.6; user-select: none; }
+.server-token-details[open] > summary { margin-bottom: 8px; }
+.server-token-details .server-url-field { margin-bottom: 0; }

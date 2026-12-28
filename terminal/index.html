@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="description" content="量策 QuantDesk V3：沪深A股+场内基金多因子研究、大单成本获利、流式AI与真实QMT券商网关">
   <meta name="theme-color" content="#08111d">
-  <title>量策 QuantDesk V3.9 · 选股 · 规则交易 · AI策略 · 我的</title>
+<title>量策 QuantDesk V3.9.1 · 自动连接 · 选股 · 规则交易 · AI策略 · 我的</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="/assets/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/assets/icon-192.png">
@@ -29,7 +29,7 @@
           <span class="auth-brand-glyph" aria-hidden="true">
             <svg viewBox="0 0 40 40"><path d="M8 8h18a7 7 0 0 1 7 7v10a7 7 0 0 1-7 7H15a7 7 0 0 1-7-7V8Z" fill="none" stroke="currentColor" stroke-width="2.3"/><path d="m23 23 9 9" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><path d="M12 20v-3m4 3v-6m4 6v-9m4 9v-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           </span>
-        <span class="auth-brand-word"><strong>量策 QuantDesk</strong><small>V3.9 · RESEARCH → RULE TRADE</small></span>
+<span class="auth-brand-word"><strong>量策 QuantDesk</strong><small>V3.9.1 · RESEARCH → RULE TRADE</small></span>
         </div>
         <div class="auth-hero-copy">
           <span class="panel-eyebrow">RESEARCH · STRATEGY · DISCIPLINE</span>
@@ -40,7 +40,7 @@
           <li><b>超级管理员 / 管理员</b><span>超级管理员管理管理员与系统设置；管理员管理普通成员；均可使用实盘账户 / 条件单 / 模型配置 / 管理后台</span></li>
           <li><b>普通成员</b><span>行情、选股、因子、自己的 AI 对话与参数；策略实验室只读，AI 对话与策略参数独立</span></li>
         </ul>
-        <p class="auth-hero-foot">本地优先 · SQLite 存储 · 会话 30 天有效 · 双层鉴权（访问口令 + 账号会话）</p>
+<p class="auth-hero-foot">本地优先 · SQLite 存储 · 账号会话 30 天滑动有效 · 设备级会话管理</p>
       </section>
       <section class="auth-card">
         <div class="auth-card-head">
@@ -81,11 +81,11 @@
       </section>
       <section class="auth-gate-meta" aria-label="服务器连接">
         <div class="auth-server-line"><span class="auth-server-dot" aria-hidden="true"></span><span>当前服务器：<strong id="authServerLabel">本机（同源）</strong></span></div>
-        <button type="button" id="authServerBtn" class="btn btn-outline">服务器连接 / 访问口令</button>
-        <p class="auth-server-note">如电脑端启用了访问口令保护，请先在“服务器连接 / 访问口令”填写口令；若电脑端已关闭口令（当前可能已关闭），直接输入账号密码登录即可。忘记密码请联系管理员重置。</p>
+        <button type="button" id="authServerBtn" class="btn btn-outline">服务器连接（高级）</button>
+        <p class="auth-server-note">默认自动连接固定服务器，无需填写服务器地址或访问口令；输入个人账号密码登录一次，之后由设备会话自动保持登录。仅私有部署启用访问口令时，才需要在“服务器连接（高级）”填写；忘记密码请联系管理员重置。</p>
       </section>
     </div>
-    <p class="auth-copyright">量策 QuantDesk V3.9.0 · 本地优先 · 仅供研究与纪律辅助，不构成投资建议</p>
+    <p class="auth-copyright">量策 QuantDesk V3.9.1 · 本地优先 · 仅供研究与纪律辅助，不构成投资建议</p>
   </div>
 
   <div id="app" class="app-shell">
@@ -127,7 +127,7 @@
       <button class="sidebar-gear" id="openStrategySettingsSide" type="button" aria-label="策略参数" title="策略参数">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Zm8.1 4.8.1-.9-.1-1 .1-.3 1.9-1.5-1.9-3.3-2.3.9c-.5-.4-1.1-.8-1.7-1l-.4-2.5h-3.8l-.4 2.5c-.6.2-1.2.6-1.7 1l-2.3-.9-1.9 3.3L7.7 11l.1.3-.1 1 .1.9-.1.3-1.9 1.5 1.9 3.3 2.3-.9c.5.4 1.1.8 1.7 1l.4 2.5h3.8l.4-2.5c.6-.2 1.2-.6 1.7-1l2.3.9 1.9-3.3-1.9-1.5Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" transform="translate(0 -.8) scale(.95)"/></svg>
       </button>
-      <div class="sidebar-version">v3.9 · AUTO REFRESH</div>
+<div class="sidebar-version">v3.9.1 · AUTO CONNECT</div>
     </aside>
 
     <div class="workspace">
@@ -145,7 +145,7 @@
         <div class="topbar-actions">
           <div class="market-state" id="marketState"><span class="status-light"></span><span id="marketStateLabel">休市</span></div>
           <div class="market-clock" id="marketClock">--:--:--</div>
-          <button id="serverConfigBtn" class="icon-btn" type="button" title="服务器连接 / 手机接入" aria-label="服务器连接">
+          <button id="serverConfigBtn" class="icon-btn" type="button" title="服务器连接（高级）" aria-label="服务器连接（高级）">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13" width="16" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="7.5" cy="7.5" r="1" fill="currentColor"/><circle cx="7.5" cy="16.5" r="1" fill="currentColor"/></svg>
           </button>
           <button id="refreshBtn" class="btn btn-refresh admin-only" type="button">
@@ -846,18 +846,18 @@
   <!-- ======================= SERVER CONNECTION / MOBILE ACCESS ======================= -->
   <dialog id="serverDialog" class="modal">
     <form id="serverForm" class="modal-card" method="dialog">
-      <div class="modal-head"><div><span class="panel-eyebrow">SERVER CONNECTION · DESKTOP + MOBILE</span><h2>服务器连接 / 手机接入</h2></div><button type="button" class="modal-close" data-close="serverDialog" aria-label="关闭">×</button></div>
-      <p class="modal-lead">电脑端默认连接本机 <code>http://127.0.0.1:8765</code>。手机App内含同一套界面，行情/AI/数据库在你电脑（或后续云主机）上计算。<b>同一Wi-Fi</b>可填局域网地址；<b>不同网络/4G/5G</b>请用电脑端 <code>start-quantdesk-remote.cmd</code> 生成的公网 <code>https://…trycloudflare.com</code> 地址 + 访问口令。</p>
-      <label class="server-url-field"><span>QuantDesk 服务器地址</span><input id="serverUrlInput" name="server_url" type="url" inputmode="url" placeholder="http://192.168.1.100:8765 或 https://xxx.trycloudflare.com" autocomplete="off"></label>
-      <label class="server-url-field server-token-field"><span>访问口令（电脑端启用口令时填写；已关闭口令/本机可留空）</span><input id="serverTokenInput" name="access_token" type="password" autocomplete="off" placeholder="电脑端 start-quantdesk-remote.cmd 窗口里显示的访问口令"></label>
+      <div class="modal-head"><div><span class="panel-eyebrow">ADVANCED CONNECTION · PRIVATE DEPLOYMENT</span><h2>服务器连接（高级）</h2></div><button type="button" class="modal-close" data-close="serverDialog" aria-label="关闭">×</button></div>
+      <p class="modal-lead"><b>正常情况下无需打开或修改本窗口。</b>App 已内置固定公网地址 <code>https://quantai.dpdns.org</code>，启动时自动连接；首次输入一次账号密码登录，之后由设备会话保持。只有使用<b>私有部署 / 自建服务器 / 同一 Wi-Fi 局域网</b>时，才需要填写下面的地址。</p>
+      <label class="server-url-field"><span>服务器地址（可留空，自动使用固定地址 https://quantai.dpdns.org）</span><input id="serverUrlInput" name="server_url" type="url" inputmode="url" placeholder="留空 = https://quantai.dpdns.org（私有部署才需填写）" autocomplete="off"></label>
+      <details id="serverTokenDetails" class="server-token-details"><summary>私有部署高级选项：访问口令（默认留空，当前固定域名部署已关闭）</summary><label class="server-url-field server-token-field"><span>访问口令（仅电脑端启用口令保护时填写）</span><input id="serverTokenInput" name="access_token" type="password" autocomplete="off" placeholder="默认留空；仅私有部署启用访问口令时填写"></label></details>
       <div class="server-help">
-        <p><b>手机第一次连接 · 同一Wi-Fi：</b>① 电脑打开 <code>start-quantdesk-lan.cmd</code>；② 查看电脑窗口/本对话框显示的局域网地址（形如 <code>http://192.168.x.x:8765</code>）；③ 手机与电脑连接同一Wi-Fi，在手机App此页面填入该地址，点击“测试并连接”。</p>
-        <p><b>手机任意网络（不同Wi-Fi/4G/5G）：</b>① 电脑双击项目内 <code>start-quantdesk-remote.cmd</code>（本机后端 + Cloudflare Tunnel 零成本穿透，电脑需保持开机联网）；② 窗口会显示公网地址（形如 <code>https://xxx.trycloudflare.com</code>）和随机访问口令；③ 手机在任意网络填入公网地址 + 访问口令，测试并连接。公网隧道地址每次重启可能变化；仍需电脑在线，Oracle/Railway常驻是后续方案。</p>
-        <p><b>电脑端：</b>留空并保存即可恢复本机直连 <code>http://127.0.0.1:8765</code>（如电脑端也启用了访问口令，仍需填口令）。<b>公网/远程模式可能启用访问口令保护（若电脑端已关闭口令则留空即可；仍需账号登录）</b>；同一Wi-Fi无口令模式仅限可信局域网，不要自行做公网端口映射。免费隧道重启后公网地址会变，请以电脑远程窗口当前显示为准。</p>
+        <p><b>默认连接（推荐）：</b>手机 App / 公开网页已内置固定地址 <code>https://quantai.dpdns.org</code>。打开即自动连接，不需要填写服务器或访问口令；只需用个人账号登录一次（会话 30 天滑动续期，活跃设备无需反复登录）。</p>
+        <p><b>私有部署 / 同一 Wi-Fi：</b>自建服务器填 <code>https://你的域名</code>；局域网填 <code>http://192.168.x.x:8765</code>（电脑端运行 <code>start-quantdesk-lan.cmd</code>，需含端口）。同一 Wi-Fi 无口令模式仅限可信局域网，不要自行做公网端口映射。</p>
+        <p><b>安全模型：</b>公网固定部署采用 <b>HTTPS + 账号登录 + 设备级会话（30 天滑动、最多 5 台、可逐设备撤销）+ 登录限流</b>，因此不再要求每次输入共享口令。访问口令只是私有部署的可选附加层；启用时在电脑端 <code>start-quantdesk-remote.cmd</code> 窗口查看并填到上方。默认部署当前关闭访问口令，但仍强制账号登录与权限校验。</p>
         <p id="serverLocalHint" class="server-local-hint"></p>
       </div>
       <div id="serverTestResult" class="llm-test-result" hidden></div>
-      <div class="modal-actions"><button type="button" id="serverResetBtn" class="btn btn-quiet">恢复本机直连</button><button type="button" id="serverTestBtn" class="btn btn-outline">测试并连接</button><button type="submit" class="btn btn-primary">保存并重新连接</button></div>
+      <div class="modal-actions"><button type="button" id="serverResetBtn" class="btn btn-quiet">恢复默认地址</button><button type="button" id="serverTestBtn" class="btn btn-outline">测试并连接</button><button type="submit" class="btn btn-primary">保存并重新连接</button></div>
     </form>
   </dialog>
 
@@ -899,7 +899,7 @@
         <div class="profile-list">
           <button type="button" class="profile-item" data-mobile-action="server">
             <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4" y="13" width="16" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7.5" cy="7.5" r="1" fill="currentColor"/><circle cx="7.5" cy="16.5" r="1" fill="currentColor"/></svg></span>
-            <span class="profile-item-text"><b>服务器连接 / 访问口令</b><small>切换本机、局域网或公网隧道地址</small></span>
+            <span class="profile-item-text"><b>服务器连接（高级）</b><small>默认自动连接固定地址，一般无需修改</small></span>
             <span class="profile-chevron" aria-hidden="true">›</span>
           </button>
           <button type="button" class="profile-item" data-mobile-action="strategy">
@@ -929,22 +929,22 @@
         <div class="profile-list">
           <button type="button" class="profile-item" data-mobile-action="about">
             <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 10.8v5.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="7.8" r="1.1" fill="currentColor"/></svg></span>
-          <span class="profile-item-text"><b>关于 QuantDesk</b><small>版本 3.9.0 · SQLite schema 12 · 更新说明</small></span>
+          <span class="profile-item-text"><b>关于 QuantDesk</b><small>版本 3.9.1 · SQLite schema 12 · 更新说明</small></span>
             <span class="profile-chevron" aria-hidden="true">›</span>
           </button>
           <button type="button" class="profile-item" data-mobile-action="tips">
             <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.4a6 6 0 0 0-3.6 10.8c.5.4.8 1 .8 1.6V17h5.6v-1.2c0-.6.3-1.2.8-1.6A6 6 0 0 0 12 3.4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.6 20.2h4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
-            <span class="profile-item-text"><b>使用提示</b><small>K 线缩放/全屏 · 返回键层级 · 公网口令安全</small></span>
+            <span class="profile-item-text"><b>使用提示</b><small>K 线缩放/全屏 · 返回键层级 · 账号会话与设备安全</small></span>
             <span class="profile-chevron" aria-hidden="true">›</span>
           </button>
         </div>
       </div>
-      <p class="mobile-menu-note">量策 QuantDesk V3.9.0 · 选股 / 规则交易 / 策略库 / 影子盘 / 复盘，不构成投资建议。</p>
+      <p class="mobile-menu-note">量策 QuantDesk V3.9.1 · 选股 / 规则交易 / 策略库 / 影子盘 / 复盘，不构成投资建议。</p>
     </div>
   </dialog>
 
   <div id="globalLoading" class="global-loading" hidden><div class="loading-card"><div class="quant-loader"><i></i><i></i><i></i><b></b></div><strong id="loadingTitle">正在计算全市场…</strong><span id="loadingDetail">全市场快照 → 六因子初筛 → 订单流/筹码/情绪深研</span></div></div>
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
-<script src="/assets/app.js?v=3.9.0"></script>
+<script src="/assets/app.js?v=3.9.1"></script>
 </body>
 </html>

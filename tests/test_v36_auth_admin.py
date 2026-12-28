@@ -502,10 +502,25 @@ def test_session_token_is_opaque_hashed_and_ttl_is_30_days(auth_env, monkeypatch
     for bad_token in (None, "", "   ", token + "x", token[:-1], "not-a-token"):
         assert auth.get_session_user(bad_token) is None
 
-    # Still valid one second before expiry; rejected at the exact expiry instant.
-    clock.advance(days=29, hours=23, minutes=59, seconds=59)
-    assert auth.get_session_user(token) is not None
-    clock.advance(seconds=1)
+    # V3.9.1 sliding sessions: while >=15 days remain, use does not change expires_at.
+    clock.advance(days=14, hours=23, minutes=59, seconds=59)  # 15 days + 1 second left
+    info = auth.get_session_user(token)
+    assert info is not None and info["session"]["expires_at"] == "2027-01-26T10:00:00+08:00"
+    # Once fewer than 15 days remain, the next successful lookup extends to now + 30 days.
+    clock.advance(seconds=2)
+    info = auth.get_session_user(token)
+    assert info is not None
+    renewed_expiry = (clock.now + timedelta(days=30)).isoformat(timespec="seconds")
+    assert info["session"]["expires_at"] == renewed_expiry
+    with db.read_conn() as conn:
+        stored = conn.execute("SELECT expires_at FROM user_sessions WHERE id=?", (session["id"],)).fetchone()
+    assert stored["expires_at"] == renewed_expiry
+    # Past the original expiry the renewed token is still valid; at exactly 15 days remaining it is
+    # not extended again. After 30 idle days from the renewal, the session expires for real.
+    clock.advance(days=15)
+    info = auth.get_session_user(token)
+    assert info is not None and info["session"]["expires_at"] == renewed_expiry
+    clock.advance(days=15, seconds=2)
     assert auth.get_session_user(token) is None
 
 
@@ -523,7 +538,8 @@ def test_expired_sessions_are_excluded_from_lists_and_cleaned_on_new_login(auth_
     # t0 + 30d + 59m59s: s1 is already expired, s2 still has one second left.
     clock.advance(days=30, seconds=-1)
     assert auth.get_session_user(token1) is None
-    assert auth.get_session_user(token2) is not None
+    # Do not call get_session_user(token2) here: V3.9.1 sliding renewal would extend its last
+    # second. Listing sessions is read-only and proves it is still active.
 
     own = auth.list_own_sessions(admin["id"], s2["id"])
     assert [s["id"] for s in own] == [s2["id"]]
@@ -2031,3 +2047,66 @@ def test_api_access_token_layer_with_sessions_and_legacy_headers(api_env, monkey
     assert resp.status_code == 200 and resp.json()["revoked"] is True
     resp = client.get("/api/auth/me", headers={**server, **_bearer(alice_token)})
     assert resp.status_code == 401 and resp.json()["code"] == "login_required"
+
+
+# ===========================================================================
+# 10. V3.9.1 login brute-force hardening (per account + global per-IP budgets)
+# ===========================================================================
+def test_login_per_ip_global_throttle_caps_username_rotation(api_env, monkeypatch):
+    """V3.9.1: 40 attempts from one address across rotating usernames are blocked for 5 minutes."""
+
+    assert api_env.main.LOGIN_IP_LIMIT == 40 and api_env.main.LOGIN_WINDOW_SECONDS == 300
+    calls = {"n": 0}
+
+    def _fail(*_args, **_kwargs):
+        calls["n"] += 1
+        raise auth.AuthUnauthorizedError("用户名或密码错误。")
+
+    # Skip 40 real PBKDF2 verifications; the endpoint logic under test is the throttle layer.
+    monkeypatch.setattr(auth, "authenticate", _fail)
+    client = api_env.client
+    attacker = {"X-Forwarded-For": "203.0.113.77"}
+    for i in range(api_env.main.LOGIN_IP_LIMIT):
+        resp = client.post("/api/auth/login", headers=attacker, json={"username": f"rotate{i}", "password": "WrongPass#1"})
+        assert resp.status_code == 401, resp.text
+    assert calls["n"] == api_env.main.LOGIN_IP_LIMIT
+
+    blocked = client.post("/api/auth/login", headers=attacker, json={"username": "another-name", "password": "WrongPass#1"})
+    assert blocked.status_code == 429
+    assert "该网络登录尝试次数过多" in blocked.json()["detail"]
+    assert blocked.headers.get("retry-after") == "300"
+    assert calls["n"] == api_env.main.LOGIN_IP_LIMIT  # rejected before password verification
+
+    # Another client IP keeps its own budget and still reaches authentication.
+    other = client.post("/api/auth/login", headers={"X-Forwarded-For": "203.0.113.78"}, json={"username": "another-name", "password": "WrongPass#1"})
+    assert other.status_code == 401
+    assert calls["n"] == api_env.main.LOGIN_IP_LIMIT + 1
+
+
+def test_login_per_account_throttle_is_still_enforced_within_ip_budget(api_env, monkeypatch):
+    monkeypatch.setattr(auth, "authenticate", lambda *_a, **_k: (_ for _ in ()).throw(auth.AuthUnauthorizedError("用户名或密码错误。")))
+    client = api_env.client
+    headers = {"X-Forwarded-For": "203.0.113.90"}
+    for _ in range(10):
+        assert client.post("/api/auth/login", headers=headers, json={"username": "Feng", "password": "WrongPass#1"}).status_code == 401
+    blocked = client.post("/api/auth/login", headers=headers, json={"username": "feng", "password": "WrongPass#1"})
+    assert blocked.status_code == 429
+    assert "登录尝试次数过多" in blocked.json()["detail"]
+    assert blocked.headers.get("retry-after") == "300"
+    # The same username from a different IP is independent.
+    assert client.post("/api/auth/login", headers={"X-Forwarded-For": "203.0.113.91"}, json={"username": "feng", "password": "WrongPass#1"}).status_code == 401
+
+
+def test_security_headers_are_set_and_hsts_requires_https(api_env):
+    client = api_env.client
+    plain = client.get("/api/health", headers={"X-Forwarded-Proto": "http"})
+    assert plain.status_code == 200
+    assert plain.headers["x-content-type-options"] == "nosniff"
+    assert plain.headers["x-frame-options"] == "DENY"
+    assert plain.headers["referrer-policy"] == "no-referrer"
+    assert "camera=()" in plain.headers["permissions-policy"]
+    assert "strict-transport-security" not in plain.headers
+    # Cloudflare/other TLS terminators forward X-Forwarded-Proto=https.
+    secure = client.get("/api/health", headers={"X-Forwarded-Proto": "https"})
+    assert secure.status_code == 200
+    assert secure.headers["strict-transport-security"] == "max-age=31536000"

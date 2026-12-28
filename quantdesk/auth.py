@@ -29,6 +29,10 @@ from .service import clean_settings, load_settings
 PBKDF2_ITERATIONS = 240_000
 SESSION_DAYS = 30
 SESSION_TOUCH_SECONDS = 120
+# V3.9.1 sliding sessions: once a valid session has fewer than this many days left, any
+# authenticated request extends it back to SESSION_DAYS from now. A device that is used regularly
+# therefore stays signed in without re-entering a password; a device idle for SESSION_DAYS expires.
+SESSION_RENEW_BEFORE_DAYS = 15
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-\u4e00-\u9fff]{2,32}$")
 ROLES = {"admin", "user"}
 USER_STATUSES = {"active", "disabled"}
@@ -673,11 +677,41 @@ def get_session_user(token: str | None) -> dict[str, Any] | None:
         stale = (now_cn() - last).total_seconds() > SESSION_TOUCH_SECONDS
     except ValueError:
         stale = True
-    if stale:
+    # V3.9.1 sliding renewal. Expired/revoked rows already returned above, so renewal can never
+    # resurrect an expired session. The DB write is skipped on the common path (>=15 days left).
+    renew = False
+    try:
+        expires_at = datetime.fromisoformat(str(row["expires_at"]))
+        current = now_cn()
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=current.tzinfo)
+        renew = (expires_at - current) < timedelta(days=SESSION_RENEW_BEFORE_DAYS)
+    except (TypeError, ValueError):
+        renew = False
+    if stale or renew:
+        fields: list[str] = []
+        params: list[Any] = []
+        if stale:
+            fields.append("last_seen_at=?")
+            params.append(now)
+        new_expires = ""
+        if renew:
+            new_expires = _now_plus(days=SESSION_DAYS)
+            fields.append("expires_at=?")
+            params.append(new_expires)
         with db_module.write_conn() as conn:
-            conn.execute("UPDATE user_sessions SET last_seen_at=? WHERE id=?", (now, row["id"]))
+            # Guard against a concurrent logout/revocation or expiry between the read and write.
+            cur = conn.execute(
+                f"UPDATE user_sessions SET {', '.join(fields)} WHERE id=? AND revoked_at IS NULL AND expires_at>?",
+                (*params, row["id"], now),
+            )
+            if not cur.rowcount:
+                return None
         row = dict(row)  # type: ignore[assignment]
-        row["last_seen_at"] = now
+        if stale:
+            row["last_seen_at"] = now
+        if renew:
+            row["expires_at"] = new_expires
     user = {
         "id": row["user_id"],
         "username": row["username"],

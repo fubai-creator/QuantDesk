@@ -1,9 +1,11 @@
-# 量策 QuantDesk V3.9 · 打开秒开/自动刷新 · 设备级登录去重 · 固定域名（Named Tunnel）· 五项导航 · 规则交易 · 研究候选
+# 量策 QuantDesk V3.9.1 · 内置固定域名自动连接 · 账号会话滑动续期 · 秒开/自动刷新 · 设备级登录去重 · 五项导航 · 规则交易
 > **QuantDesk (量策)** is a local-first A-share & on-exchange fund research terminal: multi-factor screening, deep order-flow/cost analytics, a streaming AI strategy hub with persistent multi-conversation memory, broker-native conditional-order worklists, QMT gateway, strategy backtest lab, virtual shadow portfolios, daily review, and a Capacitor Android app. Built with FastAPI + SQLite + vanilla JS; tested with pytest + Playwright.
 >
 > **GitHub 仓库：[fubai-creator/QuantDesk](https://github.com/fubai-creator/QuantDesk)**　｜　**运行地址：[http://127.0.0.1:8765](http://127.0.0.1:8765)**　｜　Python 3.13 / FastAPI / SQLite WAL / 原生前端 / Capacitor Android / PyInstaller
 > **V3.7 新增（2026-12-27晚，针对本轮 6 项反馈）：** ① **管理后台↔客户端无缝切换**：浏览器端打开同源 `/admin`（不再拼 API 地址导致跨 origin 丢会话），进入后台/返回客户端均免重连免重登；跨标签同步登录/退出/服务器变更。② **超级管理员 + 登录数量限制**：首个账号自动为超级管理员（`is_super=true`），**不可被删除/停用/降级**；普通管理员只能管理普通成员；新增 `max_users`（默认20）与 `max_sessions_per_user`（默认3，第 N+1 台设备登录返回409），管理端“系统设置”可调。③ **K线近一年 + 可缩放**：日K由160根扩到 **300个交易日（约1年以上）**（实测 2025-09-29→2026-12-25），默认近一年，支持 3月/6月/1年/全部、双指捏合/拖动平移/滚轮/按钮缩放、全屏放大、十字光标与高清重绘。④ **Android 返回键逐级返回**：点击弹窗→关闭、抽屉→收起、策略/账户子页→上一级；一级导航模块或登录页按返回才回桌面（原生 `OnBackPressedDispatcher` 已编译进 APK）。⑤ **抽屉排版**：× 移入头部独立列，≥44px 点击区，320–430px/1440px 均不压股价。⑥ **“设置”改“我的”**：个人中心含资料/角色徽章/服务器/设备数、账号与安全/退出、设置（服务器/策略/AI模型/刷新/管理后台）、关于；普通成员隐藏管理员项。
 > **V3.6 新增（2026-12-27晚，账号体系/多用户/管理端）：** ① **SQLite 账号体系（schema v9）**：注册/登录/退出、PBKDF2-SHA256 密码（24万次迭代+随机盐）、30天会话（DB只存token哈希）、登录限流、改密/我的设备/管理员重置密码、本地管理员恢复脚本；首个账号自动为管理员并**认领 V3.5 旧 AI 对话与策略参数**。② **独立用户识别**：AI对话/消息与策略参数按用户隔离（跨用户404、不复制全局AI报告）；每台手机登录都是独立会话，可在账号/管理端逐设备撤销。③ **角色权限**：普通成员可用行情/选股/深研/AI/自己的参数与只读策略库/影子盘/复盘；实盘账户、条件单、审计、模型配置、刷新、回测/模拟写操作、管理端仅管理员（中间件403 + 前端锁定/隐藏）。④ **独立管理后台 `/admin`**：概览统计、用户管理（新增/编辑/重置密码/停用/删除/撤销会话）、在线会话/设备、自助注册开关、操作日志；APK内置 `/admin.html`。⑤ **公网地址/跨网连接**：免费隧道不保证永久固定地址；启动器优先保留 Cloudflare Quick Tunnel（无外网拦截页、跨网络更可靠；本机自检失败也不会丢弃已注册隧道），Cloudflare 不可用时才回退 LocalTunnel（固定子域名优先）/Serveo；重连期间保留原URL并显示新地址；永久固定需 ngrok静态域名/Cloudflare Named Tunnel/Tailscale Funnel/云主机（见[ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)）。⑥ V3.5 的手机安全区/底部7项导航/AI多对话与V3.0–V3.5策略/影子盘/复盘全部保留。
+
+> **V3.9.1 新增（2026-12-28 晚，针对“去掉启动服务器弹窗 / 安全免口令”反馈）：** ① **App 自动连接，不再弹服务器/口令窗口**：APK/前端内置固定地址 `https://quantai.dpdns.org`；旧临时 `trycloudflare` 地址自动迁移；网络异常只在登录页内联提示；服务器连接降级为手动“高级设置”，访问口令折叠为私有部署选项。② **免反复输口令的安全方案**：HTTPS 固定域名 + 个人账号登录 + **30 天滑动会话（剩余不足 15 天自动续到 30 天；活跃设备免重登、闲置 30 天失效）** + 设备上限 5/逐台撤销 + 登录 **IP+账号 10 次/5 分钟** 与 **单 IP 40 次/5 分钟** 双限流 + 基础安全头（含 HSTS）；共享口令仅作私有部署可选层。③ 已验证：pytest **136 passed**、原生壳模拟 **19/19**、生产链路 **33/33**；APK **3.9.1 / versionCode 41**、EXE **82.76MB**，固定地址仍为 `https://quantai.dpdns.org`。完整安全模型/边界/路线图见 [docs/SECURITY.md](docs/SECURITY.md)。
 
 > **V3.9 新增（2026-12-28 晚，针对本轮打开慢/旧数据/设备数/固定地址反馈）：** ① **打开秒开**：首屏先取轻量 `/api/market?lite=1`（不含约5MB universe）→ 后台补全；最近轻量快照存 IndexedDB，**再次打开先用缓存瞬间渲染**（本地/断网实测 0.13s），Service Worker 改 stale-while-revalidate，`/api/auth/status`+`/api/auth/me` 并行。② **打开即最新**：服务端自动刷新调度（交易日约每 90 秒、收盘后补刷一次；访问行情时过期也会后台触发；普通成员也可）；前端改为每 10 秒轮询轻量 `/api/market/meta`，仅变化时才重拉完整行情（不再每 20 秒下载 6.6MB）；后台刷新完成自动重绘。③ **设备级登录去重（schema 12）**：同浏览器/同 APK 安装生成稳定 `device_id`，再次登录**替换本设备旧会话**（不占新名额）；旧 UA 会话升级时替换；上限默认 3→生产已设 **5**。④ **固定公网地址**：新增 [docs/NAMED_TUNNEL_SETUP.md](docs/NAMED_TUNNEL_SETUP.md) 与 `scripts\setup_named_tunnel.ps1`；DigitalPlat 免费二级域名 `quantai.dpdns.org` 的 NS1/NS2 要填 **Cloudflare 分配的两个 nameserver**（先在 Cloudflare 添加域名拿 NS，不是 ns1.digitalplat.net）；Zone Active 后运行脚本并授权一次即可固定 `https://quantai.dpdns.org`。**已切换为固定地址：`https://quantai.dpdns.org`**（Cloudflare Named Tunnel，2026-12-28 18:52 完成；旧 Quick Tunnel 已停）；访问口令层仍临时关闭（账号登录仍强制，自助注册关闭）。
 
@@ -17,7 +19,47 @@
 
 ---
 
+## V3.9.1 交付（2026-12-28 晚）：内置固定域名自动连接 · 去掉启动服务器弹窗 · 会话滑动续期 · 登录加固
+
+> 针对最新反馈：① 地址已经固定，每次打开不应再弹出“服务器连接 / 访问口令”窗口，应该自动填好并直接连接；② 访问口令只是安全手段之一，目前暂时关闭，正式发布如何在不要求每次输入口令的前提下保证安全——有办法直接执行。
+> 完整安全模型、诚实边界与后续路线见 [docs/SECURITY.md](docs/SECURITY.md)。
+
+![V3.9.1 原生壳启动自动连接固定地址：登录页不再弹出服务器/口令窗口](screenshots/v3/113-mobile-v391-auto-login.png)
+![V3.9.1 服务器连接降级为高级设置，访问口令默认折叠](screenshots/v3/114-mobile-v391-advanced-server.png)
+![V3.9.1 原生壳模拟真实生产登录后的终端](screenshots/v3/112-mobile-v391-native-dashboard.png)
+
+### 1. 打开即自动连接，不再弹服务器/口令窗口
+
+- **APK 内置固定地址**：`terminal/app.js` 内置 `DEFAULT_REMOTE_BASE = "https://quantai.dpdns.org"`；原生壳（Capacitor）启动时自动使用固定地址，**不再因为 API_BASE 为空而弹出服务器弹窗**，也不再有任何自动 `openServerDialog` 调用。旧 APK 曾保存的 `*.trycloudflare.com` 临时地址会被自动忽略并迁移到固定地址；私有部署手动保存的局域网/自有域名仍保留。
+- **失败改为内联提示**：网络不通、访问口令失效或接口异常只在登录页显示说明，再次点“登录”即可重连；**不会自动弹出服务器/口令窗口**。行情已渲染（含缓存）后若刷新失败，保留界面并显示顶部提示，不强制踢回登录页。
+- **服务器连接降级为高级设置**：登录页底部与“我的”内仅保留手动入口“服务器连接（高级）”；弹窗明确标注“正常情况下无需打开”，访问口令折叠在“私有部署高级选项”里（默认收起）。固定部署无需填写任何地址/口令。
+- 生产模拟原生壳实测（本地页面资源 + 真实固定域 API + Android UA）：启动只请求 `https://quantai.dpdns.org/api/auth/status`，`serverDialog` 打开次数 **0**；填账号密码后登录成功并渲染终端；全部 11 次 API 调用均指向固定域名，无 localhost API；页面无 JS 错误。
+
+### 2. 不需要每次输入口令的安全方案（已落地）
+
+> 共享访问口令只是“入口门禁”，不是用户身份系统。正式软件的正确做法是：**HTTPS + 个人账号 + 设备级长效会话（可续期/可撤销）+ 风险触发二次验证 + 限流**；共享口令只作为私有部署可选层。V3.9.1 已落地前半部分，详见 [docs/SECURITY.md](docs/SECURITY.md)。
+
+- **HTTPS 固定入口**：Cloudflare Named Tunnel `quantdesk` → 本机 `http://127.0.0.1:8765`；外部 TLS 由 Cloudflare 终止，不开放家庭路由器入站端口。
+- **账号层**：PBKDF2-HMAC-SHA256（240,000 次迭代、随机盐），常量时间校验；所有非公开 API 强制登录；管理端接口再次校验管理员角色；生产自助注册保持关闭（`allow_registration=0`）。
+- **30 天滑动会话**：`SESSION_DAYS=30`、`SESSION_RENEW_BEFORE_DAYS=15`。已认证请求若发现会话剩余不足 15 天，自动把到期时间延长到“当前 + 30 天”并持久化；连续 30 天不活跃的会话自动过期。因此主力设备可长期免登录，只有新设备/退出/撤销/长期闲置才需重登。
+- **设备级管理**：DB 只存会话令牌 SHA-256 哈希；`device_id` 去重、同设备重登不占新名额、上限生产 5 台、逐台撤销/退出/改密撤销其他设备；`last_seen_at` 仍按 120s 节流更新。
+- **登录限流加固**：`POST /api/auth/login` 在既有「IP+用户名 10 次/5 分钟」之外新增「单 IP 40 次/5 分钟」全局预算（轮换用户名也会被拦）；触发返回 429 + `Retry-After: 300`，且不进入密码校验。
+- **基础安全头**：新增 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Permissions-Policy`；HTTPS 下增加 `Strict-Transport-Security: max-age=31536000`（生产已确认经 Cloudflare 透传）。
+- **生产滑动续期实测**：用临时诊断设备登录（TTL 30 天），把该临时会话到期改到 10 天后 → 调 `/api/auth/me` 后到期自动回到约 30 天后并写入 DB；退出后删除临时行。原 7 用户与常用 Android 会话未触碰。
+- **仍待补齐（不夸大）**：TOTP/Passkeys（新设备/敏感操作二次验证）、Android Keystore 加密存储、CSP/XSS 收敛、Cloudflare WAF/边缘限流、登录失败集中审计与异地提醒、release 签名 APK；管理员应使用强且唯一密码并开启 Cloudflare/GitHub 2FA。
+
+### 3. 测试/版本/部署
+
+- **pytest 136 passed**（新增/更新：滑动续期阈值与空闲过期、IP+账号限流、基础安全头；原 133 + 3）；dev `scripts/verify.py` **31/31 PASS**（3.9.1/schema 12）。
+- **原生壳 Playwright 模拟 19/19 PASS**：默认固定域、无自动弹窗、旧 trycloudflare 迁移、离线内联提示、手动高级设置与折叠口令字段。
+- **生产真实链路 33/33 PASS**：`/api/health`=3.9.1/schema 12；根页 `app.js?v=3.9.1`；安全头含 HSTS；无口令登录；生产 DB 滑动续期实测通过；模拟原生壳登录成功（从打开到登录完成约 8.9s，全量 universe 25.7s，受外部隧道链路影响）；无 JS 错误；所有测试会话均已撤销清除。
+- **版本/产物**：`3.9.1` / schema `12` / APK `3.9.1(versionCode 41，4.11MB，同签名)` / EXE `82.76MB` / SW `quantdesk-shell-v3.9.1` / `app.js?v=3.9.1`。EXE 构建于 19:56:07，APK 19:52:15。
+- **生产部署（19:56–19:58）**：`scripts\update_backend.ps1 -NoToken`，保留命名隧道/固定域名；后端与看门狗更新，公网 `/api/health` 200 = 3.9.1/schema 12。部署窗口内 Cloudflare 边缘 QUIC 于 19:57:52–19:58:09 短暂重连（外部 502/530），cloudflared 自动重连后恢复；随后生产核验全部通过。**开机自启/隧道脚本无需改动。**
+- 手机端：安装 **3.9.1 APK**（同签名覆盖安装）后，App 自动使用内置固定地址；旧 trycloudflare 地址自动迁移；若原登录会话仍有效可直接进入，否则只需输入一次个人账号密码。以后改版仍用 `scripts\update_backend.ps1 -NoToken`。
+
 ## V3.9 交付（2026-12-28 晚）：打开秒开 · 自动刷新 · 设备级登录去重（schema 12）· 固定域名 Named Tunnel
+
+> 历史版本记录（V3.9.0）；当前最新版本为 V3.9.1。
 
 > 针对用户本轮 4 项反馈：① 每次打开要等“接入获取信息”；② 每次打开都是上次行情；③ 同一设备不同网页/不同 APK 版本被算成多台设备，登着登着就满了；④ 固定公网地址（自有域名 + Cloudflare Named Tunnel；已在 DigitalPlat 选到 `quantai.dpdns.org`）。临时隧道 16:56 重启后旧地址失效；**已于 18:52 切换到固定地址 `https://quantai.dpdns.org`（Cloudflare Named Tunnel，`quantdesk`）**。
 

@@ -1,4 +1,4 @@
-# 固定公网地址：Cloudflare Named Tunnel + 自有域名（V3.9 · 2026-12-28）
+# 固定公网地址：Cloudflare Named Tunnel + 自有域名（V3.9.1 · 2026-12-28）
 
 > 目标：把临时地址 `https://xxxx.trycloudflare.com`（重启隧道/电脑后会变）换成永久固定的
 > `https://quantai.dpdns.org`（示例；以你实际注册的域名为准）。  
@@ -57,7 +57,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup_named_tunnel.p
 ## 4. 切换后的手机/浏览器
 
 - 固定地址：`https://quantai.dpdns.org`（或你选的 `quant.quantai.dpdns.org`；本脚本只绑定传入的 `-Hostname`）。
-- 在 App “服务器连接 / 访问口令”里把地址改为该固定地址，**访问口令留空**（当前口令层已关闭，仍须账号登录）；保存并重新连接。
+- **3.9.1 APK 已把固定地址内置**：打开即自动连接，无需再改地址/填口令；只需账号登录一次（会话 30 天滑动续期）。旧 3.9.0 APK 或桌面浏览器仍可在“服务器连接（高级）”把地址改为该固定地址，**访问口令留空**（当前口令层已关闭，仍须账号登录）；3.9.1 还会自动把旧 Quick Tunnel 地址迁移为固定地址。
 - 以后改版只需：
   ```powershell
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\update_backend.ps1 -NoToken
@@ -86,7 +86,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup_named_tunnel.p
 - **Cloudflare 一直 Pending**：DigitalPlat 侧 NS 还没改对/未生效；用 `nslookup -type=NS quantai.dpdns.org` 核对是否为 Cloudflare 两个 NS。若 DigitalPlat 免费域名不允许外部 NS，改用 Cloudflare 提供的其他免费域名/自有域名（或 Tailscale Funnel）。
 - **`cloudflared tunnel login` 提示没有 zone**：先确认 Cloudflare 账号里已添加该域名；授权时选对账号。
 - **`route dns` 失败**：zone 尚未 Active 或域名填错；等 Active 后重跑脚本（`-SkipLogin`）。
-- **手机仍连旧地址**：到 App “服务器连接”改为 `https://quantai.dpdns.org`；旧 Quick Tunnel 已停用。
+- **手机仍连旧地址**：升级 **3.9.1 APK** 后会自动迁移到 `https://quantai.dpdns.org`；旧 3.9.0 APK 请到“服务器连接（高级）”改为该地址。旧 Quick Tunnel 已停用。
 - **需要保留口令层**：改版时用 `scripts\update_backend.ps1 -UseToken`；当前按你的要求已临时关闭口令（`no_access_token.flag`），恢复后记得告知使用者口令。
 - 回退到 Quick Tunnel：删除 `cloudflared-named.yml` 后运行 `start-quantdesk-remote.cmd`（会得到新的随机地址）。
 

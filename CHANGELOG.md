@@ -1,5 +1,18 @@
 # Changelog
 
+## V3.9.1 — 2026-12-28 晚 · 内置固定域名自动连接 · 去启动弹窗 · 会话滑动续期 · 登录加固
+
+- **内置固定地址自动连接（APK/前端）**：`terminal/app.js` 增加 `DEFAULT_REMOTE_BASE=https://quantai.dpdns.org`；原生壳启动自动使用它，不再因 `API_BASE` 为空弹服务器框。旧 APK 保存的 `*.trycloudflare.com` 地址自动迁移；私有部署手动保存的局域网/自有域名仍保留；非原生浏览器继续同源。
+- **启动/异常不再自动弹出服务器与口令窗口**：删除 `bootAuth`、`revalidateSession`、交易所等失败路径中的自动 `openServerDialog` 调用；网络失败/访问口令失效只在登录页内联提示，再次点“登录”重试；已渲染行情/缓存后刷新失败仅顶部提示。`serverDialog` 保留为手动“服务器连接（高级）”；访问口令字段折叠到“私有部署高级选项”（默认收起），默认部署无需填写任何地址或口令。
+- **滑动会话（免反复输口令）**：`auth.get_session_user` 在有效会话剩余不足 `SESSION_RENEW_BEFORE_DAYS=15` 天时自动延长到 `now+30` 天并写回；已过期/已撤销/被停用会话不会续期；活跃设备可长期免登录，连续 30 天不活跃自动过期。`last_seen_at` 仍按 120s 节流。
+- **登录暴力破解加固**：`POST /api/auth/login` 新增每 IP 全局 40 次/5 分钟预算（轮换用户名也受限），保留每 IP+用户名 10 次/5 分钟；触发返回 429 + `Retry-After: 300`，被限流请求不进入密码校验。
+- **基础安全响应头**：新增 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Permissions-Policy`；HTTPS/`X-Forwarded-Proto=https` 下增加 `Strict-Transport-Security: max-age=31536000`（生产已确认经 Cloudflare 透传）。
+- **安全模型文档**：新增 [docs/SECURITY.md](docs/SECURITY.md)：当前落地控制、为何共享口令不再作为主层、正式发布仍待补齐（TOTP/Passkeys、Android Keystore、CSP、边缘限流、审计、release 签名）。
+- **测试/验证**：`pytest` **136 passed**（+3：滑动续期/限流/安全头）；原生壳 Playwright 模拟 **19/19**；生产真实链路 **33/33**（无口令登录、生产 DB 滑动续期、模拟原生壳真实登录、无 JS 错误、测试会话清理）；dev `verify.py` **31/31**。
+- **版本/产物**：`3.9.1` / schema `12` / APK `3.9.1(versionCode 41，4.11MB，同签名)` / EXE `82.76MB` / SW `quantdesk-shell-v3.9.1` / `app.js?v=3.9.1`；EXE 构建 19:56:07、APK 19:52:15。
+- **生产部署（19:56–19:58）**：`update_backend.ps1 -NoToken` 保留命名隧道/固定域名与自启配置；公网 `/api/health`=3.9.1/schema 12，7 用户/14 报告/29294 资金流保留，`allow_registration=0`、`max_sessions_per_user=5`。Cloudflare 边缘在 19:57:52–19:58:09 短暂重连导致 502/530，cloudflared 自动恢复后全部核验通过。
+- **手机端**：安装 3.9.1 APK 后自动使用内置固定地址，旧地址自动迁移；会话有效则直接进入，否则只需登录一次个人账号；无需再填写访问口令。
+
 ## V3.9.0 — 2026-12-28 晚 · 打开秒开/自动刷新 · 设备级登录去重（schema 12）· 固定域名 Named Tunnel
 
 - **打开不再干等（缓存优先 + 两段加载）**：首次进入先请求轻量 `/api/market?lite=1`（只含 advanced/short_term/meta，不含约5MB的 universe；实测解码约1.6MB），立即渲染；后台再补全 `/api/market`。最近一次轻量快照（去掉 universe 与 AI 数据、按用户 id 隔离）存 IndexedDB，再次打开**先用缓存瞬间渲染**再后台拉最新；实测本地/阻断网络下缓存重载 **0.13s** 仍正常显示数据。Service Worker 改为 stale-while-revalidate（HTML/CSS/JS 秒开并后台更新；`app.js?v=3.9.0` 缓存键随版本更新；API 永不缓存）；`/api/auth/me` 与 `/api/auth/status` 并行，减少一次隧道往返；登录/注册成功后原地进入终端（不再整页 reload 重下外壳）。
