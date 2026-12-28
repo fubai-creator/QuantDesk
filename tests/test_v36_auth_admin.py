@@ -2110,3 +2110,189 @@ def test_security_headers_are_set_and_hsts_requires_https(api_env):
     secure = client.get("/api/health", headers={"X-Forwarded-Proto": "https"})
     assert secure.status_code == 200
     assert secure.headers["strict-transport-security"] == "max-age=31536000"
+
+
+# ===========================================================================
+# 11. V3.9.2 Android in-app update manifest + public APK download
+# ===========================================================================
+def test_app_update_manifest_download_and_public_access(api_env, monkeypatch):
+    client = api_env.client
+    updates = api_env.data_dir / "updates"
+    updates.mkdir(parents=True, exist_ok=True)
+
+    # No manifest published yet: clients get a clean "no update" response.
+    empty = client.get("/api/app/update?platform=android&version_code=41")
+    assert empty.status_code == 200
+    assert empty.json()["update_available"] is False and empty.json()["latest"] is None
+    assert client.get("/api/app/download").status_code == 404
+
+    apk = b"PK\x03\x04 fake quantdesk apk payload for updater contract tests"
+    apk_path = updates / "QuantDesk-3.9.2.apk"
+    apk_path.write_bytes(apk)
+    digest = hashlib.sha256(apk).hexdigest()
+    manifest = {
+        "platform": "android",
+        "version": "3.9.2",
+        "versionCode": 42,
+        "fileName": "QuantDesk-3.9.2.apk",
+        "size": len(apk),
+        "sha256": digest,
+        "publishedAt": "2026-12-28T20:45:00+08:00",
+        "notes": "自动更新测试",
+    }
+    (updates / "latest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+    # Old client (versionCode 41) sees the update; the new version (42) is up to date.
+    old = client.get("/api/app/update?platform=android&version_code=41")
+    assert old.status_code == 200
+    data = old.json()
+    assert data["update_available"] is True
+    latest = data["latest"]
+    assert latest["version"] == "3.9.2" and latest["versionCode"] == 42
+    assert latest["sha256"] == digest and latest["size"] == len(apk)
+    assert latest["downloadUrl"] == "/api/app/download?v=3.9.2"
+    assert latest["notes"] == "自动更新测试"
+    current = client.get("/api/app/update?platform=android&version_code=42")
+    assert current.status_code == 200 and current.json()["update_available"] is False
+
+    # Download is public, returns exact bytes + checksum headers, and rejects stale versions.
+    download = client.get(latest["downloadUrl"])
+    assert download.status_code == 200
+    assert download.content == apk
+    assert download.headers["content-type"].startswith("application/vnd.android.package-archive")
+    assert download.headers["x-quantdesk-sha256"] == digest
+    assert download.headers["x-quantdesk-size"] == str(len(apk))
+    assert "no-store" in download.headers["cache-control"]
+    assert client.get("/api/app/download?v=0.0.0").status_code == 404
+
+    # Even when the optional shared access token is enabled, self-update stays reachable so a
+    # broken/old client can download a fixed build; other API paths still require the token.
+    monkeypatch.setenv("QUANTDESK_ACCESS_TOKEN", "update-test-token")
+    assert client.get("/api/app/update?version_code=41").status_code == 200
+    assert client.get(latest["downloadUrl"]).status_code == 200
+    assert client.get("/api/health").status_code == 401
+
+
+# ===========================================================================
+# 12. V3.9.2 TOTP two-factor authentication (schema 13)
+# ===========================================================================
+def test_totp_rfc6238_vector_recovery_format_and_schema_tables(tmp_path, monkeypatch):
+    # RFC 6238 SHA-1 test secret (ASCII "12345678901234567890").
+    secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    assert auth.totp_code(secret, at_time=59) == "287082"
+    assert auth.totp_code(secret, at_time=1111111109) == "081804"
+    assert auth._totp_counter_for_code(secret, "287082", at_time=59) == 1
+    assert auth._totp_counter_for_code(secret, "000000", at_time=59) is None
+    codes = auth._generate_recovery_codes()
+    assert len(codes) == 8 and len(set(codes)) == 8
+    assert all(len(c) == 14 and len(c.split("-")) == 3 for c in codes)
+    assert auth._hash_recovery_code(codes[0].lower().replace("-", " ")) == auth._hash_recovery_code(codes[0])
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "totp_schema.db")
+    db.init_db()
+    assert db.SCHEMA_VERSION == 13 and db.db_stats()["schema_version"] == 13
+    with db.read_conn() as conn:
+        tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    assert {"user_totp", "login_challenges"} <= tables
+
+
+def test_totp_enrollment_login_recovery_and_disable(api_env, monkeypatch):
+    client = api_env.client
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(auth, "_totp_now", lambda: clock["now"])
+    # Register with a stable device_id so this owner session is not treated as a legacy login.
+    reg = client.post("/api/auth/register", json={"username": "totpuser", "password": PWD, "display_name": "TOTP User", "device_id": "totp-owner"})
+    assert reg.status_code == 200, reg.text
+    member, token = reg.json()["user"], reg.json()["token"]
+    H = _bearer(token)
+
+    # Setup requires the current password and only creates a pending secret + QR.
+    wrong_pw = client.post("/api/auth/totp/setup", headers=H, json={"password": "WrongPass#1"})
+    assert wrong_pw.status_code == 403
+    setup = client.post("/api/auth/totp/setup", headers=H, json={"password": PWD})
+    assert setup.status_code == 200, setup.text
+    data = setup.json()
+    secret = data["secret"]
+    assert len(secret) == 32
+    assert data["otpauth_uri"].startswith("otpauth://totp/QuantDesk%3Atotpuser?secret=")
+    assert "<svg" in data["qr_svg"] and "segno" in data["qr_svg"]
+    pending = client.get("/api/auth/totp/status", headers=H).json()
+    assert pending["enabled"] is False and pending["pending"] is True
+    # Still password-only while merely pending.
+    assert client.get("/api/auth/me", headers=H).json()["totp_enabled"] is False
+
+    # Confirmation needs a valid current TOTP; recovery codes are returned once.
+    assert client.post("/api/auth/totp/enable", headers=H, json={"code": "000000"}).status_code == 401
+    enroll_code = auth.totp_code(secret)
+    enabled = client.post("/api/auth/totp/enable", headers=H, json={"code": enroll_code})
+    assert enabled.status_code == 200, enabled.text
+    recovery = enabled.json()["recovery_codes"]
+    assert enabled.json()["enabled"] is True and len(recovery) == 8 and len(set(recovery)) == 8
+    assert client.get("/api/auth/me", headers=H).json()["totp_enabled"] is True
+    st = client.get("/api/auth/totp/status", headers=H).json()
+    assert st["enabled"] is True and st["recovery_codes_remaining"] == 8
+
+    # Password step no longer returns a session; it returns a short-lived challenge instead.
+    first = client.post("/api/auth/login", json={"username": "totpuser", "password": PWD, "device_id": "totp-dev-1"})
+    assert first.status_code == 200, first.text
+    first_body = first.json()
+    assert first_body["requires_totp"] is True and not first_body.get("token")
+    challenge = first_body["challenge"]
+    assert first_body["expires_in"] == 300 and len(challenge) >= 32
+    bad = client.post("/api/auth/login/2fa", json={"challenge": challenge, "code": "000000", "device_id": "totp-dev-1"})
+    assert bad.status_code == 401
+    # The enrollment step already consumed the current TOTP counter; wait one period, then log in.
+    clock["now"] += 30
+    code2 = auth.totp_code(secret)
+    ok2fa = client.post("/api/auth/login/2fa", json={"challenge": challenge, "code": code2, "device_id": "totp-dev-1"})
+    assert ok2fa.status_code == 200, ok2fa.text
+    tok2 = ok2fa.json()["token"]
+    assert tok2 and client.get("/api/auth/me", headers=_bearer(tok2)).status_code == 200
+
+    # Reusing the same TOTP code is rejected (replay protection).
+    ch_replay = client.post("/api/auth/login", json={"username": "totpuser", "password": PWD, "device_id": "totp-dev-1"}).json()["challenge"]
+    replay = client.post("/api/auth/login/2fa", json={"challenge": ch_replay, "code": code2, "device_id": "totp-dev-1"})
+    assert replay.status_code == 401
+    # A one-time recovery code works once and is then consumed.
+    ch_rec = client.post("/api/auth/login", json={"username": "totpuser", "password": PWD, "device_id": "totp-dev-1"}).json()["challenge"]
+    rec_ok = client.post("/api/auth/login/2fa", json={"challenge": ch_rec, "code": recovery[0].lower().replace("-", " "), "device_id": "totp-dev-1"})
+    assert rec_ok.status_code == 200, rec_ok.text
+    ch_rec2 = client.post("/api/auth/login", json={"username": "totpuser", "password": PWD, "device_id": "totp-dev-1"}).json()["challenge"]
+    rec_reuse = client.post("/api/auth/login/2fa", json={"challenge": ch_rec2, "code": recovery[0], "device_id": "totp-dev-1"})
+    assert rec_reuse.status_code == 401
+    assert client.get("/api/auth/totp/status", headers=H).json()["recovery_codes_remaining"] == 7
+
+    # Disable requires password + a fresh TOTP/recovery code and restores password-only login.
+    clock["now"] += 30
+    disable = client.post("/api/auth/totp/disable", headers=H, json={"password": PWD, "code": auth.totp_code(secret)})
+    assert disable.status_code == 200, disable.text
+    assert disable.json()["enabled"] is False
+    after = client.post("/api/auth/login", json={"username": "totpuser", "password": PWD, "device_id": "totp-dev-1"})
+    assert after.status_code == 200 and after.json().get("token") and "requires_totp" not in after.json()
+    assert client.get("/api/auth/me", headers=H).json()["totp_enabled"] is False
+
+    actions = [e["action"] for e in auth.list_admin_events(120)]
+    assert {"auth.totp_enable", "auth.totp_disable", "auth.login_2fa", "auth.login_2fa_failed"} <= set(actions)
+
+
+def test_admin_can_reset_member_totp_and_revoke_sessions(api_env, monkeypatch):
+    client = api_env.client
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(auth, "_totp_now", lambda: clock["now"])
+    root, root_token = _register_api(client, "root", display_name="Root")
+    alice, alice_token = _register_api(client, "alice", display_name="Alice")
+    H_alice = _bearer(alice_token)
+    setup = client.post("/api/auth/totp/setup", headers=H_alice, json={"password": PWD}).json()
+    enable = client.post("/api/auth/totp/enable", headers=H_alice, json={"code": auth.totp_code(setup["secret"])})
+    assert enable.status_code == 200
+    assert client.get("/api/auth/me", headers=H_alice).json()["totp_enabled"] is True
+
+    # Member cannot call admin reset; superadmin can.
+    assert client.post(f"/api/admin/users/{root['id']}/reset-totp", headers=H_alice).status_code == 403
+    reset = client.post(f"/api/admin/users/{alice['id']}/reset-totp", headers=_bearer(root_token))
+    assert reset.status_code == 200, reset.text
+    assert reset.json()["reset"] is True and reset.json()["revoked_sessions"] >= 1
+    assert client.get("/api/auth/me", headers=H_alice).status_code == 401
+    fresh = client.post("/api/auth/login", json={"username": "alice", "password": PWD, "device_id": "alice-after-reset"})
+    assert fresh.status_code == 200 and fresh.json().get("token"), fresh.text
+    assert client.get("/api/auth/me", headers=_bearer(fresh.json()["token"])).json()["totp_enabled"] is False
+    assert "user.reset_totp" in [e["action"] for e in auth.list_admin_events(50)]

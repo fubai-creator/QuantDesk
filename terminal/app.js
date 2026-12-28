@@ -119,6 +119,8 @@
   // public HTTPS endpoint and only needs an explicit URL for a private/LAN deployment.
   const DEFAULT_REMOTE_BASE = "https://quantai.dpdns.org";
   const LEGACY_QUICK_TUNNEL_RE = /\.trycloudflare\.com$/i;
+  const APP_VERSION = "3.9.2";
+  const APP_VERSION_CODE = 42;
   let API_BASE = "";
   let ACCESS_TOKEN = "";
   // V3.6 two-layer auth: optional server access token (X-QuantDesk-Token) + per-user session (Authorization: Bearer).
@@ -136,6 +138,15 @@
   let lastExpiryNoticeAt = 0;
   let AUTH_LIMITS = { max_users: 0, max_sessions_per_user: 0 };
   let AUTH_ACTIVE_SESSIONS = null;
+  let AUTH_2FA_CHALLENGE = "";
+  let AUTH_TOTP_ENABLED = false;
+  let TOTP_SETUP_STATE = null;
+  let TOTP_RECOVERY_CACHE = [];
+  const UPDATE_STATE = {
+    supported: false, info: null, latest: null, available: false, downloading: false,
+    downloaded: null, progress: 0, error: "", checking: false, dismissedCode: 0,
+    lastCheckedAt: 0, listenerAttached: false, promptPermission: false,
+  };
   const isAdmin = () => CURRENT_USER?.role === "admin";
   const isSuper = () => CURRENT_USER?.role === "admin" && Boolean(CURRENT_USER?.is_super);
   const KLINE_MIN_BARS = 20;
@@ -279,6 +290,7 @@
     select: ["选股", "全市场选股 · 深研因子 · 短线强势（观察与复盘，不构成买入推荐）"],
     ai: ["AI策略", "AI策略中枢 · 多对话 · 连续追问 · SQLite会话记忆"],
     trade: ["交易", "规则交易（同花顺口令）· 策略库 · 影子盘 · 复盘 · 条件单·实盘"],
+    profile: ["我的", "两步验证 · 设备会话 · 应用更新"],
   };
   // Old module/tab values accepted by switchView/data-view links (backward compatible deep links).
   const VIEW_ALIASES = {
@@ -1708,7 +1720,7 @@
   function renderTabsActive() {
     const view = VIEW_META[S.view] ? S.view : "terminal";
     $$(".nav-item[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
-    for (const v of ["terminal", "select", "ai", "trade"]) {
+    for (const v of ["terminal", "select", "ai", "trade", "profile"]) {
       const el = $(`view-${v}`); if (el) el.classList.toggle("active", v === view);
     }
     $$("#selectTabs [data-select-tab]").forEach((b) => {
@@ -1780,6 +1792,8 @@
       renderAI(); loadConversations().then(() => renderAI()).catch(() => {});
     } else if (module === "trade") {
       enterTradeTab(S.tradeTab);
+    } else if (module === "profile") {
+      renderProfileView();
     }
     window.scrollTo({ top: 0, behavior: "instant" });
   }
@@ -3581,26 +3595,24 @@
 
   // ------------------------- settings & model dialogs -------------------------
   function handleMobileAction(action) {
-    const dlg = $("mobileSettingsDialog");
     if (action === "logout") {
       if (!window.confirm("确定退出当前账号吗？\n\n仅退出当前设备，不会影响其他设备上的登录。")) return;
-      if (dlg && dlg.open) dlg.close();
       logoutCurrent();
       return;
     }
-    if (dlg && dlg.open) dlg.close();
     if (action === "server") { openServerDialog().catch(() => {}); return; }
     if (action === "account") { openAccountDialog(); return; }
+    if (action === "totp") { openAccountDialog({ focusTotp: true }); return; }
     if (action === "admin") { openAdminConsole(); return; }
     if (action === "strategy") { openStrategyDialog(); return; }
     if (action === "llm") { if (!isAdmin()) { toast("仅管理员可配置模型", "info"); return; } openLlmDialog(); return; }
     if (action === "refresh") { refreshAll(); return; }
     if (action === "tips") {
-      toast("使用提示：App 已内置固定服务器地址并自动连接，一般无需填写地址或访问口令；用个人账号登录一次后，会话 30 天滑动续期，活跃设备无需反复登录。底部 5 项导航（决策 / 选股 / AI策略 / 交易 / 我的）；K 线支持双指/滚轮缩放、拖动平移、全屏与十字光标；Android 返回键逐级关闭弹窗、抽屉与子页面。", "info", 8600);
+      toast("使用提示：App 已内置固定服务器地址并自动连接；新版本会在后台自动下载，完成后提示安装。账号登录一次后会话 30 天滑动续期；可在“账号与安全”开启两步验证（TOTP）。底部 5 项导航（决策 / 选股 / AI策略 / 交易 / 我的）；K 线支持双指/滚轮缩放、拖动平移、全屏与十字光标；Android 返回键逐级关闭弹窗、抽屉与子页面。", "info", 8600);
       return;
     }
     if (action === "about") {
-      toast("量策 QuantDesk V3.9.1 · 内置固定地址自动连接 · 账号会话 30 天滑动续期 · 五项导航 · 短线强势观察 · 规则交易工作台 · 执行分/过热扣分 · SQLite schema 12", "info", 6600);
+      toast(`量策 QuantDesk V${APP_VERSION} · 自动更新 · 两步验证 TOTP · 账号会话 30 天滑动续期 · 五项导航 · 规则交易工作台 · SQLite schema 13`, "info", 6600);
       return;
     }
   }
@@ -4342,7 +4354,6 @@
       if (convPin) { togglePinConversation(convPin.dataset.convPin); return; }
       const convDel = event.target.closest("[data-conv-del]");
       if (convDel) { deleteConversation(convDel.dataset.convDel); return; }
-      if (event.target.closest("#mobileSettingsBtn")) { openMobileProfile(); return; }
       const mobileAction = event.target.closest("[data-mobile-action]");
       if (mobileAction) { handleMobileAction(mobileAction.dataset.mobileAction); return; }
       if (event.target.closest("#userChip")) { openAccountDialog(); return; }
@@ -4608,6 +4619,7 @@
   }
   function resetClientStateForAuth() {
     APP_DATA_READY = false;
+    AUTH_TOTP_ENABLED = false;
     try { S.aiStreamController?.abort(); } catch (_) { /* ignore */ }
     S.data = null; S.accounts = []; S.brokers = []; S.selectedAccountId = null; S.qmtRuntime = null;
     S.auditLogs = []; S.auditChain = null; S.dbMeta = null;
@@ -4666,7 +4678,8 @@
     set("accountLimits", `登录设备 ${dev}${lim.maxUsers ? ` · 账号上限 ${lim.maxUsers} 个` : ""}`);
     set("accountSessionsLimit", count === null ? "" : (limit ? `当前 ${count} / ${limit} 台` : `当前 ${count} 台`));
     set("mobileProfileDevices", dev);
-    set("mobileAccountSecurityHint", count === null ? "修改密码 · 我的登录设备 · 退出登录" : `修改密码 · 登录设备 ${dev} · 退出登录`);
+    set("mobileAccountSecurityHint", count === null ? "修改密码 · 我的登录设备 · 退出登录" : `修改密码 · 登录设备 ${dev} · ${AUTH_TOTP_ENABLED ? "两步验证已开启" : "两步验证未开启"} · 退出登录`);
+    set("mobileTotpHint", AUTH_TOTP_ENABLED ? "已开启 · 新设备登录需动态验证码" : "开启后新设备登录需动态验证码");
   }
   function setRoleBadgeClass(el, admin, superAdmin) {
     if (!el) return;
@@ -4728,6 +4741,14 @@
     if (target === "setup" && AUTH_STATUS && !AUTH_STATUS.needs_setup) target = "login";
     if (target === "register" && !allowReg) target = "login";
     AUTH_MODE = target;
+    AUTH_2FA_CHALLENGE = "";
+    const totpField = $("authTotpField"), totpHint = $("authTotpHint"), totpBack = $("authTotpBack"), totpInput = $("authTotpCode");
+    if (totpField) totpField.hidden = true;
+    if (totpHint) totpHint.hidden = true;
+    if (totpBack) totpBack.hidden = true;
+    if (totpInput) { totpInput.value = ""; totpInput.required = false; totpInput.classList.remove("is-invalid"); totpInput.removeAttribute("aria-invalid"); }
+    // Credential fields without data-auth-field (username/password) are always visible in normal modes.
+    $$("#authForm [data-auth-cred]").forEach((el) => { if (!el.hasAttribute("data-auth-field")) el.hidden = false; });
     const gate = $("authGate");
     if (!gate) return;
     const copy = AUTH_COPY[target];
@@ -4847,6 +4868,7 @@
         };
       }
       if (Number.isFinite(Number(body.active_sessions))) AUTH_ACTIVE_SESSIONS = Number(body.active_sessions);
+      if (typeof body.totp_enabled === "boolean") AUTH_TOTP_ENABLED = body.totp_enabled;
       const old = CURRENT_USER || {};
       const nu = body.user;
       const permChanged = old.id !== nu.id || old.username !== nu.username || old.role !== nu.role || Boolean(old.is_super) !== Boolean(nu.is_super) || old.status !== nu.status;
@@ -4855,7 +4877,7 @@
       if (permChanged) { window.location.reload(); return; }
       applyRoleUi();
       if ($("accountDialog")?.open) loadSessionsList({ force: true });
-      if ($("mobileSettingsDialog")?.open) loadProfileSummary();
+      if (S.view === "profile") loadProfileSummary();
     }).catch(() => { /* transient network failure: keep current UI; the next API call revalidates */ })
       .finally(() => { S.sessionRevalidating = false; });
   }
@@ -4868,9 +4890,86 @@
     }
     setAuthGateMessage("error", message);
   }
+  function showAuth2faStep(info) {
+    AUTH_2FA_CHALLENGE = String(info?.challenge || "");
+    AUTH_MODE = "login";
+    AUTH_PENDING = false;
+    $$("#authForm [data-auth-cred]").forEach((el) => { el.hidden = true; });
+    const tabs = $("authModeTabs"); if (tabs) tabs.hidden = true;
+    const toggle = $("authToggleRow"); if (toggle) { toggle.hidden = true; toggle.innerHTML = ""; }
+    ["authSetupNote", "authRegisterNote", "authLoginNote"].forEach((id) => { const el = $(id); if (el) el.hidden = true; });
+    const totpField = $("authTotpField"), totpHint = $("authTotpHint"), totpBack = $("authTotpBack"), codeInput = $("authTotpCode");
+    if (totpField) totpField.hidden = false;
+    if (totpHint) totpHint.hidden = false;
+    if (totpBack) totpBack.hidden = false;
+    const username = String(info?.username || $("authUsername")?.value || "").trim();
+    const set = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+    set("authGateEyebrow", "TWO-FACTOR VERIFICATION");
+    set("authGateTitle", "两步验证");
+    set("authGateSubtitle", `账号 @${username || "当前用户"} 已通过密码校验，请输入身份验证器动态码或一次性恢复码。`);
+    const btn = $("authSubmitBtn");
+    if (btn) { btn.disabled = false; btn.classList.remove("is-busy"); btn.removeAttribute("aria-busy"); btn.textContent = "验证并进入"; }
+    // Do not leave the already-verified password sitting in the hidden form.
+    if ($("authPassword")) $("authPassword").value = "";
+    if ($("authConfirm")) $("authConfirm").value = "";
+    if (codeInput) {
+      codeInput.value = ""; codeInput.required = true; codeInput.classList.remove("is-invalid"); codeInput.removeAttribute("aria-invalid");
+    }
+    setAuthGateMessage("notice", "验证码每 30 秒刷新，每个验证码只能使用一次；丢失验证器时可使用一次性恢复码。");
+    window.setTimeout(() => { try { codeInput?.focus?.({ preventScroll: true }); } catch (_) { codeInput?.focus?.(); } }, 60);
+  }
+  async function submitAuth2fa() {
+    const input = $("authTotpCode");
+    const code = String(input?.value || "").trim();
+    if (!code) {
+      if (input) { input.classList.add("is-invalid"); input.setAttribute("aria-invalid", "true"); input.focus(); }
+      setAuthGateMessage("error", "请输入 6 位两步验证码或一次性恢复码。");
+      return;
+    }
+    AUTH_PENDING = true;
+    const btn = $("authSubmitBtn");
+    if (btn) { btn.disabled = true; btn.classList.add("is-busy"); btn.textContent = "正在验证…"; btn.setAttribute("aria-busy", "true"); }
+    try {
+      const res = await fetch(apiUrl("/api/auth/login/2fa"), {
+        method: "POST", cache: "no-store", headers: authPublicHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ challenge: AUTH_2FA_CHALLENGE, code, device_id: getDeviceId() }),
+      });
+      let body = null; try { body = await res.json(); } catch (_) { /* ignore */ }
+      if (!res.ok) {
+        const msg = safeApiMessage(body, res.status);
+        if (res.status === 401 && /过期|重新登录|次数过多/.test(msg)) {
+          setAuthMode("login");
+          setAuthGateMessage("error", msg);
+          $("authUsername")?.focus?.();
+          return;
+        }
+        if (res.status === 401 && isAccessTokenError(body)) {
+          setAuthGateMessage("error", `${msg} 请点击下方“服务器连接（高级）”填写访问口令后重试。`);
+          return;
+        }
+        setAuthGateMessage("error", msg);
+        if (input) { input.value = ""; input.classList.add("is-invalid"); input.setAttribute("aria-invalid", "true"); input.focus(); }
+        return;
+      }
+      if (!body?.token || !body?.user) { setAuthGateMessage("error", "服务器响应异常：未返回会话信息，请稍后重试。"); return; }
+      AUTH_2FA_CHALLENGE = "";
+      storeAuthSession(body);
+      if (btn) btn.textContent = "验证成功，正在进入…";
+      AUTH_PENDING = false;
+      await bootAuth();
+    } catch (error) {
+      const msg = String(error?.message || error || "");
+      if (isNetworkFailureMessage(msg)) setAuthGateMessage("error", "无法连接服务器。请检查网络后重试；当前两步验证步骤仍然有效。");
+      else setAuthGateMessage("error", `请求失败：${msg}`);
+    } finally {
+      AUTH_PENDING = false;
+      if (btn && AUTH_2FA_CHALLENGE) { btn.disabled = false; btn.classList.remove("is-busy"); btn.removeAttribute("aria-busy"); btn.textContent = "验证并进入"; }
+    }
+  }
   async function submitAuthForm(event) {
     event?.preventDefault?.();
     if (AUTH_PENDING) return;
+    if (AUTH_2FA_CHALLENGE) { await submitAuth2fa(); return; }
     clearAuthFieldErrors();
     setAuthGateMessage("none", "");
     const mode = AUTH_MODE;
@@ -4912,6 +5011,10 @@
         }
         return;
       }
+      if (mode === "login" && body?.requires_totp && body?.challenge) {
+        showAuth2faStep(body);
+        return;
+      }
       if (!body?.token || !body?.user) { setAuthGateMessage("error", "服务器响应异常：未返回会话信息，请稍后重试。"); return; }
       storeAuthSession(body);
       if (btn) btn.textContent = mode === "login" ? "登录成功，正在进入…" : (mode === "setup" ? "管理员已创建，正在进入…" : "注册成功，正在进入…");
@@ -4929,7 +5032,7 @@
       }
     } finally {
       AUTH_PENDING = false;
-      if (btn) { btn.disabled = false; btn.classList.remove("is-busy"); btn.removeAttribute("aria-busy"); if (AUTH_MODE === mode) btn.textContent = copy.submit; }
+      if (btn) { btn.disabled = false; btn.classList.remove("is-busy"); btn.removeAttribute("aria-busy"); if (AUTH_MODE === mode && !AUTH_2FA_CHALLENGE) btn.textContent = copy.submit; }
     }
   }
   function bindAuthEvents() {
@@ -4963,6 +5066,29 @@
     $("passwordForm")?.addEventListener("submit", submitPasswordChange);
     $("sessionsRefreshBtn")?.addEventListener("click", () => { loadSessionsList({ force: true }); });
     $("logoutBtn")?.addEventListener("click", logoutCurrent);
+    $("authTotpBack")?.addEventListener("click", () => {
+      setAuthMode("login");
+      setAuthGateMessage("none", "");
+      window.setTimeout(() => { try { $("authUsername")?.focus?.(); } catch (_) { /* ignore */ } }, 50);
+    });
+    $("totpSetupOpenBtn")?.addEventListener("click", openTotpSetupFlow);
+    $("totpSetupCancelBtn")?.addEventListener("click", cancelTotpFlow);
+    $("totpScanCancelBtn")?.addEventListener("click", cancelTotpFlow);
+    $("totpGenerateBtn")?.addEventListener("click", generateTotpSetup);
+    $("totpEnableBtn")?.addEventListener("click", enableTotp);
+    $("totpRecoveryDoneBtn")?.addEventListener("click", finishTotpEnable);
+    $("totpCopySecretBtn")?.addEventListener("click", copyTotpSecret);
+    $("totpCopyRecoveryBtn")?.addEventListener("click", copyTotpRecoveryCodes);
+    $("totpDisableOpenBtn")?.addEventListener("click", openTotpDisableFlow);
+    $("totpDisableCancelBtn")?.addEventListener("click", cancelTotpFlow);
+    $("totpDisableConfirmBtn")?.addEventListener("click", disableTotp);
+    $("checkUpdateBtn")?.addEventListener("click", () => { checkForAppUpdate({ auto: false }); });
+    $("installUpdateBtn")?.addEventListener("click", () => { installReadyUpdate(); });
+    $("updateDialogInstallBtn")?.addEventListener("click", () => { installReadyUpdate(); });
+    $("updateLaterBtn")?.addEventListener("click", () => { dismissUpdatePrompt(); });
+    $("updateDialog")?.addEventListener("close", () => {
+      if (UPDATE_STATE.downloaded) UPDATE_STATE.dismissedCode = Number(UPDATE_STATE.downloaded.versionCode) || 0;
+    });
     // V3.7 cross-tab sync (main app ↔ /admin): any auth/server credential change in another tab -> clean reboot.
     window.addEventListener("storage", (event) => {
       if (AUTH_BOOTING) return;
@@ -4970,7 +5096,15 @@
       if (event.key === null || keys.includes(event.key)) window.location.reload();
     });
     window.addEventListener("focus", () => revalidateSession("focus"));
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") revalidateSession("visible"); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        revalidateSession("visible");
+        maybePromptUpdateReady();
+        if (nativeUpdaterAvailable() && (!UPDATE_STATE.lastCheckedAt || Date.now() - UPDATE_STATE.lastCheckedAt > 6 * 60 * 60 * 1000)) {
+          checkForAppUpdate({ auto: true });
+        }
+      }
+    });
     window.addEventListener("pageshow", (event) => { if (event.persisted) revalidateSession("pageshow"); });
     window.addEventListener("online", () => applyRoleUi());
     window.addEventListener("offline", () => applyRoleUi());
@@ -5075,6 +5209,7 @@
       };
     }
     AUTH_ACTIVE_SESSIONS = Number.isFinite(Number(meBody.active_sessions)) ? Number(meBody.active_sessions) : null;
+    if (typeof meBody.totp_enabled === "boolean") AUTH_TOTP_ENABLED = meBody.totp_enabled;
     CURRENT_USER = meBody.user;
     try { window.localStorage.setItem(USER_KEY, JSON.stringify(CURRENT_USER)); } catch (_) { /* ignore */ }
     try {
@@ -5107,6 +5242,7 @@
       }
       showAuthGate("login", { error: `终端初始化失败：${msg}。请稍后重试。` });
     }
+    if (CURRENT_USER && APP_DATA_READY) maybePromptUpdateReady();
   }
   async function loadInitialData() {
     const admin = isAdmin();
@@ -5167,11 +5303,265 @@
     finally { AUTH_BOOTING = false; }
   }
 
+  // ---------------- V3.9.2 Android in-app updater ----------------
+  function nativeUpdaterAvailable() {
+    return Boolean(isNativeShell() && window.Capacitor && typeof window.Capacitor.nativePromise === "function");
+  }
+  function updaterCall(method, payload = {}) {
+    return window.Capacitor.nativePromise("AppUpdater", method, payload);
+  }
+  function updaterBytes(n) {
+    const v = Number(n) || 0;
+    if (v >= 1024 * 1024) return `${(v / 1024 / 1024).toFixed(2)} MB`;
+    if (v >= 1024) return `${Math.round(v / 1024)} KB`;
+    return `${v} B`;
+  }
+  function renderUpdaterUi() {
+    const badge = $("updaterBadge"), status = $("updaterStatus"), cur = $("updaterCurrent"), latestEl = $("updaterLatest");
+    if (!badge || !status) return;
+    const supported = UPDATE_STATE.supported || nativeUpdaterAvailable();
+    const info = UPDATE_STATE.info || { versionName: APP_VERSION, versionCode: APP_VERSION_CODE };
+    const latest = UPDATE_STATE.latest;
+    const downloaded = UPDATE_STATE.downloaded;
+    if (cur) cur.textContent = `v${info.versionName || APP_VERSION} (${info.versionCode || APP_VERSION_CODE})`;
+    if (latestEl) latestEl.textContent = latest ? `v${latest.version} (${latest.versionCode})` : "—";
+    const notesEl = $("updaterNotes");
+    if (notesEl) {
+      const notes = latest?.notes || "";
+      notesEl.hidden = !notes;
+      notesEl.textContent = notes;
+    }
+    const progressWrap = $("updaterProgressWrap"), bar = $("updaterProgressBar"), progressText = $("updaterProgressText");
+    const pct = Math.max(0, Math.min(100, Number(UPDATE_STATE.progress) || 0));
+    const showProgress = supported && UPDATE_STATE.downloading;
+    if (progressWrap) progressWrap.hidden = !showProgress;
+    if (showProgress) {
+      if (bar) bar.style.width = `${pct}%`;
+      if (progressText) progressText.textContent = pct > 0 ? `正在后台下载并校验 ${pct}%` : "正在准备下载更新包…";
+    }
+    const checkBtn = $("checkUpdateBtn"), installBtn = $("installUpdateBtn");
+    if (checkBtn) {
+      checkBtn.hidden = !supported;
+      checkBtn.disabled = Boolean(UPDATE_STATE.checking || UPDATE_STATE.downloading);
+      checkBtn.textContent = UPDATE_STATE.checking ? "检查中…" : "检查更新";
+    }
+    if (installBtn) installBtn.hidden = !(supported && downloaded && !UPDATE_STATE.downloading);
+    let badgeText = "等待检查", badgeCls = "", text = "启动时自动检查；发现新版本后自动后台下载并校验，完成后提示一次系统安装。";
+    if (!supported) {
+      badgeText = "仅 App 可用"; badgeCls = "";
+      text = "应用内自动更新仅在 Android App 中可用；浏览器端会自动使用服务器最新前端。";
+    } else if (UPDATE_STATE.downloading) {
+      badgeText = `下载中 ${pct}%`; badgeCls = " is-busy";
+      text = "正在后台下载并校验更新包；可以继续使用终端，完成后会提示安装。";
+    } else if (downloaded) {
+      badgeText = "待安装"; badgeCls = " is-new";
+      text = `v${downloaded.version} 已下载并通过 SHA-256 校验。点击“立即安装”打开 Android 系统安装确认。`;
+    } else if (UPDATE_STATE.checking) {
+      badgeText = "检查中…"; badgeCls = " is-busy";
+      text = "正在检查服务器上的最新版本…";
+    } else if (UPDATE_STATE.error) {
+      badgeText = "检查失败"; badgeCls = " is-error";
+      text = `更新检查/下载失败：${UPDATE_STATE.error}。可点击“检查更新”重试。`;
+    } else if (UPDATE_STATE.available && latest) {
+      badgeText = "发现新版本"; badgeCls = " is-new";
+      text = `发现 v${latest.version}，准备在后台下载…`;
+    } else if (latest) {
+      badgeText = "已是最新"; badgeCls = " is-ok";
+      text = `当前已是最新版本（v${latest.version}）。`;
+    } else if (UPDATE_STATE.lastCheckedAt) {
+      badgeText = "已是最新"; badgeCls = " is-ok";
+      text = "当前已是最新版本（服务器尚未发布新的 APK）。";
+    }
+    badge.textContent = badgeText;
+    badge.className = "update-badge" + badgeCls;
+    status.textContent = text;
+  }
+  async function initUpdater() {
+    if (!nativeUpdaterAvailable()) { UPDATE_STATE.supported = false; renderUpdaterUi(); return; }
+    UPDATE_STATE.supported = true;
+    try {
+      const info = await updaterCall("getInfo", {});
+      UPDATE_STATE.info = {
+        versionCode: Number(info?.versionCode) || APP_VERSION_CODE,
+        versionName: String(info?.versionName || APP_VERSION),
+      };
+    } catch (_) {
+      UPDATE_STATE.info = { versionCode: APP_VERSION_CODE, versionName: APP_VERSION };
+    }
+    if (!UPDATE_STATE.listenerAttached && typeof window.Capacitor.addListener === "function") {
+      try {
+        window.Capacitor.addListener("AppUpdater", "downloadProgress", (ev) => {
+          const pct = Number(ev?.percent);
+          const code = Number(ev?.versionCode || UPDATE_STATE.latest?.versionCode || 0);
+          if (UPDATE_STATE.latest && code && code !== Number(UPDATE_STATE.latest.versionCode)) return;
+          if (Number.isFinite(pct)) {
+            UPDATE_STATE.progress = Math.max(0, Math.min(100, Math.round(pct)));
+            renderUpdaterUi();
+          }
+        });
+        UPDATE_STATE.listenerAttached = true;
+      } catch (_) { /* progress events are optional; the final result still resolves */ }
+    }
+    renderUpdaterUi();
+    checkForAppUpdate({ auto: true });
+    window.setInterval(() => { if (document.visibilityState !== "hidden") checkForAppUpdate({ auto: true }); }, 6 * 60 * 60 * 1000);
+  }
+  async function checkForAppUpdate({ auto = false } = {}) {
+    if (!nativeUpdaterAvailable()) {
+      if (!auto) toast("应用内自动更新仅在 Android App 中可用。", "info", 3600);
+      return;
+    }
+    if (UPDATE_STATE.checking) return;
+    if (UPDATE_STATE.downloading) {
+      if (!auto) toast("更新包正在后台下载，请稍候。", "info", 3000);
+      return;
+    }
+    UPDATE_STATE.checking = true;
+    UPDATE_STATE.lastCheckedAt = Date.now();
+    if (!auto) UPDATE_STATE.error = "";
+    renderUpdaterUi();
+    try {
+      const info = UPDATE_STATE.info || { versionCode: APP_VERSION_CODE, versionName: APP_VERSION };
+      const res = await fetch(apiUrl(`/api/app/update?platform=android&version_code=${encodeURIComponent(info.versionCode)}`), {
+        cache: "no-store", headers: authPublicHeaders(),
+      });
+      let body = null; try { body = await res.json(); } catch (_) { /* ignore */ }
+      if (!res.ok) throw new Error(safeApiMessage(body, res.status));
+      const latest = body?.latest && Number(body.latest.versionCode) > 0 ? body.latest : null;
+      UPDATE_STATE.latest = latest;
+      UPDATE_STATE.available = Boolean(body?.update_available && latest && Number(latest.versionCode) > Number(info.versionCode));
+      UPDATE_STATE.error = "";
+      if (UPDATE_STATE.available && latest) {
+        startUpdateDownload().catch(() => {});
+      } else {
+        UPDATE_STATE.available = false;
+        if (!auto) toast(latest ? "当前已是最新版本。" : "服务器尚未发布新的客户端更新。", "success", 3200);
+      }
+    } catch (error) {
+      UPDATE_STATE.error = String(error?.message || error || "检查更新失败");
+      if (!auto) toast(`检查更新失败：${UPDATE_STATE.error}`, "error", 4400);
+    } finally {
+      UPDATE_STATE.checking = false;
+      renderUpdaterUi();
+    }
+  }
+  async function startUpdateDownload() {
+    const latest = UPDATE_STATE.latest;
+    if (!UPDATE_STATE.supported || !latest || !UPDATE_STATE.available) return;
+    if (UPDATE_STATE.downloading || UPDATE_STATE.downloaded) return;
+    const info = UPDATE_STATE.info || { versionCode: APP_VERSION_CODE };
+    if (Number(latest.versionCode) <= Number(info.versionCode)) return;
+    const sha = String(latest.sha256 || "").toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(sha)) {
+      UPDATE_STATE.error = "服务器更新清单缺少有效的 SHA-256 校验值";
+      renderUpdaterUi();
+      return;
+    }
+    let url;
+    try {
+      const base = API_BASE || location.origin;
+      url = new URL(String(latest.downloadUrl || ""), base + "/").href;
+      const target = new URL(url);
+      if (!/^https?:$/.test(target.protocol) || target.origin !== new URL(base, location.href).origin) {
+        throw new Error("更新下载地址与当前服务器不一致");
+      }
+    } catch (error) {
+      UPDATE_STATE.error = String(error?.message || error || "更新下载地址无效");
+      renderUpdaterUi();
+      return;
+    }
+    UPDATE_STATE.downloading = true;
+    UPDATE_STATE.progress = 0;
+    UPDATE_STATE.downloaded = null;
+    UPDATE_STATE.error = "";
+    renderUpdaterUi();
+    toast(`发现新版本 v${latest.version}，正在后台下载并校验…`, "info", 4200);
+    try {
+      const result = await updaterCall("download", {
+        url,
+        sha256: sha,
+        size: Number(latest.size) || 0,
+        versionCode: Number(latest.versionCode),
+      });
+      if (!result?.path) throw new Error("原生下载器未返回保存路径");
+      UPDATE_STATE.downloaded = {
+        path: String(result.path),
+        bytes: Number(result.bytes) || 0,
+        sha256: String(result.sha256 || sha).toLowerCase(),
+        version: String(latest.version || ""),
+        versionCode: Number(latest.versionCode),
+      };
+      UPDATE_STATE.progress = 100;
+      UPDATE_STATE.downloading = false;
+      renderUpdaterUi();
+      toast(`新版本 v${latest.version} 已下载并校验，点击“立即安装”即可更新。`, "success", 5600);
+      maybePromptUpdateReady();
+    } catch (error) {
+      UPDATE_STATE.downloading = false;
+      UPDATE_STATE.error = String(error?.message || error || "下载更新失败");
+      renderUpdaterUi();
+      toast(`更新下载失败：${UPDATE_STATE.error}`, "error", 5600);
+    }
+  }
+  function showUpdatePrompt(permissionNeeded = false) {
+    const downloaded = UPDATE_STATE.downloaded;
+    const dlg = $("updateDialog");
+    if (!downloaded || !dlg) return;
+    UPDATE_STATE.promptPermission = Boolean(permissionNeeded);
+    const info = UPDATE_STATE.info || { versionName: APP_VERSION, versionCode: APP_VERSION_CODE };
+    const latest = UPDATE_STATE.latest || {};
+    $("updateDialogTitle").textContent = permissionNeeded ? "允许安装未知应用" : `发现新版本 v${downloaded.version}`;
+    $("updateDialogText").textContent = permissionNeeded
+      ? "已打开“安装未知应用”权限页。请允许 QuantDesk 安装应用，返回后再次点击下方按钮继续。"
+      : "新版本已在后台下载并通过 SHA-256 校验。点击“立即安装”将打开 Android 系统安装确认；系统会校验签名并覆盖升级，保留账号与应用数据。";
+    $("updateDialogNotes").textContent = latest.notes || "包含功能改进与安全更新。";
+    $("updateDialogMeta").textContent = `当前 v${info.versionName} (${info.versionCode}) → 新版本 v${downloaded.version} (${downloaded.versionCode}) · 更新包 ${updaterBytes(downloaded.bytes)} · 首次安装需允许“安装未知应用”，之后只需确认系统安装提示。`;
+    const installBtn = $("updateDialogInstallBtn");
+    if (installBtn) { installBtn.disabled = false; installBtn.textContent = permissionNeeded ? "重新尝试安装" : "立即安装"; }
+    if (!dlg.open) dlg.showModal();
+  }
+  function maybePromptUpdateReady() {
+    if (!UPDATE_STATE.downloaded || !CURRENT_USER) return;
+    const gate = $("authGate"); if (gate && !gate.hidden) return;
+    const code = Number(UPDATE_STATE.downloaded.versionCode) || 0;
+    if (UPDATE_STATE.dismissedCode && Number(UPDATE_STATE.dismissedCode) === code) return;
+    const dlg = $("updateDialog"); if (dlg?.open) return;
+    if ($$("dialog[open]").some((d) => d.id !== "updateDialog")) return;
+    showUpdatePrompt(false);
+  }
+  async function installReadyUpdate() {
+    const downloaded = UPDATE_STATE.downloaded;
+    if (!downloaded) return;
+    const btn = $("updateDialogInstallBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "正在打开系统安装器…"; }
+    try {
+      const res = await updaterCall("install", { path: downloaded.path });
+      if (res?.needsPermission) {
+        showUpdatePrompt(true);
+        toast("已打开“安装未知应用”权限页；允许后返回并再次点击“重新尝试安装”。", "info", 6000);
+        return;
+      }
+      if (!res?.started) throw new Error("系统未启动安装器");
+      UPDATE_STATE.dismissedCode = Number(downloaded.versionCode) || 0;
+      const dlg = $("updateDialog"); if (dlg?.open) dlg.close();
+      toast("已打开 Android 系统安装器，请确认更新。", "success", 4400);
+      renderUpdaterUi();
+    } catch (error) {
+      const msg = String(error?.message || error || "无法打开系统安装器");
+      toast(`无法启动安装：${msg}`, "error", 5200);
+      if ($("updateDialogMeta")) $("updateDialogMeta").textContent = `无法启动安装器：${msg}。请确认已允许“安装未知应用”后重试。`;
+      if (btn) { btn.disabled = false; btn.textContent = "立即安装"; }
+    }
+  }
+  function dismissUpdatePrompt() {
+    if (UPDATE_STATE.downloaded) UPDATE_STATE.dismissedCode = Number(UPDATE_STATE.downloaded.versionCode) || 0;
+    const dlg = $("updateDialog"); if (dlg?.open) dlg.close();
+  }
+
   // ---------- account & security dialog ----------
   function openAdminConsole(options = {}) {
     if (!isAdmin() && !options.allowNonAdmin) { toast("需要管理员权限：请使用管理员账号登录管理后台。", "error", 4200); return; }
     const dlg = $("accountDialog"); if (dlg?.open) dlg.close();
-    const md = $("mobileSettingsDialog"); if (md?.open) md.close();
     if (isNativeShell()) { window.location.href = "/admin.html"; return; }
     // V3.7: the admin console is always served by the SAME origin as this page. It reads the shared
     // same-origin localStorage (api_base / access_token / session_token), so no re-login is needed even
@@ -5181,11 +5571,14 @@
   }
   function openMobileProfile() {
     if (!CURRENT_USER) return;
+    switchView("profile");
+  }
+  function renderProfileView() {
     applyRoleUi();
-    const dlg = $("mobileSettingsDialog");
-    if (!dlg) return;
-    if (!dlg.open) dlg.showModal();
     loadProfileSummary();
+    loadTotpStatus();
+    renderUpdaterUi();
+    maybePromptUpdateReady();
   }
   async function loadProfileSummary() {
     if (!CURRENT_USER) return;
@@ -5197,14 +5590,176 @@
       renderAuthLimits(sessions.length, res.limit);
     } catch (_) { renderAuthLimits(); }
   }
-  function openAccountDialog() {
+  // ---------------- V3.9.2 TOTP two-factor management (account dialog) ----------------
+  function totpSetMessage(text, bad = false) {
+    const msg = $("totpMsg"); if (!msg) return;
+    msg.hidden = !text; msg.textContent = text || "";
+    msg.className = "account-msg" + (text ? (bad ? " totp-msg-bad" : " totp-msg-ok") : "");
+  }
+  function resetTotpUi() {
+    TOTP_SETUP_STATE = null; TOTP_RECOVERY_CACHE = [];
+    ["totpSetupFlow", "totpDisableFlow"].forEach((id) => { const el = $(id); if (el) el.hidden = true; });
+    const pwdStep = $("totpPasswordStep"), scanStep = $("totpScanStep"), recStep = $("totpRecoveryStep");
+    if (pwdStep) pwdStep.hidden = false;
+    if (scanStep) scanStep.hidden = true;
+    if (recStep) recStep.hidden = true;
+    ["totpSetupPassword", "totpEnableCode", "totpDisablePassword", "totpDisableCode"].forEach((id) => { const el = $(id); if (el) el.value = ""; });
+    const qr = $("totpQrWrap"); if (qr) { qr.innerHTML = ""; qr.hidden = false; }
+    const secret = $("totpSecretText"); if (secret) secret.textContent = "";
+    const codes = $("totpRecoveryCodes"); if (codes) codes.innerHTML = "";
+    totpSetMessage("");
+  }
+  function renderTotpStatus(data) {
+    AUTH_TOTP_ENABLED = Boolean(data?.enabled);
+    const st = $("accountTotpStatus");
+    if (st) {
+      st.textContent = data?.enabled ? "已开启" : (data?.pending ? "待验证" : "未开启");
+      st.classList.toggle("is-on", Boolean(data?.enabled));
+    }
+    const enabledBox = $("accountTotpEnabledBox"), disabledBox = $("accountTotpDisabledBox");
+    if (enabledBox) enabledBox.hidden = !data?.enabled;
+    if (disabledBox) disabledBox.hidden = Boolean(data?.enabled);
+    const count = $("accountTotpRecoveryCount"); if (count) count.textContent = String(Number(data?.recovery_codes_remaining || 0));
+    applyRoleUi();
+  }
+  async function loadTotpStatus() {
+    if (!CURRENT_USER) return;
+    try {
+      const res = await api("/api/auth/totp/status");
+      renderTotpStatus(res);
+    } catch (_) {
+      const st = $("accountTotpStatus"); if (st) st.textContent = "读取失败";
+    }
+  }
+  function openTotpSetupFlow() {
+    if (!CURRENT_USER) return;
+    resetTotpUi();
+    const setup = $("totpSetupFlow"); if (setup) setup.hidden = false;
+    const enabledBox = $("accountTotpEnabledBox"), disabledBox = $("accountTotpDisabledBox");
+    if (enabledBox) enabledBox.hidden = true;
+    if (disabledBox) disabledBox.hidden = true;
+    const st = $("accountTotpStatus"); if (st) { st.textContent = "配置中…"; st.classList.remove("is-on"); }
+    window.setTimeout(() => { try { $("totpSetupPassword")?.focus?.(); } catch (_) { /* ignore */ } }, 50);
+  }
+  function openTotpDisableFlow() {
+    if (!CURRENT_USER) return;
+    resetTotpUi();
+    const flow = $("totpDisableFlow"); if (flow) flow.hidden = false;
+    window.setTimeout(() => { try { $("totpDisablePassword")?.focus?.(); } catch (_) { /* ignore */ } }, 50);
+  }
+  function cancelTotpFlow() {
+    resetTotpUi();
+    loadTotpStatus();
+  }
+  async function generateTotpSetup() {
+    const input = $("totpSetupPassword");
+    const password = String(input?.value || "");
+    if (!password) { totpSetMessage("请输入当前密码以确认身份。", true); input?.focus?.(); return; }
+    const btn = $("totpGenerateBtn");
+    if (btn) { btn.disabled = true; btn.classList.add("is-busy"); btn.textContent = "生成中…"; }
+    totpSetMessage("正在生成绑定二维码…");
+    try {
+      const res = await api("/api/auth/totp/setup", { method: "POST", body: JSON.stringify({ password }) });
+      TOTP_SETUP_STATE = { secret: res.secret || "", uri: res.otpauth_uri || "" };
+      const qr = $("totpQrWrap");
+      if (qr) { qr.innerHTML = res.qr_svg || ""; qr.hidden = !res.qr_svg; }
+      const secret = $("totpSecretText"); if (secret) secret.textContent = res.secret || "";
+      const pwdStep = $("totpPasswordStep"), scanStep = $("totpScanStep"), recStep = $("totpRecoveryStep");
+      if (pwdStep) pwdStep.hidden = true;
+      if (scanStep) scanStep.hidden = false;
+      if (recStep) recStep.hidden = true;
+      if (input) input.value = "";
+      const st = $("accountTotpStatus"); if (st) st.textContent = "扫码并验证";
+      totpSetMessage("二维码已生成。请用身份验证器扫码（或手动输入密钥），再填写 6 位验证码。");
+      window.setTimeout(() => { try { $("totpEnableCode")?.focus?.(); } catch (_) { /* ignore */ } }, 60);
+    } catch (error) {
+      totpSetMessage(String(error?.message || error || "生成失败"), true);
+      if (input && /密码/.test(String(error?.message || ""))) input.focus();
+    } finally {
+      if (btn) { btn.disabled = false; btn.classList.remove("is-busy"); btn.textContent = "生成绑定二维码"; }
+    }
+  }
+  async function enableTotp() {
+    const input = $("totpEnableCode");
+    const code = String(input?.value || "").trim();
+    if (!/^\d{6}$/.test(code)) { totpSetMessage("请输入验证器上的 6 位数字验证码。", true); input?.focus?.(); return; }
+    const btn = $("totpEnableBtn");
+    if (btn) { btn.disabled = true; btn.classList.add("is-busy"); btn.textContent = "验证中…"; }
+    try {
+      const res = await api("/api/auth/totp/enable", { method: "POST", body: JSON.stringify({ code }) });
+      TOTP_RECOVERY_CACHE = Array.isArray(res.recovery_codes) ? res.recovery_codes : [];
+      const box = $("totpRecoveryCodes");
+      if (box) box.innerHTML = TOTP_RECOVERY_CACHE.map((c) => `<code>${esc(c)}</code>`).join("");
+      const scanStep = $("totpScanStep"), recStep = $("totpRecoveryStep");
+      if (scanStep) scanStep.hidden = true;
+      if (recStep) recStep.hidden = false;
+      const qr = $("totpQrWrap"); if (qr) qr.innerHTML = "";
+      const secret = $("totpSecretText"); if (secret) secret.textContent = "";
+      TOTP_SETUP_STATE = null;
+      AUTH_TOTP_ENABLED = true;
+      renderAuthLimits();
+      const st = $("accountTotpStatus"); if (st) { st.textContent = "已开启"; st.classList.add("is-on"); }
+      totpSetMessage("两步验证已开启。请立即保存以下恢复码；关闭窗口后将不会再次完整显示。");
+      window.setTimeout(() => { try { $("totpCopyRecoveryBtn")?.focus?.(); } catch (_) { /* ignore */ } }, 80);
+    } catch (error) {
+      totpSetMessage(String(error?.message || error || "验证失败"), true);
+      if (input) { input.value = ""; input.focus(); }
+    } finally {
+      if (btn) { btn.disabled = false; btn.classList.remove("is-busy"); btn.textContent = "验证并开启"; }
+    }
+  }
+  function finishTotpEnable() {
+    TOTP_RECOVERY_CACHE = [];
+    resetTotpUi();
+    loadTotpStatus();
+    toast("两步验证已启用；新设备登录将需要动态验证码。", "success", 4200);
+  }
+  async function disableTotp() {
+    const pwd = $("totpDisablePassword"), codeInput = $("totpDisableCode");
+    const password = String(pwd?.value || ""), code = String(codeInput?.value || "").trim();
+    if (!password) { totpSetMessage("请输入当前密码。", true); pwd?.focus?.(); return; }
+    if (!code) { totpSetMessage("请输入 6 位动态码或一次性恢复码。", true); codeInput?.focus?.(); return; }
+    if (!window.confirm("确定关闭两步验证吗？\n\n关闭后，新设备只需账号密码即可登录。")) return;
+    const btn = $("totpDisableConfirmBtn");
+    if (btn) { btn.disabled = true; btn.classList.add("is-busy"); btn.textContent = "关闭中…"; }
+    try {
+      await api("/api/auth/totp/disable", { method: "POST", body: JSON.stringify({ password, code }) });
+      AUTH_TOTP_ENABLED = false;
+      resetTotpUi();
+      await loadTotpStatus();
+      toast("两步验证已关闭。", "success", 3600);
+    } catch (error) {
+      totpSetMessage(String(error?.message || error || "关闭失败"), true);
+      if (codeInput) { codeInput.value = ""; codeInput.focus(); }
+    } finally {
+      if (btn) { btn.disabled = false; btn.classList.remove("is-busy"); btn.textContent = "确认关闭两步验证"; }
+    }
+  }
+  async function copyTotpSecret() {
+    const secret = TOTP_SETUP_STATE?.secret || $("totpSecretText")?.textContent || "";
+    if (!secret) return;
+    const ok = await copyText(secret);
+    toast(ok ? "已复制 TOTP 密钥。" : "复制失败，请手动选择密钥复制。", ok ? "success" : "error", 2800);
+  }
+  async function copyTotpRecoveryCodes() {
+    if (!TOTP_RECOVERY_CACHE.length) { toast("恢复码已不在内存中，请重新生成/开启以获取新恢复码。", "info", 3600); return; }
+    const ok = await copyText(TOTP_RECOVERY_CACHE.join("\n"));
+    toast(ok ? "已复制 8 个一次性恢复码，请保存到安全位置。" : "复制失败，请手动抄写恢复码。", ok ? "success" : "error", 3600);
+  }
+
+  function openAccountDialog(options = {}) {
     if (!CURRENT_USER) return;
     applyRoleUi();
     const dlg = $("accountDialog"); if (!dlg) return;
+    resetTotpUi();
     if (!dlg.open) dlg.showModal();
     const msg = $("passwordMsg"); if (msg) { msg.hidden = true; msg.textContent = ""; msg.className = "account-msg"; }
     const form = $("passwordForm"); if (form) { form.reset(); $$("#passwordForm input").forEach((i) => i.classList.remove("is-invalid")); }
     loadSessionsList({ force: true });
+    loadTotpStatus();
+    if (options.focusTotp) {
+      window.setTimeout(() => { try { $("accountTotpSection")?.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (_) { /* ignore */ } }, 220);
+    }
   }
   function parseSessionDevice(ua) {
     const s = String(ua || "");
@@ -5413,6 +5968,7 @@
       if (S.tradeTab === "sim" && S.simState?.equity?.length >= 2) drawLabEquityChart("simEquityCanvas", S.simState.equity);
     });
     await bootAuth();
+    initUpdater();
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });

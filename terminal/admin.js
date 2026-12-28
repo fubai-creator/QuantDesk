@@ -36,8 +36,14 @@
     "user.delete": { label: "删除用户", tone: "red", icon: "trash" },
     "user.reset_password": { label: "重置密码", tone: "amber", icon: "key" },
     "user.revoke_sessions": { label: "撤销用户会话", tone: "amber", icon: "logout" },
+    "user.reset_totp": { label: "重置两步验证", tone: "amber", icon: "shield" },
     "session.revoke": { label: "撤销登录会话", tone: "amber", icon: "devices" },
     "settings.update": { label: "修改系统设置", tone: "violet", icon: "settings" },
+    "auth.totp_enable": { label: "开启两步验证", tone: "green", icon: "shield" },
+    "auth.totp_disable": { label: "关闭两步验证", tone: "amber", icon: "shield" },
+    "auth.totp_recovery_codes": { label: "重新生成恢复码", tone: "amber", icon: "key" },
+    "auth.login_2fa": { label: "两步验证登录", tone: "cyan", icon: "lock" },
+    "auth.login_2fa_failed": { label: "两步验证失败", tone: "red", icon: "shield" },
   };
 
   const state = {
@@ -2001,6 +2007,10 @@
     if (self) add("change-password", "修改密码", { variant: "key", tip: "修改当前登录账号的密码" });
     else if (canResetOtherPassword(user)) add("reset-password", "重置密码", { variant: "key", tip: `重置${noun} ${label} 的登录密码` });
     else add("reset-password", "重置密码", { variant: "key", disabled: true, tip: adminOnlyHint });
+    // 两步验证重置：仅在对方丢失验证器且恢复码不可用时使用；重置会撤销该账号全部会话。
+    if (self) add("reset-totp", "重置2FA", { variant: "warn", disabled: true, tip: "请到客户端「我的 → 账号与安全」管理自己的两步验证" });
+    else if (!canResetOtherPassword(user)) add("reset-totp", "重置2FA", { variant: "warn", disabled: true, tip: adminOnlyHint });
+    else add("reset-totp", "重置2FA", { variant: "warn", tip: `清除${noun} ${label} 的两步验证并撤销全部会话（用于丢失验证器且恢复码不可用）` });
     // 撤销会话：自己不可一次撤销全部（含当前）；普通管理员不可撤销管理员账号。
     if (self) add("revoke-sessions", "撤销会话", { variant: "warn", disabled: true, tip: "不能在当前登录中撤销自己的全部会话，请使用右上角「退出登录」" });
     else if (!canRevokeUserSessions(user)) add("revoke-sessions", "撤销会话", { variant: "warn", disabled: true, tip: adminOnlyHint });
@@ -2627,6 +2637,7 @@
       "user.delete": "账号及其对话、消息与个人设置已永久删除",
       "user.update": "成员资料已更新",
       "user.reset_password": "已重置登录密码",
+      "user.reset_totp": "已重置两步验证并撤销全部在线会话",
       "admin.bootstrap": "已接管本机历史对话与设置",
       "user.revoke_sessions": "已撤销该成员的全部在线会话",
     };
@@ -2644,6 +2655,9 @@
       else if (key === "max_sessions_per_user") parts.push(`每账号登录设备上限：${value} 台`);
       else if (key === "is_super") { if (value) parts.push("超级管理员"); }
       else if (key === "revoked") parts.push(`撤销 ${value} 个在线会话`);
+      else if (key === "revoked_sessions") parts.push(`撤销 ${value} 个在线会话`);
+      else if (key === "method") parts.push(`方式：${value === "totp" ? "动态验证码" : value === "recovery" ? "恢复码" : String(value)}`);
+      else if (key === "attempts") parts.push(`尝试次数：${value}`);
       else if (key === "session_id") parts.push(`会话 ${value}`);
       else if (key === "claimed_legacy") { if (value) parts.push("已接管本机历史对话、消息与设置"); }
       else if (key === "source") parts.push(value === "self" ? "来源：自助注册" : value === "admin" ? "来源：管理员创建" : `来源：${value}`);
@@ -3123,6 +3137,7 @@
     if (action === "edit") openUserDialog("edit", user);
     else if (action === "reset-password") openResetDialog("reset", user);
     else if (action === "change-password") openResetDialog("self", user);
+    else if (action === "reset-totp") confirmResetUserTotp(user, btn);
     else if (action === "revoke-sessions") confirmRevokeUserSessions(user, btn);
     else if (action === "toggle-status") toggleUserStatus(user, btn);
     else if (action === "delete") confirmDeleteUser(user, btn);
@@ -3187,6 +3202,34 @@
         if (handleAuthFailure(error)) return;
         toast(error.message || "删除失败，请稍后重试。", "error");
         if (error.status === 403 || error.status === 404) await reloadAll();
+      }
+    });
+  }
+
+  async function confirmResetUserTotp(user, btn) {
+    if (isSelfUser(user)) return;
+    if (!canResetOtherPassword(user)) { toast("只有超级管理员可以管理管理员账号。", "warn"); return; }
+    const label = displayNameOf(user);
+    const noun = roleNounOf(user);
+    const ok = await openConfirm({
+      title: `重置${noun}的两步验证？`,
+      message: `将清除 ${label}（@${user.username || "—"}）的两步验证（TOTP）及全部恢复码，并立即撤销其所有在线会话。`,
+      extra: "仅在对方丢失身份验证器且恢复码不可用时使用。重置后该账号只需账号密码即可登录，并可重新开启两步验证；请通过可信渠道告知本人。",
+      confirmLabel: "重置两步验证",
+      tone: "warning",
+      iconName: "shield",
+    });
+    if (!ok) return;
+    await withActionBusy(btn, async () => {
+      try {
+        const res = await api(`/api/admin/users/${encodeURIComponent(user.id)}/reset-totp`, { method: "POST", body: {} });
+        const revoked = toFiniteNumber(res && res.revoked_sessions, 0);
+        toast(`已重置两步验证，并撤销 ${formatInt(revoked)} 个在线会话`, "success");
+        await refreshAfterMutation({ sessionsFallback: res && res.sessions });
+      } catch (error) {
+        if (handleAuthFailure(error)) return;
+        toast(error.message || "重置两步验证失败，请稍后重试。", "error");
+        if (error.status === 400 || error.status === 403 || error.status === 404) await reloadAll();
       }
     });
   }

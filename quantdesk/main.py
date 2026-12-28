@@ -6,6 +6,7 @@ import logging
 import threading
 import json
 import os
+import re
 import socket
 import hmac
 import time
@@ -102,7 +103,11 @@ def _required_access_token() -> str:
     return os.environ.get("QUANTDESK_ACCESS_TOKEN", "").strip()
 
 
-PUBLIC_API_PATHS = {"/api/health", "/api/network", "/api/auth/status", "/api/auth/login", "/api/auth/register"}
+PUBLIC_API_PATHS = {"/api/health", "/api/network", "/api/auth/status", "/api/auth/login", "/api/auth/register", "/api/auth/login/2fa"}
+# V3.9.2: the APK update manifest/download is deliberately readable without a user session or the
+# optional shared access token so old/broken clients can update before logging in. It only exposes
+# the public APK, its version and checksum — never user data.
+PUBLIC_UPDATE_PATHS = {"/api/app/update", "/api/app/download"}
 
 
 def _bearer_token(request: Request) -> str:
@@ -129,6 +134,8 @@ async def _access_guard(request: Request, call_next):
     """Two-layer auth: optional server access token + per-user session; admin-only paths enforced here."""
 
     if request.method == "OPTIONS" or not request.url.path.startswith("/api/"):
+        return await call_next(request)
+    if request.url.path in PUBLIC_UPDATE_PATHS:
         return await call_next(request)
     token = _required_access_token()
     if token:
@@ -298,6 +305,30 @@ class LoginRequest(BaseModel):
     username: str = ""
     password: str = ""
     device_id: str = ""
+
+
+class Login2FARequest(BaseModel):
+    challenge: str = ""
+    code: str = ""
+    device_id: str = ""
+
+
+class TotpSetupRequest(BaseModel):
+    password: str = ""
+
+
+class TotpCodeRequest(BaseModel):
+    code: str = ""
+
+
+class TotpDisableRequest(BaseModel):
+    password: str = ""
+    code: str = ""
+
+
+class TotpRecoveryRequest(BaseModel):
+    password: str = ""
+    code: str = ""
 
 
 class ChangePasswordRequest(BaseModel):
@@ -612,6 +643,104 @@ def _auth_http(exc: auth.AuthError) -> HTTPException:
 
 
 # ---------------------------------------------------------------------------
+# V3.9.2 Android in-app update manifest / APK download
+# ---------------------------------------------------------------------------
+_UPDATE_FILE_RE = re.compile(r"^[A-Za-z0-9._-]+\.apk$")
+
+
+def _app_update_dir() -> Path:
+    """Directory holding the published update manifest and APK.
+
+    Defaults to ``<DATA_DIR>/updates`` so it travels with portable data and is never inside the
+    bundled EXE. ``QUANTDESK_UPDATE_DIR`` can override it for tests/ops.
+    """
+
+    override = os.environ.get("QUANTDESK_UPDATE_DIR", "").strip()
+    return Path(override) if override else (Path(DATA_DIR) / "updates")
+
+
+def _load_app_update() -> dict[str, Any] | None:
+    """Read and validate the latest published Android update. Returns None when none is published."""
+
+    manifest_path = _app_update_dir() / "latest.json"
+    try:
+        obj = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(obj, dict):
+        return None
+    try:
+        version = str(obj.get("version") or "").strip()
+        version_code = int(obj.get("versionCode") or 0)
+        file_name = str(obj.get("fileName") or "").strip()
+        size = int(obj.get("size") or 0)
+        sha256 = str(obj.get("sha256") or "").strip().lower()
+    except (TypeError, ValueError):
+        return None
+    if not version or len(version) > 40 or version_code <= 0:
+        return None
+    if not _UPDATE_FILE_RE.match(file_name) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        return None
+    apk_path = _app_update_dir() / file_name
+    try:
+        actual_size = apk_path.stat().st_size
+    except OSError:
+        return None
+    if actual_size <= 0 or (size and actual_size != size):
+        return None
+    return {
+        "version": version,
+        "versionCode": version_code,
+        "fileName": file_name,
+        "size": actual_size,
+        "sha256": sha256,
+        "publishedAt": str(obj.get("publishedAt") or "")[:40],
+        "notes": str(obj.get("notes") or "")[:2000],
+        "downloadUrl": f"/api/app/download?v={version}",
+    }
+
+
+@app.get("/api/app/update")
+def app_update(platform: str = "android", version_code: int = 0) -> JSONResponse:
+    """Public update check for the mobile app; compares the client versionCode to the manifest."""
+
+    latest = _load_app_update()
+    platform = (platform or "android").strip().lower()
+    if platform != "android" or latest is None:
+        return JSONResponse(
+            {"ok": True, "platform": platform or "android", "update_available": False, "latest": latest, "reason": "no_update_published" if latest is None else "unsupported_platform"},
+            headers={"Cache-Control": "no-store"},
+        )
+    available = latest["versionCode"] > max(0, int(version_code or 0))
+    return JSONResponse(
+        {"ok": True, "platform": "android", "update_available": available, "latest": latest},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/app/download")
+def app_download(v: str = ""):
+    """Serve the currently published APK. The client verifies SHA-256 and Android verifies signing."""
+
+    latest = _load_app_update()
+    if latest is None:
+        raise HTTPException(status_code=404, detail="尚未发布客户端更新。")
+    if v and v != latest["version"]:
+        raise HTTPException(status_code=404, detail="该版本已被新版本替换，请重新检查更新。")
+    apk_path = _app_update_dir() / latest["fileName"]
+    return FileResponse(
+        apk_path,
+        media_type="application/vnd.android.package-archive",
+        filename=f"QuantDesk-{latest['version']}.apk",
+        headers={
+            "Cache-Control": "no-store, max-age=0",
+            "X-QuantDesk-SHA256": latest["sha256"],
+            "X-QuantDesk-Size": str(latest["size"]),
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
 # V3.6 Accounts: registration / login / sessions (DB-backed)
 # ---------------------------------------------------------------------------
 @app.get("/api/auth/status")
@@ -660,9 +789,68 @@ def auth_login(payload: LoginRequest, http_request: Request) -> JSONResponse:
     try:
         user = auth.authenticate(payload.username, payload.password)
         ip, ua = _client_meta(http_request)
+        if auth.is_totp_enabled(user["id"]):
+            challenge = auth.create_login_challenge(user["id"], ip=ip, user_agent=ua, device_id=payload.device_id)
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "requires_totp": True,
+                    "challenge": challenge,
+                    "expires_in": auth.TOTP_CHALLENGE_SECONDS,
+                    "username": user["username"],
+                },
+                headers={"Cache-Control": "no-store"},
+            )
         token, session = auth.create_session(user["id"], user_agent=ua, ip=ip, device_id=payload.device_id)
     except auth.AuthError as exc:
         raise _auth_http(exc) from exc
+    return JSONResponse(
+        {"ok": True, "token": token, "user": user, "session": {**session, "current": True}},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/auth/login/2fa")
+def auth_login_2fa(payload: Login2FARequest, http_request: Request) -> JSONResponse:
+    """Second step of login for accounts with TOTP enabled: challenge + TOTP/recovery code."""
+
+    ip, ua = _client_meta(http_request)
+    if not _throttle_allowed(f"login2fa:{ip}", limit=20, window_seconds=LOGIN_WINDOW_SECONDS):
+        raise HTTPException(
+            status_code=429,
+            detail="两步验证尝试次数过多，请 5 分钟后再试。",
+            headers={"Retry-After": str(LOGIN_WINDOW_SECONDS)},
+        )
+    challenge = auth.get_login_challenge(payload.challenge)
+    if not challenge:
+        raise HTTPException(status_code=401, detail="两步验证已过期或尝试次数过多，请返回重新登录。")
+    user = auth.get_user(challenge["user_id"])
+    if not user or user.get("status") != "active":
+        auth.delete_login_challenge(payload.challenge)
+        raise HTTPException(status_code=403 if user else 401, detail="账号不可用或已停用，无法完成登录。")
+    method = auth.verify_totp_for_user(user["id"], payload.code)
+    if not method:
+        attempts = auth.increment_login_challenge_attempts(payload.challenge)
+        auth.log_admin_event(user, "auth.login_2fa_failed", target_user=user, detail={"ip": ip, "attempts": attempts})
+        if attempts >= auth.TOTP_CHALLENGE_MAX_ATTEMPTS:
+            raise HTTPException(status_code=401, detail="验证码错误次数过多，请返回重新登录。")
+        raise HTTPException(status_code=401, detail="验证码或恢复码不正确，请重试。")
+    try:
+        token, session = auth.create_session(
+            user["id"],
+            user_agent=challenge.get("user_agent") or ua,
+            ip=challenge.get("ip") or ip,
+            device_id=challenge.get("device_id") or payload.device_id,
+        )
+    except auth.AuthError as exc:
+        raise _auth_http(exc) from exc
+    auth.delete_login_challenge(payload.challenge)
+    auth.log_admin_event(
+        user,
+        "auth.login_2fa",
+        target_user=user,
+        detail={"method": method, "ip": ip, "device_id": str(challenge.get("device_id") or payload.device_id or "")[:80]},
+    )
     return JSONResponse(
         {"ok": True, "token": token, "user": user, "session": {**session, "current": True}},
         headers={"Cache-Control": "no-store"},
@@ -678,6 +866,7 @@ def auth_me(http_request: Request) -> JSONResponse:
             "session": _current_session(http_request),
             "limits": auth.get_limits(),
             "active_sessions": auth.count_active_sessions(user["id"]),
+            "totp_enabled": auth.is_totp_enabled(user["id"]),
         },
         headers={"Cache-Control": "no-store"},
     )
@@ -701,6 +890,66 @@ def auth_change_password(payload: ChangePasswordRequest, http_request: Request) 
         {"ok": True, "revoked_other_sessions": revoked, "message": "密码已修改，其他设备已退出登录。"},
         headers={"Cache-Control": "no-store"},
     )
+
+
+@app.get("/api/auth/totp/status")
+def auth_totp_status(http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
+    return JSONResponse({"ok": True, **auth.totp_status(user["id"])}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/auth/totp/setup")
+def auth_totp_setup(payload: TotpSetupRequest, http_request: Request) -> JSONResponse:
+    """Generate a pending TOTP secret + QR after re-checking the current password."""
+
+    user = _current_user(http_request)
+    try:
+        auth.verify_current_password(user["id"], payload.password)
+        data = auth.begin_totp_setup(user["id"], user["username"])
+    except auth.AuthError as exc:
+        raise _auth_http(exc) from exc
+    return JSONResponse({"ok": True, **data}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/auth/totp/enable")
+def auth_totp_enable(payload: TotpCodeRequest, http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
+    try:
+        recovery_codes = auth.confirm_totp_enable(user["id"], payload.code)
+    except auth.AuthError as exc:
+        raise _auth_http(exc) from exc
+    auth.log_admin_event(user, "auth.totp_enable", target_user=user, detail={"method": "totp"})
+    return JSONResponse(
+        {
+            "ok": True,
+            "enabled": True,
+            "recovery_codes": recovery_codes,
+            "message": "两步验证已开启。请立即保存一次性恢复码；以后新设备登录时需输入验证码或恢复码。",
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/auth/totp/disable")
+def auth_totp_disable(payload: TotpDisableRequest, http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
+    try:
+        auth.disable_totp(user["id"], payload.password, payload.code)
+    except auth.AuthError as exc:
+        raise _auth_http(exc) from exc
+    auth.log_admin_event(user, "auth.totp_disable", target_user=user, detail={"method": "totp"})
+    return JSONResponse({"ok": True, "enabled": False, "message": "两步验证已关闭。"}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/auth/totp/recovery-codes")
+def auth_totp_recovery_codes(payload: TotpRecoveryRequest, http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
+    try:
+        codes = auth.regenerate_recovery_codes(user["id"], payload.password, payload.code)
+    except auth.AuthError as exc:
+        raise _auth_http(exc) from exc
+    auth.log_admin_event(user, "auth.totp_recovery_codes", target_user=user, detail={"count": len(codes)})
+    return JSONResponse({"ok": True, "recovery_codes": codes}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/auth/sessions")
@@ -851,6 +1100,25 @@ def admin_user_revoke_sessions(user_id: str, http_request: Request) -> JSONRespo
     session = _current_session(http_request)
     return JSONResponse(
         {"ok": True, "revoked": revoked, "sessions": auth.list_admin_sessions(session.get("id"))},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/admin/users/{user_id}/reset-totp")
+def admin_user_reset_totp(user_id: str, http_request: Request) -> JSONResponse:
+    """Reset a member's TOTP when their authenticator and recovery codes are both lost."""
+
+    actor = _current_admin(http_request)
+    target = auth.get_user(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="用户不存在。")
+    try:
+        revoked = auth.admin_reset_totp(actor, user_id)
+    except auth.AuthError as exc:
+        raise _auth_http(exc) from exc
+    auth.log_admin_event(actor, "user.reset_totp", target_user=target, detail={"revoked_sessions": revoked})
+    return JSONResponse(
+        {"ok": True, "reset": True, "revoked_sessions": revoked, "users": auth.list_users()},
         headers={"Cache-Control": "no-store"},
     )
 

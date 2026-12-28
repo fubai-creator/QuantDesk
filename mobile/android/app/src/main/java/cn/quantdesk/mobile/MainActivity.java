@@ -24,6 +24,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // V3.9.2: local Capacitor plugin for auto-update download / system installer hand-off.
+        registerPlugin(AppUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override

@@ -11,20 +11,30 @@ This module intentionally has no FastAPI dependency so it can be unit-tested off
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import hmac
 import json
 import re
 import secrets
 import sqlite3
+import struct
+import time
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 from . import db as db_module
 from .config import DEFAULT_SETTINGS
 from .market import iso_now, now_cn
 from .service import clean_settings, load_settings
+
+try:  # V3.9.2: QR is a convenience; TOTP still works with manual secret entry if segno is absent.
+    import segno as _segno
+except Exception:  # noqa: BLE001
+    _segno = None
 
 PBKDF2_ITERATIONS = 240_000
 SESSION_DAYS = 30
@@ -33,6 +43,16 @@ SESSION_TOUCH_SECONDS = 120
 # authenticated request extends it back to SESSION_DAYS from now. A device that is used regularly
 # therefore stays signed in without re-entering a password; a device idle for SESSION_DAYS expires.
 SESSION_RENEW_BEFORE_DAYS = 15
+# V3.9.2 TOTP two-factor authentication (RFC 6238, SHA-1/6 digits/30s, ±1 step window).
+TOTP_ISSUER = "QuantDesk"
+TOTP_PERIOD = 30
+TOTP_DIGITS = 6
+TOTP_WINDOW = 1
+TOTP_SECRET_BYTES = 20
+TOTP_CHALLENGE_SECONDS = 300
+TOTP_CHALLENGE_MAX_ATTEMPTS = 5
+TOTP_RECOVERY_CODE_COUNT = 8
+TOTP_RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-\u4e00-\u9fff]{2,32}$")
 ROLES = {"admin", "user"}
 USER_STATUSES = {"active", "disabled"}
@@ -849,3 +869,313 @@ def overview_counts() -> dict[str, Any]:
         "messages_total": messages_total,
         "unowned_conversations": unowned,
     }
+
+
+# ---------------------------------------------------------------------------
+# V3.9.2 Two-factor authentication (TOTP, RFC 6238) + one-time recovery codes
+# ---------------------------------------------------------------------------
+def _totp_now() -> float:
+    return time.time()
+
+
+def _b32_encode(secret_bytes: bytes) -> str:
+    return base64.b32encode(secret_bytes).decode("ascii").rstrip("=")
+
+
+def _b32_decode(secret: str) -> bytes:
+    raw = re.sub(r"\s+", "", str(secret or "")).upper()
+    raw += "=" * ((8 - len(raw) % 8) % 8)
+    return base64.b32decode(raw, casefold=True)
+
+
+def _totp_code_for_counter(secret: str, counter: int) -> str:
+    digest = hmac.new(_b32_decode(secret), struct.pack(">Q", max(0, int(counter))), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    value = (struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF) % (10 ** TOTP_DIGITS)
+    return str(value).zfill(TOTP_DIGITS)
+
+
+def totp_code(secret: str, *, at_time: float | None = None) -> str:
+    """Generate the RFC 6238 6-digit code for a secret at a given Unix time (tests/helpers)."""
+
+    ts = _totp_now() if at_time is None else float(at_time)
+    return _totp_code_for_counter(secret, int(ts // TOTP_PERIOD))
+
+
+def _totp_counter_for_code(secret: str, code: Any, *, at_time: float | None = None) -> int | None:
+    raw = re.sub(r"\s+", "", str(code or "")).strip()
+    if not raw.isdigit() or len(raw) != TOTP_DIGITS:
+        return None
+    ts = _totp_now() if at_time is None else float(at_time)
+    base = int(ts // TOTP_PERIOD)
+    try:
+        for counter in range(base - TOTP_WINDOW, base + TOTP_WINDOW + 1):
+            if counter >= 0 and hmac.compare_digest(_totp_code_for_counter(secret, counter), raw):
+                return counter
+    except (ValueError, TypeError, binascii.Error):
+        return None
+    return None
+
+
+def _normalize_recovery_code(code: Any) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(code or "").upper())
+
+
+def _hash_recovery_code(code: Any) -> str:
+    return hashlib.sha256(_normalize_recovery_code(code).encode("utf-8")).hexdigest()
+
+
+def _generate_recovery_codes(count: int = TOTP_RECOVERY_CODE_COUNT) -> list[str]:
+    codes: list[str] = []
+    for _ in range(count):
+        raw = "".join(secrets.choice(TOTP_RECOVERY_ALPHABET) for _ in range(12))
+        codes.append(f"{raw[:4]}-{raw[4:8]}-{raw[8:]}")
+    return codes
+
+
+def _totp_uri(username: str, secret: str) -> str:
+    label = quote(f"{TOTP_ISSUER}:{username}", safe="")
+    return (
+        f"otpauth://totp/{label}?secret={secret}&issuer={quote(TOTP_ISSUER, safe='')}"
+        f"&algorithm=SHA1&digits={TOTP_DIGITS}&period={TOTP_PERIOD}"
+    )
+
+
+def _totp_qr_svg(uri: str) -> str:
+    if _segno is None:
+        return ""
+    try:
+        return _segno.make(uri, error="m").svg_inline(scale=4, dark="#0b1624", light="#ffffff", border=2)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def is_totp_enabled(user_id: str) -> bool:
+    with db_module.read_conn() as conn:
+        row = conn.execute("SELECT enabled FROM user_totp WHERE user_id=?", (user_id,)).fetchone()
+    return bool(row and int(row["enabled"] or 0))
+
+
+def totp_status(user_id: str) -> dict[str, Any]:
+    with db_module.read_conn() as conn:
+        row = conn.execute("SELECT enabled, recovery_hashes_json FROM user_totp WHERE user_id=?", (user_id,)).fetchone()
+    if not row:
+        return {"enabled": False, "pending": False, "recovery_codes_remaining": 0}
+    try:
+        hashes = json.loads(row["recovery_hashes_json"] or "[]")
+    except (TypeError, ValueError):
+        hashes = []
+    return {
+        "enabled": bool(row["enabled"]),
+        "pending": not bool(row["enabled"]),
+        "recovery_codes_remaining": len(hashes) if isinstance(hashes, list) else 0,
+    }
+
+
+def verify_current_password(user_id: str, password: Any) -> None:
+    """Require the current account password before changing MFA settings."""
+
+    raw = str(password or "")
+    if not raw:
+        raise AuthForbiddenError("请输入当前密码。")
+    with db_module.read_conn() as conn:
+        row = _user_row_by_id(conn, user_id)
+    if not row:
+        raise AuthNotFoundError("用户不存在。")
+    if not verify_password(raw, row["password_hash"]):
+        raise AuthForbiddenError("当前密码不正确。")
+
+
+def begin_totp_setup(user_id: str, username: str) -> dict[str, Any]:
+    """Create/replace a pending TOTP secret. It is not required for login until confirmed."""
+
+    secret = _b32_encode(secrets.token_bytes(TOTP_SECRET_BYTES))
+    now = iso_now()
+    with db_module.write_conn() as conn:
+        row = conn.execute("SELECT enabled FROM user_totp WHERE user_id=?", (user_id,)).fetchone()
+        if row and int(row["enabled"] or 0):
+            raise AuthConflictError("两步验证已开启；如需更换验证器，请先关闭两步验证。")
+        conn.execute(
+            "INSERT INTO user_totp(user_id,secret,enabled,recovery_hashes_json,last_used_counter,created_at,updated_at) "
+            "VALUES (?,?,0,'[]',0,?,?) ON CONFLICT(user_id) DO UPDATE SET secret=excluded.secret, enabled=0, "
+            "recovery_hashes_json='[]', last_used_counter=0, updated_at=excluded.updated_at",
+            (user_id, secret, now, now),
+        )
+    uri = _totp_uri(username, secret)
+    return {
+        "secret": secret,
+        "otpauth_uri": uri,
+        "qr_svg": _totp_qr_svg(uri),
+        "issuer": TOTP_ISSUER,
+        "account": username,
+        "digits": TOTP_DIGITS,
+        "period": TOTP_PERIOD,
+    }
+
+
+def confirm_totp_enable(user_id: str, code: Any) -> list[str]:
+    """Confirm the pending secret with a current code; enable TOTP and return recovery codes once."""
+
+    now = iso_now()
+    with db_module.write_conn() as conn:
+        row = conn.execute("SELECT * FROM user_totp WHERE user_id=?", (user_id,)).fetchone()
+        if not row:
+            raise AuthConflictError("请先点击“开启两步验证”生成二维码。")
+        if int(row["enabled"] or 0):
+            raise AuthConflictError("两步验证已经开启。")
+        counter = _totp_counter_for_code(row["secret"], code)
+        if counter is None:
+            raise AuthUnauthorizedError("验证码不正确，请查看身份验证器后重试。")
+        if counter <= int(row["last_used_counter"] or 0):
+            raise AuthUnauthorizedError("验证码已使用，请等待下一个验证码。")
+        recovery_codes = _generate_recovery_codes()
+        hashes = [_hash_recovery_code(c) for c in recovery_codes]
+        cur = conn.execute(
+            "UPDATE user_totp SET enabled=1, recovery_hashes_json=?, last_used_counter=?, updated_at=? WHERE user_id=? AND enabled=0",
+            (json.dumps(hashes), counter, now, user_id),
+        )
+        if not cur.rowcount:
+            raise AuthConflictError("两步验证状态已变化，请刷新后重试。")
+    return recovery_codes
+
+
+def _verify_second_factor_in_conn(conn: sqlite3.Connection, user_id: str, code: Any) -> str | None:
+    """Verify a TOTP or one-time recovery code; consume OTP step / recovery code on success."""
+
+    row = conn.execute("SELECT * FROM user_totp WHERE user_id=? AND enabled=1", (user_id,)).fetchone()
+    if not row:
+        return None
+    counter = _totp_counter_for_code(row["secret"], code)
+    if counter is not None:
+        if counter <= int(row["last_used_counter"] or 0):
+            return None
+        cur = conn.execute(
+            "UPDATE user_totp SET last_used_counter=?, updated_at=? WHERE user_id=? AND enabled=1 AND last_used_counter<?",
+            (counter, iso_now(), user_id, counter),
+        )
+        return "totp" if cur.rowcount else None
+    normalized = _normalize_recovery_code(code)
+    if len(normalized) != 12:
+        return None
+    try:
+        hashes = json.loads(row["recovery_hashes_json"] or "[]")
+    except (TypeError, ValueError):
+        hashes = []
+    if not isinstance(hashes, list):
+        return None
+    target = _hash_recovery_code(code)
+    match_index = next((i for i, h in enumerate(hashes) if isinstance(h, str) and hmac.compare_digest(h, target)), None)
+    if match_index is None:
+        return None
+    remaining = hashes[:match_index] + hashes[match_index + 1 :]
+    conn.execute(
+        "UPDATE user_totp SET recovery_hashes_json=?, updated_at=? WHERE user_id=?",
+        (json.dumps(remaining), iso_now(), user_id),
+    )
+    return "recovery"
+
+
+def verify_totp_for_user(user_id: str, code: Any) -> str | None:
+    """Return ``'totp'`` or ``'recovery'`` on success; consume replay state atomically."""
+
+    with db_module.write_conn() as conn:
+        return _verify_second_factor_in_conn(conn, user_id, code)
+
+
+def regenerate_recovery_codes(user_id: str, password: Any, code: Any) -> list[str]:
+    verify_current_password(user_id, password)
+    with db_module.write_conn() as conn:
+        method = _verify_second_factor_in_conn(conn, user_id, code)
+        if not method:
+            raise AuthUnauthorizedError("验证码或恢复码不正确。")
+        codes = _generate_recovery_codes()
+        hashes = [_hash_recovery_code(c) for c in codes]
+        conn.execute(
+            "UPDATE user_totp SET recovery_hashes_json=?, updated_at=? WHERE user_id=?",
+            (json.dumps(hashes), iso_now(), user_id),
+        )
+    return codes
+
+
+def disable_totp(user_id: str, password: Any, code: Any) -> None:
+    verify_current_password(user_id, password)
+    with db_module.write_conn() as conn:
+        row = conn.execute("SELECT enabled FROM user_totp WHERE user_id=?", (user_id,)).fetchone()
+        if not row or not int(row["enabled"] or 0):
+            raise AuthConflictError("两步验证尚未开启。")
+        method = _verify_second_factor_in_conn(conn, user_id, code)
+        if not method:
+            raise AuthUnauthorizedError("验证码或恢复码不正确。")
+        conn.execute("DELETE FROM user_totp WHERE user_id=?", (user_id,))
+
+
+def admin_reset_totp(actor: dict[str, Any], user_id: str) -> int:
+    """Admin override for a lost authenticator + lost recovery codes. Revokes the target's sessions."""
+
+    if not actor or actor.get("role") != "admin":
+        raise AuthForbiddenError("需要管理员权限。")
+    with db_module.write_conn() as conn:
+        target = _user_row_by_id(conn, user_id)
+        if not target:
+            raise AuthNotFoundError("用户不存在。")
+        if target["role"] == "admin" and not _actor_is_super(actor):
+            raise AuthForbiddenError("只有超级管理员可以管理管理员账号。")
+        conn.execute("DELETE FROM user_totp WHERE user_id=?", (user_id,))
+        conn.execute("DELETE FROM login_challenges WHERE user_id=?", (user_id,))
+        cur = conn.execute(
+            "UPDATE user_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL",
+            (iso_now(), user_id),
+        )
+    return int(cur.rowcount or 0)
+
+
+# ---------------------------------------------------------------------------
+# V3.9.2 short-lived login challenge for password + TOTP (two-step login)
+# ---------------------------------------------------------------------------
+def create_login_challenge(user_id: str, *, ip: str = "", user_agent: str = "", device_id: str = "") -> str:
+    token = secrets.token_urlsafe(32)
+    now = iso_now()
+    expires = (now_cn() + timedelta(seconds=TOTP_CHALLENGE_SECONDS)).isoformat(timespec="seconds")
+    with db_module.write_conn() as conn:
+        conn.execute("DELETE FROM login_challenges WHERE expires_at<=?", (now,))
+        conn.execute(
+            "INSERT INTO login_challenges(token_hash,user_id,created_at,expires_at,attempts,ip,user_agent,device_id) VALUES (?,?,?,?,0,?,?,?)",
+            (_token_hash(token), user_id, now, expires, str(ip or "")[:120], str(user_agent or "")[:400], str(device_id or "")[:80]),
+        )
+    return token
+
+
+def get_login_challenge(token: str | None) -> dict[str, Any] | None:
+    raw = str(token or "").strip()
+    if not raw:
+        return None
+    now = iso_now()
+    with db_module.read_conn() as conn:
+        row = conn.execute("SELECT * FROM login_challenges WHERE token_hash=?", (_token_hash(raw),)).fetchone()
+    if not row:
+        return None
+    if str(row["expires_at"] or "") <= now or int(row["attempts"] or 0) >= TOTP_CHALLENGE_MAX_ATTEMPTS:
+        return None
+    return dict(row)
+
+
+def increment_login_challenge_attempts(token: str | None, *, max_attempts: int = TOTP_CHALLENGE_MAX_ATTEMPTS) -> int:
+    raw = str(token or "").strip()
+    if not raw:
+        return max_attempts
+    with db_module.write_conn() as conn:
+        conn.execute("UPDATE login_challenges SET attempts=attempts+1 WHERE token_hash=?", (_token_hash(raw),))
+        row = conn.execute("SELECT attempts FROM login_challenges WHERE token_hash=?", (_token_hash(raw),)).fetchone()
+        attempts = int(row["attempts"] or 0) if row else max_attempts
+        if attempts >= max_attempts:
+            conn.execute("DELETE FROM login_challenges WHERE token_hash=?", (_token_hash(raw),))
+    return attempts
+
+
+def delete_login_challenge(token: str | None) -> bool:
+    raw = str(token or "").strip()
+    if not raw:
+        return False
+    with db_module.write_conn() as conn:
+        cur = conn.execute("DELETE FROM login_challenges WHERE token_hash=?", (_token_hash(raw),))
+    return bool(cur.rowcount)

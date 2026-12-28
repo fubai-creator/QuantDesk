@@ -1,5 +1,18 @@
 # Changelog
 
+## V3.9.2 — 2026-12-28 晚 · 应用内自动更新 · “我的”统一主视图 · 两步验证 TOTP（schema 13）
+
+- **应用内自动更新（Android，3.9.2+）**：客户端启动/每 6 小时/回到前台自动查询 `GET /api/app/update?platform=android&version_code=<当前>`；有新版本则后台调用原生 `AppUpdater` 插件下载 APK，边下边校验 **SHA-256 + 大小**，完成后自动弹出“发现新版本”提示；点击“立即安装”由 Android 系统安装器确认覆盖。可在“我的 → 应用更新”查看当前/最新版本、进度并手动安装；“稍后”保留已下载包。服务端新增公开 `/api/app/update`、`/api/app/download` 与 `<DATA_DIR>/updates/latest.json`，APK 下载字节/大小/SHA-256 已校验。新增 `AppUpdaterPlugin.java`（`getInfo`/`download`/`install`）、`REQUEST_INSTALL_PACKAGES`、FileProvider（仅暴露 `files/updates/`）；拒绝目录外路径，下载失败/哈希不符删除临时文件。
+- **标准 Android 限制/一次性升级**：普通 App 不能静默覆盖安装，系统必要求用户确认一次“更新/安装”，首次还需允许“安装未知应用”。**3.9.1 及更早 APK 无更新器，必须最后手动装一次 3.9.2**；此后 3.9.3+ 可通过 App 内自动更新。APK 仍为 debug 签名（与旧版一致，系统强制同签名/versionCode 提升）；release 签名仍是后续事项。
+- **发布自动化**：新增 `scripts\build_apk.ps1`（同步前端 → Capacitor → Gradle → 复制 dist；支持 `-Publish -Notes` 直接发布更新清单）与 `scripts\publish_apk_update.ps1`（复制版本化 APK、计算 SHA-256/大小、写 `latest.json`）；更新流程见新增的 [docs/APP_UPDATES.md](docs/APP_UPDATES.md)。修复 Gradle 警告在 PowerShell 5.1 被当作终止错误的问题。
+- **“我的”统一为主视图**：移除 `mobileSettingsDialog` 模态框；新增 `#view-profile` 并通过原底部导航 `data-view="profile"` 切换，与决策/选股/AI策略/交易共用顶栏/搜索/行情条/底部导航/滚动与面板风格；内容为账号概览、账号（账号与安全、两步验证、退出登录）、设置（服务器连接高级、策略参数、AI模型、刷新、管理后台）、应用更新、更多；新增 `v11.css`。账号与安全对话框保留用于 TOTP 绑定/恢复码/关闭。
+- **TOTP 两步验证（schema 13）**：新增 `user_totp`、`login_challenges` 表；RFC 6238 SHA-1/6 位/30 秒、±1 窗口；开启需当前密码 + 验证器 6 位码，返回二维码/手动密钥与 **8 个一次性恢复码**；新设备登录：密码通过后返回 5 分钟挑战，输入 TOTP 或恢复码后才创建会话；`last_used_counter` 防重放、恢复码用后即删；关闭需密码 + 动态码/恢复码。`/api/auth/login/2fa` 加 20 次/5 分钟/IP 限流、每挑战最多 5 次错误。管理员可在管理后台“重置2FA”（`POST /api/admin/users/{id}/reset-totp`），清除 TOTP/恢复码/挑战并撤销会话。审计事件：`auth.totp_enable/disable`、`auth.login_2fa`、`auth.login_2fa_failed`、`user.reset_totp` 等写入管理员事件日志，不记录验证码/密钥/恢复码。
+- **安全边界（不夸大）**：TOTP 密钥需可逆校验，当前明文存于本机 SQLite（无 KMS/HSM）；TOTP 为可选开启，未强制管理员绑定；普通密码登录全量审计、Passkeys/FIDO2、Android Keystore、CSP、Cloudflare WAF、release 签名仍在路线图。更新接口不要求登录/共享口令（便于坏客户端自修复），只暴露版本与公开 APK。
+- **测试/验证**：`pytest` **140 passed**（新增更新清单/下载、RFC 6238 向量、TOTP 开启/登录/恢复码/防重放/关闭、管理员重置等）；dev `verify.py` **31/31**；dev TOTP 真浏览器 UI **13/13**；更新器（模拟原生插件）UI **11/11**；生产核验 **27/27**（3.9.2/schema13、更新接口 41→42、公开 APK 字节/哈希一致、生产临时会员 TOTP 全流程+管理重置+清理、部署前端原生壳登录、“我的”主视图、无 JS 错误/无服务器弹窗）。本机无 Android 模拟器/真机，系统安装确认与“未知应用授权→覆盖重启”需真机首次验证。
+- **版本/产物**：`3.9.2` / schema `13` / APK `3.9.2(versionCode 42，4.18MB，SHA-256 1f9c2f61…e39e，同签名)` / EXE `82.93MB` / SW `quantdesk-shell-v3.9.2` / `app.js?v=3.9.2` / `v11.css`；EXE 构建 21:12:00、APK 21:11:12。
+- **生产部署（21:12–21:13）**：`update_backend.ps1 -NoToken` 保留命名隧道/固定域名/自启；公网 `/api/health`=3.9.2/schema 13、`/api/auth/status` allow_registration=false、max_sessions_per_user=5；更新清单/APK 已发布到 `data\quant\updates`。生产当前 5 个账号（用户此前自行调整）、14 报告、29294 资金流、5 在线会话保留；诊断临时账号/会话已清理。历史 V3.9.1 的 7 账号记录为当时状态。
+- **缓存修复（admin.js）**：旧 `/assets/admin.js` 无版本号，被 Cloudflare 边缘缓存 4 小时，导致部署后管理端仍加载旧脚本（无“重置2FA”/新审计标签）。已将 `admin.html` 引用与 SW 预缓存改为 `/assets/admin.js?v=3.9.2`，重建 EXE/APK 并重新发布；生产 `/admin` 已引用新地址、`/assets/admin.js?v=3.9.2` 返回 172,476B 新版（cf-cache=MISS），旧无版本 URL 不再被页面使用。重建后生产核验 **27/27** 再次全部通过。
+
 ## V3.9.1 — 2026-12-28 晚 · 内置固定域名自动连接 · 去启动弹窗 · 会话滑动续期 · 登录加固
 
 - **内置固定地址自动连接（APK/前端）**：`terminal/app.js` 增加 `DEFAULT_REMOTE_BASE=https://quantai.dpdns.org`；原生壳启动自动使用它，不再因 `API_BASE` 为空弹服务器框。旧 APK 保存的 `*.trycloudflare.com` 地址自动迁移；私有部署手动保存的局域网/自有域名仍保留；非原生浏览器继续同源。

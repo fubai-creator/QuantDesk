@@ -1,12 +1,14 @@
-# V3.9.1 账号体系、超级管理员、登录限制、设备级会话与管理端
+# V3.9.2 账号体系、超级管理员、登录限制、设备级会话与管理端
 
+
+> **V3.9.2 两步验证（TOTP，2026-12-28 晚，schema 13）**：新增 `user_totp`、`login_challenges` 表。用户可在“我的 → 账号与安全 → 两步验证（TOTP）”用当前密码 + 验证器扫码开启，返回 8 个一次性恢复码；开启后新设备/重新登录在密码通过后需再输入 6 位动态码或恢复码（5 分钟挑战、防重放、恢复码用后即删），日常打开仍由设备会话保持。`/api/auth/login/2fa` 有 20 次/5 分钟/IP 限流、每挑战最多 5 次错误。管理员可在后台对丢失验证器且恢复码不可用的成员“重置2FA”（`POST /api/admin/users/{id}/reset-totp`，清 TOTP/恢复码/挑战并撤销全部会话）；普通管理员不可管理管理员账号。`auth.totp_enable`、`auth.totp_disable`、`auth.login_2fa`、`auth.login_2fa_failed`、`user.reset_totp` 进入管理员事件日志（不记验证码/密钥/恢复码）。TOTP 当前为可选开启，密钥明文存本机 SQLite（无 KMS/HSM）。详细安全边界见 [SECURITY.md](SECURITY.md)。
 
 > **V3.9.1 会话与登录加固（2026-12-28 晚）**：`get_session_user` 在有效会话剩余不足 15 天时自动续到 30 天（`SESSION_RENEW_BEFORE_DAYS=15`）；已过期/已撤销/被停用会话不续期。活跃设备可长期免登录，连续 30 天不活跃才失效。`POST /api/auth/login` 新增单 IP 40 次/5 分钟全局限流，保留 IP+用户名 10 次/5 分钟；触发 429 + `Retry-After: 300`。新增基础安全响应头（nosniff/DENY/no-referrer/Permissions-Policy/HSTS）。APK 内置固定地址并自动连接，启动不再弹服务器/口令窗口；访问口令折叠为私有部署高级选项。完整安全模型见 [SECURITY.md](SECURITY.md)。
 
 > **V3.9 设备级会话（2026-12-28 晚）**：`user_sessions` 新增 `device_id`（schema 12 自动迁移）。前端每个浏览器/APK 安装在 localStorage 生成稳定 `quantdesk_device_id`，登录/注册随请求提交；同 `user_id+device_id` 再次登录会先撤销该设备旧会话再计数，因此**同一浏览器多标签页 / 同一 APK 升级后重复登录不再占新名额**；旧会话（device_id 为空）首次以相同 User-Agent 登录时替换一条。不同浏览器/不同手机仍各占一个设备名额，上限 `max_sessions_per_user` 生产已从 3 调为 **5**（后台系统设置可调 1–10）。旧版 APK 可继续登录但不带 device_id、不会去重；请更新 3.9.1 APK。`/api/auth/sessions` 的会话项新增 `device_id` 字段。V3.9 同时保持：访问口令层临时关闭（`no_access_token.flag`）、`allow_registration=0`、账号登录仍强制。
 
 > **2026-12-28 下午热更新备注**：按用户要求，生产**临时关闭了共享访问口令层**（`X-QuantDesk-Token` 不再要求；`data\quant\no_access_token.flag` 持久化，`scripts\update_backend.ps1 -NoToken` / `start_remote.ps1` 生效；`-UseToken` 恢复）。**账号登录/会话仍是每个非公开 API 的强制层**；同时为避免陌生人通过公网自助注册，**`allow_registration` 已临时改为 false**（超级管理员可在“管理后台→系统设置”或用 `PATCH /api/admin/settings` 重新开启）。关闭口令后，任何拿到公网地址的人都能看到登录页并进行登录尝试（V3.9.1 起有「IP+用户名 10 次/5 分钟」与「单 IP 40 次/5 分钟」双限流），请勿公开转发地址；管理员密码由用户保管，不写入仓库/文档。原公网 URL 通过保留 cloudflared 隧道保持不变；详见 README “2026-12-28 下午热更新”。
-> 适用版本：QuantDesk **V3.9.1（SQLite schema v12）**。V3.6 引入账号/多用户/管理后台；V3.7 新增超级管理员（受保护、不可删除）、每账号同时登录设备上限与账号总数上限、管理后台↔客户端同源无缝切换、手机“我的”个人中心与 Android 返回键；**V3.8 不改变账号/角色/上限语义**，新增的规则交易计划（`/api/trade/*`、`rule_trade_plans`）**只需登录、每用户独立、普通成员也可用**（不代下单、不触碰真实账户），并新增“研究候选·短线高风险”策略（策略库写操作仍仅管理员）。其余账号、设备上限、权限与恢复方式仍适用；如与代码不一致，以 `quantdesk/auth.py`、`quantdesk/main.py` 与测试为准。
+> 适用版本：QuantDesk **V3.9.2（SQLite schema v13；V3.9.2 新增 TOTP 两步验证与登录挑战）**。V3.6 引入账号/多用户/管理后台；V3.7 新增超级管理员（受保护、不可删除）、每账号同时登录设备上限与账号总数上限、管理后台↔客户端同源无缝切换、手机“我的”个人中心与 Android 返回键；**V3.8 不改变账号/角色/上限语义**，新增的规则交易计划（`/api/trade/*`、`rule_trade_plans`）**只需登录、每用户独立、普通成员也可用**（不代下单、不触碰真实账户），并新增“研究候选·短线高风险”策略（策略库写操作仍仅管理员）。其余账号、设备上限、权限与恢复方式仍适用；如与代码不一致，以 `quantdesk/auth.py`、`quantdesk/main.py` 与测试为准。
 
 ## 1. 为什么之前会被问“账号是不是提过但没实现”
 
@@ -148,5 +150,8 @@ QuantDesk 默认只在本机 `127.0.0.1:8765` 提供；手机外网访问通过�
 - 密码：PBKDF2-HMAC-SHA256，240,000 迭代，每用户随机盐；只存哈希。
 - 会话：256-bit 随机 token；DB 只存 SHA-256；30 天滑动有效（剩余不足 15 天自动续到 30 天；连续 30 天不活跃过期）；登出/停用/重置密码/改密撤销。
 - 登录限流（IP+用户名 10 次/5 分钟、单 IP 40 次/5 分钟）与注册限流；管理端接口在中间件和路由双重校验 admin；普通成员所有写操作返回 403。
+- 两步验证：TOTP RFC 6238（6 位/30 秒，±1 窗口）；开启/关闭需当前密码；恢复码 8 个一次性使用；挑战 5 分钟有效、最多 5 次错误；每挑战/TOTP 步防重放。
+- 管理重置：`POST /api/admin/users/{id}/reset-totp` 会清 TOTP 并撤销全部会话；普通管理员不可管理管理员账号。
+- 应用更新（3.9.2+）：APK 更新清单/下载公开可读（只含版本与公开 APK），原生下载校验 SHA-256+大小、只允许安装 `files/updates/` 内 APK；Android 系统强制同签名/版本升级；无法静默安装。
 - 默认 `data/`（数据库、个人设置、LLM 配置）不进入 Git；**不要把 `data/`、`llm_config.json`、`access_token.txt`、账号密码发到公开仓库/群聊**。
 - 公开仓库/公网部署前建议：使用管理员在后台创建成员账号并关闭自助注册；给唯一管理员设置强密码；定期查看在线会话与操作日志。

@@ -15,7 +15,7 @@ from .config import DB_PATH
 from .market import iso_now
 
 WRITE_LOCK = threading.RLock()
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 
 def _connect() -> sqlite3.Connection:
@@ -374,6 +374,27 @@ CREATE TABLE IF NOT EXISTS admin_events (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_admin_events_time ON admin_events(id DESC);
+-- ------------------------- V3.9.2 TOTP two-factor auth + short-lived login challenges -------------------------
+CREATE TABLE IF NOT EXISTS user_totp (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    secret TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    recovery_hashes_json TEXT NOT NULL DEFAULT '[]',
+    last_used_counter INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_challenges (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    ip TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_login_challenges_expires ON login_challenges(expires_at);
 -- ------------------------- Broker-native conditional order rule packs (user enters on broker app) -------------------------
 CREATE TABLE IF NOT EXISTS conditional_rules (
     id TEXT PRIMARY KEY,

@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="description" content="量策 QuantDesk V3：沪深A股+场内基金多因子研究、大单成本获利、流式AI与真实QMT券商网关">
   <meta name="theme-color" content="#08111d">
-<title>量策 QuantDesk V3.9.1 · 自动连接 · 选股 · 规则交易 · AI策略 · 我的</title>
+<title>量策 QuantDesk V3.9.2 · 自动更新 · 两步验证 · 选股 · 规则交易 · AI策略 · 我的</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="/assets/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/assets/icon-192.png">
@@ -19,6 +19,7 @@
 <link rel="stylesheet" href="/assets/v8.css">
 <link rel="stylesheet" href="/assets/v9.css">
 <link rel="stylesheet" href="/assets/v10.css">
+  <link rel="stylesheet" href="/assets/v11.css">
 </head>
 <body>
   <!-- ======================= V3.6 AUTH GATE · first-run setup / login / register ======================= -->
@@ -29,7 +30,7 @@
           <span class="auth-brand-glyph" aria-hidden="true">
             <svg viewBox="0 0 40 40"><path d="M8 8h18a7 7 0 0 1 7 7v10a7 7 0 0 1-7 7H15a7 7 0 0 1-7-7V8Z" fill="none" stroke="currentColor" stroke-width="2.3"/><path d="m23 23 9 9" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><path d="M12 20v-3m4 3v-6m4 6v-9m4 9v-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           </span>
-<span class="auth-brand-word"><strong>量策 QuantDesk</strong><small>V3.9.1 · RESEARCH → RULE TRADE</small></span>
+<span class="auth-brand-word"><strong>量策 QuantDesk</strong><small>V3.9.2 · RESEARCH → RULE TRADE</small></span>
         </div>
         <div class="auth-hero-copy">
           <span class="panel-eyebrow">RESEARCH · STRATEGY · DISCIPLINE</span>
@@ -53,23 +54,29 @@
           <button type="button" role="tab" id="authTabRegister" data-auth-mode="register" aria-selected="false" tabindex="-1">注册</button>
         </div>
         <form id="authForm" class="auth-form" novalidate autocomplete="on">
-          <label class="auth-field" data-auth-field="display_name" hidden>
+          <label class="auth-field" data-auth-field="display_name" data-auth-cred hidden>
             <span>显示名称 <em>可选</em></span>
             <input id="authDisplayName" name="display_name" type="text" maxlength="32" autocomplete="nickname" placeholder="例如：小林 / 投研组长" spellcheck="false">
           </label>
-          <label class="auth-field">
+          <label class="auth-field" data-auth-cred>
             <span>用户名</span>
             <input id="authUsername" name="username" type="text" maxlength="32" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="2–32 位中英文、数字、下划线、短横线或点" required>
           </label>
-          <label class="auth-field">
+          <label class="auth-field" data-auth-cred>
             <span>密码</span>
             <input id="authPassword" name="password" type="password" maxlength="72" autocomplete="current-password" placeholder="请输入密码" required>
           </label>
-          <label class="auth-field" data-auth-field="confirm" hidden>
+          <label class="auth-field" data-auth-field="confirm" data-auth-cred hidden>
             <span>确认密码</span>
             <input id="authConfirm" name="confirm_password" type="password" maxlength="72" autocomplete="new-password" placeholder="再次输入密码" required>
           </label>
-          <p class="auth-password-hint" data-auth-field="new_hint" hidden>密码至少 8 位、最多 72 位；请勿使用与用户名相同的密码。</p>
+          <p class="auth-password-hint" data-auth-field="new_hint" data-auth-cred hidden>密码至少 8 位、最多 72 位；请勿使用与用户名相同的密码。</p>
+          <label class="auth-field" id="authTotpField" data-auth-2fa hidden>
+            <span>两步验证码 <em>6 位动态码或一次性恢复码</em></span>
+            <input id="authTotpCode" name="totp_code" type="text" maxlength="32" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="6 位数字或 XXXX-XXXX-XXXX 恢复码">
+          </label>
+          <p class="auth-password-hint" id="authTotpHint" data-auth-2fa hidden>打开身份验证器 App 查看 QuantDesk 的 6 位验证码（30 秒刷新）；也可输入启用时保存的一次性恢复码。</p>
+          <button type="button" id="authTotpBack" class="auth-link auth-totp-back" hidden>← 返回账号登录</button>
           <div id="authGateError" class="auth-error" role="alert" aria-live="assertive" hidden></div>
           <div id="authGateNotice" class="auth-notice" role="status" aria-live="polite" hidden></div>
           <button type="submit" id="authSubmitBtn" class="btn btn-primary auth-submit">登录</button>
@@ -85,7 +92,7 @@
         <p class="auth-server-note">默认自动连接固定服务器，无需填写服务器地址或访问口令；输入个人账号密码登录一次，之后由设备会话自动保持登录。仅私有部署启用访问口令时，才需要在“服务器连接（高级）”填写；忘记密码请联系管理员重置。</p>
       </section>
     </div>
-    <p class="auth-copyright">量策 QuantDesk V3.9.1 · 本地优先 · 仅供研究与纪律辅助，不构成投资建议</p>
+    <p class="auth-copyright">量策 QuantDesk V3.9.2 · 本地优先 · 仅供研究与纪律辅助，不构成投资建议</p>
   </div>
 
   <div id="app" class="app-shell">
@@ -113,7 +120,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.2h13.2l-3-3M20 15.8H6.8l3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M17.2 8.2 20 5.2M6.8 15.8 4 18.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".55"/></svg>
           <span>交易</span>
         </button>
-        <button class="nav-item nav-item-mobile-only" id="mobileSettingsBtn" type="button" aria-label="我的">
+        <button class="nav-item nav-item-mobile-only" type="button" data-view="profile" aria-label="我的">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.1" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4.9 19.8c.6-3.4 3.5-5.6 7.1-5.6s6.5 2.2 7.1 5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".32"/></svg>
           <span>我的</span>
         </button>
@@ -127,7 +134,7 @@
       <button class="sidebar-gear" id="openStrategySettingsSide" type="button" aria-label="策略参数" title="策略参数">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Zm8.1 4.8.1-.9-.1-1 .1-.3 1.9-1.5-1.9-3.3-2.3.9c-.5-.4-1.1-.8-1.7-1l-.4-2.5h-3.8l-.4 2.5c-.6.2-1.2.6-1.7 1l-2.3-.9-1.9 3.3L7.7 11l.1.3-.1 1 .1.9-.1.3-1.9 1.5 1.9 3.3 2.3-.9c.5.4 1.1.8 1.7 1l.4 2.5h3.8l.4-2.5c.6-.2 1.2-.6 1.7-1l2.3.9 1.9-3.3-1.9-1.5Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" transform="translate(0 -.8) scale(.95)"/></svg>
       </button>
-<div class="sidebar-version">v3.9.1 · AUTO CONNECT</div>
+<div class="sidebar-version">v3.9.2 · AUTO UPDATE</div>
     </aside>
 
     <div class="workspace">
@@ -692,6 +699,122 @@
           </div>
 </div>
 </section>
+        <!-- ======================= V3.9.2 "我的" 主视图（与决策/选股/AI策略/交易统一） ======================= -->
+        <section class="view" id="view-profile" aria-labelledby="mobileProfileTitle">
+          <div class="profile-page">
+            <article class="panel profile-summary-panel">
+              <div class="panel-head mini">
+                <div><span class="panel-eyebrow">MY ACCOUNT &amp; SECURITY</span><h2 id="mobileProfileTitle">账号概览</h2></div>
+                <span class="tiny-muted">TOTP · 设备会话 · 应用更新</span>
+              </div>
+              <div class="profile-hero" id="mobileAccountSummary">
+        <span class="profile-avatar" id="mobileAccountAvatar" aria-hidden="true">·</span>
+        <div class="profile-main">
+          <div class="profile-name-row"><strong id="mobileAccountName">—</strong><span class="profile-role" id="mobileAccountRole">—</span></div>
+          <span class="profile-username" id="mobileAccountHandle">@—</span>
+        </div>
+      </div>
+      <div class="profile-facts">
+        <div><span>当前服务器</span><strong id="mobileProfileServer">本机直连</strong></div>
+        <div><span>连接状态</span><strong id="mobileProfileConn" class="profile-online"><i></i>在线</strong></div>
+        <div><span>登录设备</span><strong id="mobileProfileDevices">— / — 台</strong></div>
+      </div>
+            </article>
+            <article class="panel profile-panel">
+              <div class="profile-section">
+        <div class="profile-section-title"><span>账号</span><em>ACCOUNT</em></div>
+        <div class="profile-list">
+          <button type="button" class="profile-item profile-item-account" data-mobile-action="account">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.2 19 6v5.2c0 4.4-2.8 7.6-7 9.6-4.2-2-7-5.2-7-9.6V6l7-2.8Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m9.2 12 2 2 3.6-3.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="profile-item-text"><b>账号与安全</b><small id="mobileAccountSecurityHint">修改密码 · 我的登录设备 · 退出登录</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+          <button type="button" class="profile-item" data-mobile-action="totp">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.2 19 6v5.2c0 4.4-2.8 7.6-7 9.6-4.2-2-7-5.2-7-9.6V6l7-2.8Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.2 12.1l1.9 1.9 3.7-4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="profile-item-text"><b>两步验证（TOTP）</b><small id="mobileTotpHint">开启后新设备登录需动态验证码</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+          <button type="button" class="profile-item profile-item-danger" data-mobile-action="logout">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 4.5H6.6A1.6 1.6 0 0 0 5 6.1v11.8a1.6 1.6 0 0 0 1.6 1.6H10M14.5 8l4 4-4 4M18.5 12h-9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="profile-item-text"><b>退出登录</b><small>仅退出当前设备，不影响其他设备上的登录</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </div>
+            </article>
+            <article class="panel profile-panel">
+              <div class="profile-section">
+        <div class="profile-section-title"><span>设置</span><em>SETTINGS</em></div>
+        <div class="profile-list">
+          <button type="button" class="profile-item" data-mobile-action="server">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4" y="13" width="16" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7.5" cy="7.5" r="1" fill="currentColor"/><circle cx="7.5" cy="16.5" r="1" fill="currentColor"/></svg></span>
+            <span class="profile-item-text"><b>服务器连接（高级）</b><small>默认自动连接固定地址，一般无需修改</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+          <button type="button" class="profile-item" data-mobile-action="strategy">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 17h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="15" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>
+            <span class="profile-item-text"><b>策略参数</b><small>本金 / 仓位 / 风险预算 / 盈亏比 / 最低分</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+          <button type="button" class="profile-item admin-only" data-mobile-action="llm">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9.8 3.6v2.9M14.2 3.6v2.9M9.8 17.5v2.9M14.2 17.5v2.9M3.6 9.8h2.9M3.6 14.2h2.9M17.5 9.8h2.9M17.5 14.2h2.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/></svg></span>
+            <span class="profile-item-text"><b>AI 模型设置</b><small>查看当前模型、配置兼容 API（仅管理员）</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+          <button type="button" class="profile-item admin-only" data-mobile-action="refresh">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.2-5.6M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="profile-item-text"><b>刷新全市场</b><small>重新取行情、因子与 AI 上下文（仅管理员）</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+          <button type="button" class="profile-item profile-item-admin admin-only" data-mobile-action="admin">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="4" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4" y="13" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="13" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>
+            <span class="profile-item-text"><b>管理后台</b><small id="mobileAdminItemHint">用户管理、会话设备与操作审计（仅管理员）</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </div>
+            </article>
+            <article class="panel profile-panel update-panel" id="updatePanel">
+              <div class="panel-head mini">
+                <div><span class="panel-eyebrow">APP UPDATE</span><h2>应用更新</h2></div>
+                <span id="updaterBadge" class="update-badge">检查中…</span>
+              </div>
+              <div class="update-body">
+                <div class="update-meta-row"><span>当前版本</span><strong id="updaterCurrent">—</strong></div>
+                <div class="update-meta-row"><span>最新版本</span><strong id="updaterLatest">—</strong></div>
+                <div id="updaterNotes" class="update-notes" hidden></div>
+                <div class="update-progress" id="updaterProgressWrap" hidden>
+                  <div class="update-progress-track"><i id="updaterProgressBar"></i></div>
+                  <span id="updaterProgressText">正在后台下载…</span>
+                </div>
+                <p id="updaterStatus" class="account-hint update-status">启动时自动检查；发现新版本后自动后台下载并校验，完成后提示一次系统安装。</p>
+                <div class="account-form-actions update-actions">
+                  <button type="button" id="checkUpdateBtn" class="btn btn-outline btn-small">检查更新</button>
+                  <button type="button" id="installUpdateBtn" class="btn btn-primary btn-small" hidden>立即安装</button>
+                </div>
+              </div>
+            </article>
+            <article class="panel profile-panel">
+              <div class="profile-section">
+        <div class="profile-section-title"><span>其他</span><em>MORE</em></div>
+        <div class="profile-list">
+          <button type="button" class="profile-item" data-mobile-action="about">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 10.8v5.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="7.8" r="1.1" fill="currentColor"/></svg></span>
+          <span class="profile-item-text"><b>关于 QuantDesk</b><small>版本 3.9.2 · SQLite schema 13 · 更新说明</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+          <button type="button" class="profile-item" data-mobile-action="tips">
+            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.4a6 6 0 0 0-3.6 10.8c.5.4.8 1 .8 1.6V17h5.6v-1.2c0-.6.3-1.2.8-1.6A6 6 0 0 0 12 3.4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.6 20.2h4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
+            <span class="profile-item-text"><b>使用提示</b><small>K 线缩放/全屏 · 返回键层级 · 账号会话与设备安全</small></span>
+            <span class="profile-chevron" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </div>
+      <p class="mobile-menu-note">量策 QuantDesk V3.9.2 · 自动更新 · 两步验证 TOTP · 选股 / 规则交易 / 策略库 / 影子盘 / 复盘，不构成投资建议。</p>
+            </article>
+            
+          </div>
+        </section>
 </main>
       <footer class="app-footer">
         <span id="footerSources">数据：腾讯证券公开行情 · 量化引擎本地计算</span>
@@ -801,6 +924,41 @@
           <div class="account-form-actions"><button type="submit" id="passwordSubmitBtn" class="btn btn-primary">保存新密码</button></div>
         </form>
       </section>
+      <section class="account-section" id="accountTotpSection" aria-labelledby="accountTotpTitle">
+        <div class="account-section-head"><h3 id="accountTotpTitle">两步验证（TOTP）</h3><span class="account-section-note" id="accountTotpStatus">读取中…</span></div>
+        <p class="account-hint">开启后，新设备登录时除账号密码外，还需输入身份验证器 App 的 6 位动态码（或一次性恢复码）；已验证设备在会话有效期内无需重复输入。</p>
+        <div id="accountTotpEnabledBox" class="totp-panel" hidden>
+          <p class="totp-text">两步验证已开启 · 剩余恢复码 <b id="accountTotpRecoveryCount">0</b> 个</p>
+          <div class="account-form-actions"><button type="button" id="totpDisableOpenBtn" class="btn btn-outline btn-small">关闭两步验证</button></div>
+        </div>
+        <div id="accountTotpDisabledBox" class="totp-panel" hidden>
+          <div class="account-form-actions"><button type="button" id="totpSetupOpenBtn" class="btn btn-primary btn-small">开启两步验证</button></div>
+        </div>
+        <div id="totpSetupFlow" class="totp-flow" hidden>
+          <div id="totpPasswordStep">
+            <label class="totp-field"><span>当前密码（用于确认身份）</span><input id="totpSetupPassword" type="password" maxlength="72" autocomplete="current-password" placeholder="请输入当前密码"></label>
+            <div class="account-form-actions"><button type="button" id="totpGenerateBtn" class="btn btn-primary btn-small">生成绑定二维码</button><button type="button" id="totpSetupCancelBtn" class="btn btn-quiet btn-small">取消</button></div>
+          </div>
+          <div id="totpScanStep" hidden>
+            <p class="account-hint">用身份验证器 App（Google Authenticator / Microsoft Authenticator / 1Password 等）扫描二维码；也可手动输入下面的密钥。</p>
+            <div class="totp-qr-wrap" id="totpQrWrap"></div>
+            <div class="totp-secret-row"><code id="totpSecretText"></code><button type="button" id="totpCopySecretBtn" class="btn btn-quiet btn-small">复制密钥</button></div>
+            <label class="totp-field"><span>输入验证器当前的 6 位验证码</span><input id="totpEnableCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6 位数字"></label>
+            <div class="account-form-actions"><button type="button" id="totpEnableBtn" class="btn btn-primary btn-small">验证并开启</button><button type="button" id="totpScanCancelBtn" class="btn btn-quiet btn-small">取消</button></div>
+          </div>
+          <div id="totpRecoveryStep" hidden>
+            <p class="account-hint"><b>请立即保存以下一次性恢复码。</b>丢失验证器时，每个恢复码可登录一次；关闭本窗口后不会再次完整显示。</p>
+            <div class="recovery-codes" id="totpRecoveryCodes"></div>
+            <div class="account-form-actions"><button type="button" id="totpCopyRecoveryBtn" class="btn btn-outline btn-small">复制恢复码</button><button type="button" id="totpRecoveryDoneBtn" class="btn btn-primary btn-small">我已保存，完成</button></div>
+          </div>
+        </div>
+        <div id="totpDisableFlow" class="totp-flow" hidden>
+          <label class="totp-field"><span>当前密码</span><input id="totpDisablePassword" type="password" maxlength="72" autocomplete="current-password" placeholder="请输入当前密码"></label>
+          <label class="totp-field"><span>验证码或恢复码</span><input id="totpDisableCode" inputmode="text" maxlength="32" autocomplete="one-time-code" placeholder="6 位动态码或 XXXX-XXXX-XXXX 恢复码"></label>
+          <div class="account-form-actions"><button type="button" id="totpDisableConfirmBtn" class="btn btn-danger btn-small">确认关闭两步验证</button><button type="button" id="totpDisableCancelBtn" class="btn btn-quiet btn-small">取消</button></div>
+        </div>
+        <div id="totpMsg" class="account-msg" role="status" aria-live="polite" hidden></div>
+      </section>
       <section class="account-section" aria-labelledby="accountSessionsTitle">
         <div class="account-section-head"><h3 id="accountSessionsTitle">我的登录设备</h3><div class="account-section-tools"><span class="account-section-note" id="accountSessionsLimit"></span><button type="button" id="sessionsRefreshBtn" class="btn btn-quiet btn-small">刷新</button></div></div>
         <div id="sessionsList" class="sessions-list"><div class="account-empty">正在读取登录设备…</div></div>
@@ -861,90 +1019,19 @@
     </form>
   </dialog>
 
-  <dialog id="mobileSettingsDialog" class="modal mobile-settings-modal profile-modal" aria-labelledby="mobileProfileTitle">
-    <div class="modal-card mobile-menu-card profile-card">
-      <div class="modal-head profile-head">
-        <div><span class="panel-eyebrow">MY ACCOUNT</span><h2 id="mobileProfileTitle">我的</h2></div>
-        <button type="button" class="modal-close" data-close="mobileSettingsDialog" aria-label="关闭">×</button>
-      </div>
-      <div class="profile-hero" id="mobileAccountSummary">
-        <span class="profile-avatar" id="mobileAccountAvatar" aria-hidden="true">·</span>
-        <div class="profile-main">
-          <div class="profile-name-row"><strong id="mobileAccountName">—</strong><span class="profile-role" id="mobileAccountRole">—</span></div>
-          <span class="profile-username" id="mobileAccountHandle">@—</span>
-        </div>
-      </div>
-      <div class="profile-facts">
-        <div><span>当前服务器</span><strong id="mobileProfileServer">本机直连</strong></div>
-        <div><span>连接状态</span><strong id="mobileProfileConn" class="profile-online"><i></i>在线</strong></div>
-        <div><span>登录设备</span><strong id="mobileProfileDevices">— / — 台</strong></div>
-      </div>
-      <div class="profile-section">
-        <div class="profile-section-title"><span>账号</span><em>ACCOUNT</em></div>
-        <div class="profile-list">
-          <button type="button" class="profile-item profile-item-account" data-mobile-action="account">
-            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.2 19 6v5.2c0 4.4-2.8 7.6-7 9.6-4.2-2-7-5.2-7-9.6V6l7-2.8Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m9.2 12 2 2 3.6-3.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-            <span class="profile-item-text"><b>账号与安全</b><small id="mobileAccountSecurityHint">修改密码 · 我的登录设备 · 退出登录</small></span>
-            <span class="profile-chevron" aria-hidden="true">›</span>
-          </button>
-          <button type="button" class="profile-item profile-item-danger" data-mobile-action="logout">
-            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 4.5H6.6A1.6 1.6 0 0 0 5 6.1v11.8a1.6 1.6 0 0 0 1.6 1.6H10M14.5 8l4 4-4 4M18.5 12h-9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-            <span class="profile-item-text"><b>退出登录</b><small>仅退出当前设备，不影响其他设备上的登录</small></span>
-            <span class="profile-chevron" aria-hidden="true">›</span>
-          </button>
-        </div>
-      </div>
-      <div class="profile-section">
-        <div class="profile-section-title"><span>设置</span><em>SETTINGS</em></div>
-        <div class="profile-list">
-          <button type="button" class="profile-item" data-mobile-action="server">
-            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4" y="13" width="16" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7.5" cy="7.5" r="1" fill="currentColor"/><circle cx="7.5" cy="16.5" r="1" fill="currentColor"/></svg></span>
-            <span class="profile-item-text"><b>服务器连接（高级）</b><small>默认自动连接固定地址，一般无需修改</small></span>
-            <span class="profile-chevron" aria-hidden="true">›</span>
-          </button>
-          <button type="button" class="profile-item" data-mobile-action="strategy">
-            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 17h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="15" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>
-            <span class="profile-item-text"><b>策略参数</b><small>本金 / 仓位 / 风险预算 / 盈亏比 / 最低分</small></span>
-            <span class="profile-chevron" aria-hidden="true">›</span>
-          </button>
-          <button type="button" class="profile-item admin-only" data-mobile-action="llm">
-            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9.8 3.6v2.9M14.2 3.6v2.9M9.8 17.5v2.9M14.2 17.5v2.9M3.6 9.8h2.9M3.6 14.2h2.9M17.5 9.8h2.9M17.5 14.2h2.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/></svg></span>
-            <span class="profile-item-text"><b>AI 模型设置</b><small>查看当前模型、配置兼容 API（仅管理员）</small></span>
-            <span class="profile-chevron" aria-hidden="true">›</span>
-          </button>
-          <button type="button" class="profile-item admin-only" data-mobile-action="refresh">
-            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.2-5.6M20 4v4h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-            <span class="profile-item-text"><b>刷新全市场</b><small>重新取行情、因子与 AI 上下文（仅管理员）</small></span>
-            <span class="profile-chevron" aria-hidden="true">›</span>
-          </button>
-          <button type="button" class="profile-item profile-item-admin admin-only" data-mobile-action="admin">
-            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="4" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4" y="13" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="13" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>
-            <span class="profile-item-text"><b>管理后台</b><small id="mobileAdminItemHint">用户管理、会话设备与操作审计（仅管理员）</small></span>
-            <span class="profile-chevron" aria-hidden="true">›</span>
-          </button>
-        </div>
-      </div>
-      <div class="profile-section">
-        <div class="profile-section-title"><span>其他</span><em>MORE</em></div>
-        <div class="profile-list">
-          <button type="button" class="profile-item" data-mobile-action="about">
-            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 10.8v5.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="7.8" r="1.1" fill="currentColor"/></svg></span>
-          <span class="profile-item-text"><b>关于 QuantDesk</b><small>版本 3.9.1 · SQLite schema 12 · 更新说明</small></span>
-            <span class="profile-chevron" aria-hidden="true">›</span>
-          </button>
-          <button type="button" class="profile-item" data-mobile-action="tips">
-            <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.4a6 6 0 0 0-3.6 10.8c.5.4.8 1 .8 1.6V17h5.6v-1.2c0-.6.3-1.2.8-1.6A6 6 0 0 0 12 3.4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.6 20.2h4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
-            <span class="profile-item-text"><b>使用提示</b><small>K 线缩放/全屏 · 返回键层级 · 账号会话与设备安全</small></span>
-            <span class="profile-chevron" aria-hidden="true">›</span>
-          </button>
-        </div>
-      </div>
-      <p class="mobile-menu-note">量策 QuantDesk V3.9.1 · 选股 / 规则交易 / 策略库 / 影子盘 / 复盘，不构成投资建议。</p>
+
+  <dialog id="updateDialog" class="modal update-modal" aria-labelledby="updateDialogTitle">
+    <div class="modal-card update-card">
+      <div class="modal-head"><div><span class="panel-eyebrow">APP UPDATE</span><h2 id="updateDialogTitle">发现新版本</h2></div><button type="button" class="modal-close" data-close="updateDialog" aria-label="关闭">×</button></div>
+      <p class="modal-lead" id="updateDialogText">新版本已后台下载并校验完成。点击“立即安装”将打开 Android 系统安装确认。</p>
+      <div id="updateDialogNotes" class="update-dialog-notes"></div>
+      <p class="account-hint" id="updateDialogMeta"></p>
+      <div class="modal-actions"><button type="button" id="updateLaterBtn" class="btn btn-quiet">稍后</button><button type="button" id="updateDialogInstallBtn" class="btn btn-primary">立即安装</button></div>
     </div>
   </dialog>
 
   <div id="globalLoading" class="global-loading" hidden><div class="loading-card"><div class="quant-loader"><i></i><i></i><i></i><b></b></div><strong id="loadingTitle">正在计算全市场…</strong><span id="loadingDetail">全市场快照 → 六因子初筛 → 订单流/筹码/情绪深研</span></div></div>
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
-<script src="/assets/app.js?v=3.9.1"></script>
+<script src="/assets/app.js?v=3.9.2"></script>
 </body>
 </html>

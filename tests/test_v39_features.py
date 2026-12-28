@@ -41,20 +41,20 @@ def test_market_stale_policy_trading_close_and_weekend():
     assert _market_stale({"fetched_at": "not-a-date"}, now) is True
 
 
-def test_schema12_device_id_column_and_old_db_migration(tmp_path, monkeypatch):
+def test_schema13_device_id_column_and_old_db_migration(tmp_path, monkeypatch):
     legacy = tmp_path / "schema11.db"
     monkeypatch.setattr(db, "DB_PATH", legacy)
     db.init_db()
     with db.read_conn() as conn:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_sessions)").fetchall()}
         assert "device_id" in cols
-        assert db.db_stats()["schema_version"] == db.SCHEMA_VERSION == 12
+        assert db.db_stats()["schema_version"] == db.SCHEMA_VERSION == 13
     # Simulate an old (schema 11) user_sessions table without device_id, then migrate.
     raw = sqlite3.connect(str(legacy))
     try:
         raw.execute("DROP INDEX IF EXISTS idx_user_sessions_device")
         raw.execute("ALTER TABLE user_sessions DROP COLUMN device_id")
-        raw.execute("DELETE FROM schema_migrations WHERE version=12")
+        raw.execute("DELETE FROM schema_migrations WHERE version>=12")
         raw.commit()
     finally:
         raw.close()
@@ -62,7 +62,7 @@ def test_schema12_device_id_column_and_old_db_migration(tmp_path, monkeypatch):
     with db.read_conn() as conn:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_sessions)").fetchall()}
         versions = [r["version"] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()]
-    assert "device_id" in cols and 12 in versions
+    assert "device_id" in cols and 13 in versions
 
 
 def test_device_sessions_replace_same_device_and_legacy_ua(tmp_path, monkeypatch):

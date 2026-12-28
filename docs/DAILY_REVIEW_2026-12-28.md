@@ -328,3 +328,51 @@ TypeError: unsupported format string passed to NoneType.__format__
 - TOTP/Passkeys（新设备/敏感操作二次验证）、Android Keystore 加密令牌 + 生物识别、CSP 收敛、Cloudflare WAF/边缘限流、登录失败安全审计/告警、release 签名 APK。
 - 管理员密码仍为用户自管；建议改为强且唯一密码并开启 Cloudflare/GitHub 2FA（密码不写入仓库/文档）。
 - 免费 Cloudflare 外部链路仍有波动（本次登录后全量加载 25.7s）；打开秒开/缓存与固定域名已就绪，若正式发布对首屏稳定性要求高，建议迁到更优线路/VPS。
+
+## 11. 2026-12-28 晚 V3.9.2：应用内自动更新、“我的”统一主视图、两步验证 TOTP
+
+> 用户反馈：① 每次版本都要手动传本地 APK 再下载/安装，希望有新版本直接推送到旧客户端，后台自动下载并安装覆盖；② “我的”模块点进去和别的明显不一样，统一；③ 安全尚未实现的部分，先实现重要的。
+> 另：用户此前自行调整了生产账号（删除 3 个旧账号、新增 1 个账号），因此生产账号从 7 变为 5；本版本未改动这些账号/密码。V3.9.1 相关“7 用户”记录仅为当时状态。
+
+### 11.1 应用内更新（Android）：自动检查 + 后台下载 + 校验 + 系统安装确认
+
+- **边界**：标准 Android 不允许普通 App 静默覆盖安装；系统安装确认必须由用户点一次，首次要允许“安装未知应用”。因此实现为“自动检查 → 自动后台下载 → SHA-256/大小校验 → 自动弹提示 → 系统安装确认”，而非完全无声安装。
+- **关键前提**：3.9.1 及更早 APK 无更新器代码，无法被推送；必须最后手动安装一次 3.9.2。3.9.2 起后续版本可自助更新。本轮生产已发布 3.9.2 APK 作为跳板，但 3.9.1 手机仍看不到“更新提示”。
+- **服务端**：`/api/app/update`、`/api/app/download`（`PUBLIC_UPDATE_PATHS`，不要求登录/共享口令）；`<DATA_DIR>/updates/latest.json` + 版本化 APK；比较 versionCode；清单缺失/损坏安全返回无更新；文件名白名单、大小必须一致；响应 SHA-256/大小/`no-store`。
+- **Android**：`AppUpdaterPlugin.java`（`getInfo`/`download`/`install`）+ `MainActivity` 注册；`REQUEST_INSTALL_PACKAGES`；FileProvider 只暴露 `files/updates/`；下载用 `HttpURLConnection`，64KB 缓冲、边下边 SHA-256（自定义 hex 转换避免 `String.format` 性能问题）、大小/哈希不符删除临时文件；已下载同哈希时可复用；安装前 canonical path 必须在私有 updates 目录内；未知来源权限缺失时跳系统设置，返回后重试；系统安装器校验同签名+versionCode 提升。
+- **前端**：启动/每 6 小时/回前台自动检查；`UPDATE_STATE`、进度事件、日志；“我的 → 应用更新”面板与自动更新弹窗；“稍后”本次会话不再自动打扰但保留安装包；同源校验下载 URL；只接受 SHA-256 格式正确的清单；非原生浏览器显示“仅 App 可用”。原“我的”模态框删除，改为 `#view-profile` 主视图。
+- **发布自动化**：新增 `scripts\build_apk.ps1`（同步前端 → Capacitor → Gradle → dist；`-Publish -Notes` 可直接发布）与 `scripts\publish_apk_update.ps1`（版本化复制、SHA-256/大小、`latest.json`）。修复 PowerShell 5.1 把 Gradle/Javac stderr 警告当作终止错误的问题（捕获 exit code）。`scripts/build_apk.ps1` 现可一键构建并发布。
+- **文档**：新增 [APP_UPDATES.md](APP_UPDATES.md)：流程、Android 限制、接口/清单、发布步骤、回滚、真机待验证点。
+
+### 11.2 “我的”统一为主视图
+
+- 旧：底部“我的”打开居中模态卡片（遮罩、顶栏/底部导航消失、风格不同）；新：点击底部“我的”进入 `#view-profile` 主视图，与决策/选股/AI策略/交易共用顶栏/搜索/行情条/底部导航/滚动，`pageTitle=我的`、底部当前 tab 高亮；`mobileSettingsDialog` 删除。
+- 内容：账号概览（头像/角色/服务器/连接/登录设备）→ 账号（账号与安全、两步验证 TOTP、退出登录）→ 设置（服务器连接高级、策略参数、AI 模型、刷新全市场、管理后台）→ **应用更新** → 更多（关于、使用提示）。新增 `terminal/v11.css`；账号与安全对话框保留（TOTP 绑定/恢复码/关闭）。
+- 验证：390×844 Playwright：`view-profile` 激活、旧模态不存在、无 `dialog[open]`、底部导航可见、无 JS 错误；生产原生壳真实登录后同样通过；截图 `115-mobile-v392-profile-view.png`。
+
+### 11.3 安全重点：TOTP 两步验证 + 恢复码 + 管理员重置 + 审计
+
+- **先做 TOTP 的理由**：对密码泄露/撞库最直接、可自助开启；只在“新设备/重新登录”增加一步，日常打开仍由会话保持。
+- **数据库 schema 13**：新增 `user_totp`（secret/enabled/recovery_hashes_json/last_used_counter）、`login_challenges`（token_hash/user_id/expires_at/attempts/ip/user_agent/device_id）；旧库自动迁移。
+- **注册/开启/关闭**：开启需当前密码；返回 32 位 Base32 密钥、`otpauth://` URI、segno SVG 二维码；输入 6 位验证码确认后启用并返回 8 个一次性恢复码（60-bit 熵，SHA-256 存哈希）；关闭需当前密码 + 动态码/恢复码。
+- **登录**：密码通过后若已开启 TOTP，返回 5 分钟一次性挑战（DB 只存哈希）而不发会话；前端进入“两步验证”步骤（隐藏账号密码字段、清空密码输入）；`POST /api/auth/login/2fa` 校验 TOTP（RFC 6238 SHA-1/6 位/30s，±1 窗口）或恢复码后创建会话；挑战/SHA 控制、`last_used_counter` 原子更新防重放、恢复码用后删除；失败计次、最多 5 次/挑战；额外 20 次/5 分钟/IP 限流。
+- **审计**：`auth.totp_enable`/`disable`、`auth.login_2fa`、`auth.login_2fa_failed`、`auth.totp_recovery_codes`、`user.reset_totp` 进管理员事件日志（管理后台可看）；不记录验证码/密钥/恢复码。普通密码登录全量审计仍未做。
+- **管理员**：`POST /api/admin/users/{id}/reset-totp`；清 TOTP/恢复码/挑战并撤销目标全部会话；普通管理员不可管理管理员；后台用户行新增“重置2FA”按钮。dev/生产用临时用户实测通过。
+- **边界**：TOTP 密钥需可逆校验，当前明文存本机 SQLite（无 KMS/HSM）；数据库/备份泄露会削弱 TOTP；TOTP 可选开启，尚未强制管理员必须绑定；Passkeys、Keystore、CSP、WAF、release 签名仍未做。
+
+### 11.4 测试/构建/生产核验
+
+- **pytest 140 passed**（V3.9.1 的 136 + 更新接口 1 + TOTP 3；更新了 schema 13 与 `/api/auth/me` 含 `totp_enabled` 的契约）。修复 `scripts/verify.py` 上一轮补丁丢失缩进的问题，dev `verify.py` **31/31**。
+- **dev 真浏览器**：TOTP 注册 → 二维码/恢复码 → 两步登录 → 重新登录 → 关闭清理，**13/13**；更新器模拟原生插件（自动发现→下载参数→登录后自动弹窗→稍后→我的更新面板→安装调用）**11/11**；`v392-ui-profile-smoke` 确认“我的”为主视图、无旧模态、无 JS 错误。
+- **构建**：APK **3.9.2 / versionCode 42 / 4.18MB / SHA-256 `1f9c2f61ef8ebf5ceae050604457322dbe1b33dcec6f803d17d568b49f35e39e`**，同签名 `c5eeb8a7…2078b`；EXE **82.93MB**（21:12:00 构建；APK 21:11:12）；`AppUpdaterPlugin` 编入 `classes4.dex`；内嵌 index/app/v11/sw/admin 与磁盘一致；`REQUEST_INSTALL_PACKAGES` 已入 APK manifest。
+- **生产部署**：约 21:12–21:13 `update_backend.ps1 -NoToken` 保留命名隧道/固定域名/自启；`/api/health`=3.9.2/schema 13；`/api/auth/status` allow_registration=false、max_sessions=5、当前 user_count=5；公开更新接口 41→available、42→current；APK 下载 4,386,101 字节、SHA-256 与本地一致；更新清单已发布到 `C:\Users\Public\QuantDesk\data\quant\updates`。
+- **admin.js 缓存修复**：首轮部署后发现 Cloudflare 将无版本号的 `/assets/admin.js` 缓存 4 小时（`cf-cache-status: HIT`，age≈4050s），生产管理端仍为旧脚本（169,324B，无重置2FA/新审计标签）。给 `admin.html` 引用和 SW 预缓存加 `?v=3.9.2`，重建 APK（21:11:12，4.18MB，新 SHA-256 `1f9c2f61…e39e`）与 EXE（21:12:00，82.93MB），重新发布 APK 清单并再次部署（21:12–21:13）。验证：`/admin` 返回新 HTML（引用 `admin.js?v=3.9.2`）；新 URL 为 172,476B 新版（MISS，含 reset-totp/auth.login_2fa）；旧无版本 URL 仍命中旧缓存但已无页面引用。重建后生产核验 **27/27** 通过（含更新清单新哈希/大小）。
+- **生产核验 27/27**：API/头/更新；用临时会员实测 TOTP setup→enable（8 恢复码）→密码挑战→TOTP 两步登录→挑战/验证码重放 401→管理员重置→密码登录恢复→删除临时会员；部署前端原生壳真实登录（从打开到登录约 11.1s），`api_base` 固定、无服务器弹窗、无 JS 错误、“我的”主视图、TOTP/更新面板可见；原 5 个账号/14 报告/29294 资金流/5 在线会话保持不变；诊断会员与诊断会话已清理，无残留。期间一次 Cloudflare 连接重置使首轮核验中断，加请求重试后完整通过（外部链路仍有波动）。
+- **清理**：dev 临时 TOTP 测试账号已删除（含 TOTP/会话）；生产诊断会员/会话已删除/退出；生产 admin_events 保留本次安全测试审计记录（含临时诊断用户名）。
+
+### 11.5 未完成 / 需要真机验证
+
+- **真机安装流程尚未实际点过**：当前环境无 Android 模拟器/真机。必须由用户安装 3.9.2 后验证：首次开 App 不弹窗、登录、“我的”主视图、TOTP 绑定与登录、以及后续 3.9.3 的自动发现/下载/系统安装确认。原生插件、权限、FileProvider 与 APK 已编译/静态核对；模拟插件 UI 已通过。
+- 3.9.2 APK 仍是 debug 签名；正式发布需 release 签名（换签名需一次卸载重装，后续另行安排）。
+- 后续安全：Passkeys/FIDO2、Android Keystore + 生物识别、CSP、Cloudflare WAF/边缘限流、普通密码登录全量审计、release 构建。
+- 管理员应使用强且唯一密码、开启 Cloudflare/GitHub 2FA；当前生产账号/密码未在本轮改动。

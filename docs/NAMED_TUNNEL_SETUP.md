@@ -1,7 +1,9 @@
-# 固定公网地址：Cloudflare Named Tunnel + 自有域名（V3.9.1 · 2026-12-28）
+# 固定公网地址：Cloudflare Named Tunnel + 自有域名（V3.9.2 · 2026-12-28）
 
 > 目标：把临时地址 `https://xxxx.trycloudflare.com`（重启隧道/电脑后会变）换成永久固定的
 > `https://quantai.dpdns.org`（示例；以你实际注册的域名为准）。  
+> **V3.9.2 补充**：固定域名现在同时承载客户端更新：更新清单与 APK 放在 `C:\Users\Public\QuantDesk\data\quant\updates`（`latest.json` + `QuantDesk-<version>.apk`），由 `/api/app/update`、`/api/app/download` 提供。3.9.2+ APK 会自动检查/后台下载/提示系统安装；3.9.1 及更早需手动装一次 3.9.2。发布流程见 [APP_UPDATES.md](APP_UPDATES.md)。
+
 > **本机已于 2026-12-28 18:52 完成切换**：固定地址 **`https://quantai.dpdns.org`**（隧道 `quantdesk`，ID `bab5a6d5-156c-445a-9a0b-10dc009ba1af`；Cloudflare zone 已 Active；旧 Quick Tunnel 已停止；`remote_url.txt` 已更新；看门狗已验证可自动拉起命名隧道且地址不变）。以下步骤保留作为记录/重装参考。
 
 ## 0. 原理（为什么需要 Cloudflare 账号和改 NS）

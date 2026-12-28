@@ -57,7 +57,7 @@ SHANGHAI = timezone(timedelta(hours=8))
 PWD = "V38!TestPass#2026"
 PWD2 = "V38!SecondPass#2027"
 
-EXPECTED_SCHEMA = 12
+EXPECTED_SCHEMA = 13
 EXPECTED_MIN_VERSION = (3, 8, 0)
 
 

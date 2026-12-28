@@ -108,7 +108,7 @@ def main() -> int:
         version_ok = False
     check("version 3.9+", version_ok, str(health.get("version")))
     check("health ok", health.get("ok") is True)
-    check("V3.9 accounts enabled (schema v12 + users)", int(schema) >= 12 and int(stats.get("users_total") or 0) >= 1, f"schema={schema}, users={stats.get('users_total')}")
+    check("V3.9 accounts enabled (schema v13 + users)", int(schema) >= 13 and int(stats.get("users_total") or 0) >= 1, f"schema={schema}, users={stats.get('users_total')}")
     check("admin login + role check", login_data.get("user", {}).get("role") == "admin" and bool(users), f"user={login_data.get('user', {}).get('username')}, role={login_data.get('user', {}).get('role')}, is_super={login_data.get('user', {}).get('is_super')}")
     check("V3.7 protected super administrator present", int(stats.get("super_admins") or 0) >= 1 and any(u.get("is_super") for u in users), f"super_admins={stats.get('super_admins')}, viewer_is_super={viewer.get('is_super')}")
     check("V3.7 settings expose account/login limits", all(k in admin_settings for k in ("allow_registration", "max_users", "max_sessions_per_user", "user_count", "can_edit")) and int(admin_settings.get("max_sessions_per_user") or 0) >= 1, f"max_users={admin_settings.get('max_users')}, max_sessions_per_user={admin_settings.get('max_sessions_per_user')}, allow_registration={admin_settings.get('allow_registration')}")

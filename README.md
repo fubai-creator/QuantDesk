@@ -1,9 +1,11 @@
-# 量策 QuantDesk V3.9.1 · 内置固定域名自动连接 · 账号会话滑动续期 · 秒开/自动刷新 · 设备级登录去重 · 五项导航 · 规则交易
+# 量策 QuantDesk V3.9.2 · 应用内自动更新 · 两步验证 TOTP · “我的”统一主视图 · 固定域名自动连接 · 秒开/自动刷新 · 设备级登录去重
 > **QuantDesk (量策)** is a local-first A-share & on-exchange fund research terminal: multi-factor screening, deep order-flow/cost analytics, a streaming AI strategy hub with persistent multi-conversation memory, broker-native conditional-order worklists, QMT gateway, strategy backtest lab, virtual shadow portfolios, daily review, and a Capacitor Android app. Built with FastAPI + SQLite + vanilla JS; tested with pytest + Playwright.
 >
 > **GitHub 仓库：[fubai-creator/QuantDesk](https://github.com/fubai-creator/QuantDesk)**　｜　**运行地址：[http://127.0.0.1:8765](http://127.0.0.1:8765)**　｜　Python 3.13 / FastAPI / SQLite WAL / 原生前端 / Capacitor Android / PyInstaller
 > **V3.7 新增（2026-12-27晚，针对本轮 6 项反馈）：** ① **管理后台↔客户端无缝切换**：浏览器端打开同源 `/admin`（不再拼 API 地址导致跨 origin 丢会话），进入后台/返回客户端均免重连免重登；跨标签同步登录/退出/服务器变更。② **超级管理员 + 登录数量限制**：首个账号自动为超级管理员（`is_super=true`），**不可被删除/停用/降级**；普通管理员只能管理普通成员；新增 `max_users`（默认20）与 `max_sessions_per_user`（默认3，第 N+1 台设备登录返回409），管理端“系统设置”可调。③ **K线近一年 + 可缩放**：日K由160根扩到 **300个交易日（约1年以上）**（实测 2025-09-29→2026-12-25），默认近一年，支持 3月/6月/1年/全部、双指捏合/拖动平移/滚轮/按钮缩放、全屏放大、十字光标与高清重绘。④ **Android 返回键逐级返回**：点击弹窗→关闭、抽屉→收起、策略/账户子页→上一级；一级导航模块或登录页按返回才回桌面（原生 `OnBackPressedDispatcher` 已编译进 APK）。⑤ **抽屉排版**：× 移入头部独立列，≥44px 点击区，320–430px/1440px 均不压股价。⑥ **“设置”改“我的”**：个人中心含资料/角色徽章/服务器/设备数、账号与安全/退出、设置（服务器/策略/AI模型/刷新/管理后台）、关于；普通成员隐藏管理员项。
 > **V3.6 新增（2026-12-27晚，账号体系/多用户/管理端）：** ① **SQLite 账号体系（schema v9）**：注册/登录/退出、PBKDF2-SHA256 密码（24万次迭代+随机盐）、30天会话（DB只存token哈希）、登录限流、改密/我的设备/管理员重置密码、本地管理员恢复脚本；首个账号自动为管理员并**认领 V3.5 旧 AI 对话与策略参数**。② **独立用户识别**：AI对话/消息与策略参数按用户隔离（跨用户404、不复制全局AI报告）；每台手机登录都是独立会话，可在账号/管理端逐设备撤销。③ **角色权限**：普通成员可用行情/选股/深研/AI/自己的参数与只读策略库/影子盘/复盘；实盘账户、条件单、审计、模型配置、刷新、回测/模拟写操作、管理端仅管理员（中间件403 + 前端锁定/隐藏）。④ **独立管理后台 `/admin`**：概览统计、用户管理（新增/编辑/重置密码/停用/删除/撤销会话）、在线会话/设备、自助注册开关、操作日志；APK内置 `/admin.html`。⑤ **公网地址/跨网连接**：免费隧道不保证永久固定地址；启动器优先保留 Cloudflare Quick Tunnel（无外网拦截页、跨网络更可靠；本机自检失败也不会丢弃已注册隧道），Cloudflare 不可用时才回退 LocalTunnel（固定子域名优先）/Serveo；重连期间保留原URL并显示新地址；永久固定需 ngrok静态域名/Cloudflare Named Tunnel/Tailscale Funnel/云主机（见[ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)）。⑥ V3.5 的手机安全区/底部7项导航/AI多对话与V3.0–V3.5策略/影子盘/复盘全部保留。
+
+> **V3.9.2 新增（2026-12-28 晚，针对“每次都要手动传 APK / 我的模块不一致 / 安全待办”反馈）：** ① **应用内自动更新**：3.9.2 起 Android 客户端启动自动检查服务器更新，**后台下载新版 APK → SHA-256/大小校验 → 提示一次系统安装确认**；服务端新增 `/api/app/update`、`/api/app/download` 与 `updates/latest.json`，新增 `scripts\build_apk.ps1` / `publish_apk_update.ps1` 发布流程。**标准 Android 不允许静默覆盖安装**，首次安装未知应用需授权、系统会要求用户点一次“更新”；**3.9.1 及更早 APK 没有更新器代码，需最后手动装一次 3.9.2**，之后即可自助更新。详见 [docs/APP_UPDATES.md](docs/APP_UPDATES.md)。② **“我的”统一为主视图**：不再弹出模态框，与决策/选股/AI策略/交易共用顶栏、底部导航和面板语言；新增应用更新面板与两步验证入口。③ **安全重点落地**：**TOTP 两步验证（RFC 6238）+ 8 个一次性恢复码 + 登录两步挑战 + 防重放 + 管理员重置**，schema 13；两步验证登录/失败进入管理员审计。完整模型见 [docs/SECURITY.md](docs/SECURITY.md)。④ 实测：pytest **140 passed**、TOTP UI **13/13**、更新器 UI **11/11**、生产核验 **27/27**；APK **3.9.2 / versionCode 42**、EXE **82.93MB**；生产 `/api/health`=3.9.2/schema 13、更新接口已可用。
 
 > **V3.9.1 新增（2026-12-28 晚，针对“去掉启动服务器弹窗 / 安全免口令”反馈）：** ① **App 自动连接，不再弹服务器/口令窗口**：APK/前端内置固定地址 `https://quantai.dpdns.org`；旧临时 `trycloudflare` 地址自动迁移；网络异常只在登录页内联提示；服务器连接降级为手动“高级设置”，访问口令折叠为私有部署选项。② **免反复输口令的安全方案**：HTTPS 固定域名 + 个人账号登录 + **30 天滑动会话（剩余不足 15 天自动续到 30 天；活跃设备免重登、闲置 30 天失效）** + 设备上限 5/逐台撤销 + 登录 **IP+账号 10 次/5 分钟** 与 **单 IP 40 次/5 分钟** 双限流 + 基础安全头（含 HSTS）；共享口令仅作私有部署可选层。③ 已验证：pytest **136 passed**、原生壳模拟 **19/19**、生产链路 **33/33**；APK **3.9.1 / versionCode 41**、EXE **82.76MB**，固定地址仍为 `https://quantai.dpdns.org`。完整安全模型/边界/路线图见 [docs/SECURITY.md](docs/SECURITY.md)。
 
@@ -19,7 +21,62 @@
 
 ---
 
+## V3.9.2 交付（2026-12-28 晚）：应用内自动更新 · “我的”统一主视图 · 两步验证 TOTP
+
+> 针对三项反馈：① 每个版本都得手动传本地 APK 再安装，希望有新版本直接推送到旧客户端（后台自动下载并覆盖安装）；② “我的”点进去和别的模块明显不一样，统一一下；③ 刚刚安全相关尚未实现的部分，先把重要的实现一下。
+> 更新机制与发布步骤见 [docs/APP_UPDATES.md](docs/APP_UPDATES.md)，安全模型见 [docs/SECURITY.md](docs/SECURITY.md)。
+
+![V3.9.2 “我的”已统一为与决策/选股/AI策略/交易一致的主视图](screenshots/v3/115-mobile-v392-profile-view.png)
+![V3.9.2 新版本后台下载并校验后，自动弹出安装提示](screenshots/v3/116-mobile-v392-update-prompt.png)
+![V3.9.2 两步验证（TOTP）：二维码、手动密钥与 6 位验证码确认](screenshots/v3/117-mobile-v392-totp-setup.png)
+
+### 1. 应用内自动更新（Android）
+
+- **用户侧体验**：3.9.2 APK 启动后自动请求 `GET /api/app/update?platform=android&version_code=42`；发现新版本立即在后台下载 APK（不阻塞终端使用），原生下载器边下边校验 **SHA-256 + 文件大小**；完成后自动弹“发现新版本 vX”提示，点击“立即安装”打开 Android 系统安装器；也可在 **我的 → 应用更新** 查看当前/最新版本、进度并手动安装。点“稍后”会保留已下载包，下次启动或更新面板仍可安装。
+- **服务端**：新增公开更新接口 `/api/app/update`、`/api/app/download`；更新文件在 `<DATA_DIR>/updates/latest.json` + `QuantDesk-<version>.apk`；清单缺失/损坏时安全返回“无更新”，文件名与大小严格校验；下载响应带 `X-QuantDesk-SHA256` / `X-QuantDesk-Size` 与 `no-store`。更新接口不要求登录或共享口令（便于坏/旧客户端自修复），只暴露版本与公开 APK，不含用户数据。
+- **Android 侧实现**：新增本地 Capacitor 插件 `AppUpdaterPlugin`（`getInfo` / `download` / `install`）、`REQUEST_INSTALL_PACKAGES` 权限、`FileProvider` 仅暴露 `files/updates/`；安装路径必须在私有更新目录内。下载失败/哈希不符会删除临时文件并拒绝安装；同版本已下载且哈希一致时直接复用。
+- **必须说清的限制**：标准 Android 不允许普通 App 静默覆盖安装，因此**不能做到“完全无感自动安装”**；系统一定会要求用户点一次“更新/安装”，首次还需在系统设置里允许“安装未知应用”。只有 Device Owner / 企业 MDM / Root 设备才可能静默。系统同时会强制校验**同签名、versionCode 提升**，这是更新安全的关键一层。
+- **最后手动一次**：3.9.1 及更早 APK 没有更新器代码，无法被推送；请**最后手动安装一次 3.9.2 APK**（同签名覆盖、保留数据）。从 3.9.3 起就可在 App 内自动发现、下载并提示安装，不再需要传 APK。
+- **发布自动化**：新增 `scripts\build_apk.ps1`（同步前端 → Capacitor → Gradle → 复制 dist，支持 `-Publish -Notes`）与 `scripts\publish_apk_update.ps1`（复制 APK、计算 SHA-256/大小、写 `latest.json`）。以后发版只需 bump 版本号、`build_apk.ps1 -Publish -Notes "..."`，旧客户端即可自动更新。完整清单/回滚/校验步骤见 [docs/APP_UPDATES.md](docs/APP_UPDATES.md)。
+- **验证**：本机编译 APK 成功（versionCode 42），已验证 `REQUEST_INSTALL_PACKAGES`、`AppUpdaterPlugin` 编入 DEX、`FileProvider`、同签名与内嵌资源一致；Playwright 模拟原生插件 **11/11**（自动发现 → 后台下载参数 → 登录后自动弹窗 → 稍后 → 我的更新面板 → 安装调用 → 无 JS 错误）；生产更新接口返回 3.9.2(42)，APK 下载字节/大小/SHA-256 与本地完全一致，41→42 available、42→42 已是最新。
+- **未在本机实际点击系统安装器**（当前环境没有 Android 模拟器/真机）：原生插件已编译并静态核对，系统“未知应用授权 → 确认安装 → 覆盖重启”需要你在真机完成第一次验证；若有异常请反馈手机上的提示/日志。当前 APK 仍为 debug 签名，release 签名仍是后续正式发布事项。
+
+### 2. “我的”统一为主视图
+
+- 移除旧 `mobileSettingsDialog` 模态框；新增 `#view-profile` 主视图并接入原有底部导航 `data-view="profile"`。点击“我的”后与其它模块一样：**顶栏标题/副标题、搜索条、行情条、底部导航都保留，页面正常滚动，当前 Tab 高亮**。
+- 内容改为统一 `.panel` 风格：账号概览（头像/角色/服务器/在线状态/登录设备）→ 账号（账号与安全、两步验证、退出登录）→ 设置（服务器连接高级、策略参数、AI模型、刷新、管理后台）→ **应用更新** → 更多（关于、使用提示）。账号与安全对话框保留，TOTP 的绑定/恢复码/关闭都在其中完成。
+- Playwright 冒烟：`view-profile` 激活、`pageTitle=我的`、旧模态不存在、无 `dialog[open]`、底部导航可见、无 JS 错误；生产原生壳真实登录后同样通过。
+
+### 3. 安全重点：TOTP 两步验证 + 恢复码 + 审计
+
+- **为什么先做 TOTP**：这是安全清单里对“密码泄露/撞库”最直接、且用户可自助启用的一项；只需新设备/重新登录时输入动态码，日常打开仍由设备会话保持，不增加每次打开的成本。
+- **开启/关闭**：在“我的 → 账号与安全 → 两步验证（TOTP）”先输入当前密码 → 生成 32 位 Base32 密钥与 `otpauth://` 二维码 → 用验证器扫码并输入 6 位码确认开启；一次性返回 **8 个 `XXXX-XXXX-XXXX` 恢复码**。关闭需当前密码 + 动态码/恢复码。
+- **登录两步挑战**：密码通过后，若该账号已开启 TOTP，不直接发会话，而是返回 5 分钟有效的一次性挑战（DB 只存哈希）；客户端切到“两步验证”步骤，输入 TOTP 或恢复码后才创建设备会话。登录页会隐藏账号密码字段、清空密码输入、保留“返回账号登录”。
+- **防重放/限流**：TOTP 每个时间步只成功一次（`last_used_counter` 原子更新），恢复码一次即失效；`/api/auth/login/2fa` 额外 **20 次/5 分钟/IP**，每个挑战最多 5 次错误；原有账号密码限流保留。
+- **管理端**：超级管理员/有权管理员可对丢失验证器且恢复码不可用的成员“重置2FA”（`POST /api/admin/users/{id}/reset-totp`），会清 TOTP/恢复码/挑战并撤销全部会话；成员不可调用；普通管理员不可管理管理员账号。
+- **安全审计**：`auth.totp_enable`、`auth.totp_disable`、`auth.login_2fa`、`auth.login_2fa_failed`、`user.reset_totp` 等进入管理员事件日志（管理后台可查看），敏感字段（验证码/密钥/恢复码/密码）不入日志。普通密码登录的全量审计、Passkeys、Keystore 加密存储、CSP、WAF 仍列在后续路线。
+- **数据库**：schema **13** 新增 `user_totp`、`login_challenges` 表（自动迁移，旧数据保留）。**边界**：TOTP 密钥需可逆校验，当前以明文存于本机 SQLite（无 KMS/HSM）；数据库或备份泄露会削弱 TOTP，请保护本机与备份。TOTP 目前为可选开启，尚未强制所有管理员绑定。
+- **验证**：`pytest` 新增 RFC 6238 向量、TOTP 注册/开启/登录/恢复码/防重放/关闭、管理员重置和限流/安全头/更新接口测试；dev 真浏览器 TOTP UI **13/13**；生产临时会员实测 **TOTP 注册→两步登录→挑战/验证码重放被拒→管理员重置→密码登录恢复→删除临时账号** 全部通过，原 5 个账号/14 报告/29294 资金流/5 在线会话保持不变。
+
+### 4. 测试/版本/部署（2026-12-28 晚）
+
+- **测试**：`pytest` **140 passed**；dev `scripts/verify.py` **31/31**；原生壳 TOTP UI **13/13**；更新器模拟 UI **11/11**；生产完整核验 **27/27**。
+- **版本/产物**：`3.9.2` / schema **13** / APK **3.9.2 (versionCode 42，4.18MB，SHA-256 `1f9c2f61ef8ebf5ceae050604457322dbe1b33dcec6f803d17d568b49f35e39e`，与 3.9.0/3.9.1 同签名)** / EXE **82.93MB** / SW `quantdesk-shell-v3.9.2` / `app.js?v=3.9.2` / 新 `v11.css`。EXE 构建于 21:12:00，APK 构建于 21:11:12。
+- **部署**：`scripts\update_backend.ps1 -NoToken` 保留命名隧道/固定域名/自启；生产 `/api/health`=**3.9.2/schema 13**，`/api/auth/status` allow_registration=false、max_sessions=5；公开更新接口 41→True、42→False；`/api/app/download?v=3.9.2` 返回 4.18MB 且 SHA-256 与本地 APK 一致。
+- **缓存修复**：发现 `/assets/admin.js` 无版本号被 Cloudflare 缓存 4 小时，导致部署后管理端仍加载旧脚本；`admin.html` 与 SW 预缓存改为 `/assets/admin.js?v=3.9.2`，重建 EXE/APK 并重新部署；生产 `/admin` 已加载新版（含“重置2FA”按钮与新审计标签），重建后生产核验仍 **27/27**。
+- **APK/更新发布**：已发布 `C:\Users\Public\QuantDesk\data\quant\updates\QuantDesk-3.9.2.apk` + `latest.json`（同时发布到 dev 更新目录）；3.9.1/更早客户端暂时看不到此更新（无更新器），必须手动装 3.9.2；3.9.2 起生效。
+- **生产数据**：当前 **5 个账号**（你此前已自行调整账号数量；本版本未改动账号/密码）、14 条策略报告、29294 条资金流、5 个在线会话；测试用临时 TOTP 成员与诊断会话已删除/退出，未触碰你的真实账号与 Android 会话。
+- **截图**：`115-mobile-v392-profile-view.png`、`116-mobile-v392-update-prompt.png`、`117-mobile-v392-totp-setup.png`。
+
+### 5. 仍待你在真机确认 / 后续安全项
+
+- **真机验证（最重要）**：先安装 3.9.2 APK（最后一次手动）→ 首次登录 → 打开“我的”确认页面一致 → 开启 TOTP 并用验证器登录一次 → 之后发布 3.9.3 观察是否自动发现/下载/弹出系统安装；首次“安装未知应用”授权需要你点一次。
+- **后续安全**：Passkeys/FIDO2、Android Keystore 加密令牌 + 生物识别、CSP/XSS 收敛、Cloudflare WAF/边缘限流、普通密码登录全量审计与告警、正式 release 签名；管理员仍应使用强且唯一密码并开启 Cloudflare/GitHub 2FA。
+
+
 ## V3.9.1 交付（2026-12-28 晚）：内置固定域名自动连接 · 去掉启动服务器弹窗 · 会话滑动续期 · 登录加固
+
+> 历史版本记录（V3.9.1）；当前最新版本为 V3.9.2。
 
 > 针对最新反馈：① 地址已经固定，每次打开不应再弹出“服务器连接 / 访问口令”窗口，应该自动填好并直接连接；② 访问口令只是安全手段之一，目前暂时关闭，正式发布如何在不要求每次输入口令的前提下保证安全——有办法直接执行。
 > 完整安全模型、诚实边界与后续路线见 [docs/SECURITY.md](docs/SECURITY.md)。
