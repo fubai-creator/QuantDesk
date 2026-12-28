@@ -43,10 +43,12 @@
   浏览器弹出授权页时选 `quantai.dpdns.org` → Authorize 一次即可。完成后手机“服务器连接”改为 `https://quantai.dpdns.org`（口令留空）；以后改版用 `scripts\update_backend.ps1 -NoToken`，域名永不再变。
 - **已完成切换（2026-12-28 18:52，Cloudflare 账号已授权）**：域名 `quantai.dpdns.org` 的 NS 为 Cloudflare（`haley.ns.cloudflare.com`/`agustin.ns.cloudflare.com`，Cloudflare 显示 Active）；创建命名隧道 `quantdesk`（ID `bab5a6d5-156c-445a-9a0b-10dc009ba1af`），CNAME 已绑定 `quantai.dpdns.org`，`cloudflared-named.yml` 指向 `http://127.0.0.1:8765`；旧 Quick Tunnel 已停止，`remote_url.txt`=`https://quantai.dpdns.org`、`remote_provider.txt`=`cloudflare_named`。公网实测：`/api/health` 200=3.9.0/schema 12、`/api/auth/status` user_count=7、无登录 `/api/market` 401、根页面 200；**看门狗实测**：18:52:48 杀掉命名隧道，18:53:03 自动拉起、18:53:09 固定域名恢复。固定域名当前速度：`/api/health` 约2.0s、`?lite=1` 约4.4s、完整行情约7.4s（外部链路仍慢，缓存优先/轻量轮询已缓解重复打开）。访问口令层关闭、账号登录强制、自助注册关闭、`max_sessions_per_user=5`。
 
+- **开机自启（已完成并实测）**：注册计划任务因无管理员权限被拒绝，已用**启动文件夹快捷方式**（`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\QuantDesk Named Tunnel.lnk`）→ 隐藏运行 `C:\Users\Public\QuantDesk\start_named_stack.ps1`，统一拉起 后端(8765) + 命名隧道(`quantdesk`) + 看门狗。实测 19:00:46 结束全部相关进程 → 运行启动脚本 → 19:00:57 固定域名恢复 200（约 10–17s）；日志 `startup.log`。重装/更新：`scripts\install_startup.ps1`；手动测试：`scripts\start_named_stack.ps1`。需 Windows 用户登录（可锁屏）；“无需登录/系统服务级”需管理员权限。
+
 ### 4. 测试/版本/部署
 - pytest **133 passed**（新增 `tests/test_v39_features.py` 5 项：自动刷新阈值、schema 12/device_id 迁移、设备替换/旧UA/上限、lite+meta 接口、后台刷新线程）；dev `verify.py` **31/31 PASS**（3.9.0/schema 12/14 策略）。
 - 版本 **3.9.0**、schema **12**、APK **3.9.0(versionCode 40，约4.2MB，同签名)**、EXE 约82.7MB、SW `quantdesk-shell-v3.9.0`；`dist\使用说明.txt` 已含 V3.9 更新说明。
-- 生产：经 `update_backend.ps1 -NoToken` 替换（保留隧道），DB 自动迁移 schema 12；随后完成 Named Tunnel 切换（固定域名 `https://quantai.dpdns.org`）；7 用户/14 报告/会话保留；`max_sessions_per_user=5`；公网 `/api/health` 200=3.9.0/schema 12；同设备重复登录旧 token 401；`?lite=1` universe_omitted=true、完整版 universe 7449；`/api/market/meta` 轻量可用。
+- 生产：经 `update_backend.ps1 -NoToken` 替换（保留隧道），DB 自动迁移 schema 12；随后完成 Named Tunnel 切换（固定域名 `https://quantai.dpdns.org`）与登录自启配置（启动脚本冷启动实测恢复固定域名）；7 用户/14 报告/会话保留；`max_sessions_per_user=5`；公网 `/api/health` 200=3.9.0/schema 12；同设备重复登录旧 token 401；`?lite=1` universe_omitted=true、完整版 universe 7449；`/api/market/meta` 轻量可用。
 - **公网速度说明（18:26 实测）**：免费 Quick Tunnel 当前单次小请求 2–5s、冷启动登录→首屏约7s、缓存重载2.7–6.9s（波动大）；本机/局域网 0.13–0.7s。已做缓存优先/轻量首屏/轻量轮询/自动刷新，慢的主要瓶颈是免费隧道链路；切换 Named Tunnel 后再评估，必要时上更优线路/VPS。
 - 注意：公网当前走免费 Quick Tunnel，外部链路速度波动大（本机/缓存命中快；首次冷加载可能数秒到十几秒）。切换到 Named Tunnel 后使用固定域名；如仍慢，可进一步换更优线路/VPS（见部署文档）。
 

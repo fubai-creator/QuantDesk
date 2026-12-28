@@ -66,12 +66,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup_named_tunnel.p
 - 看门狗 `watch_backend.ps1` 会自动识别 `cloudflared-named.yml`：命名隧道掉线时用相同配置自动拉起（固定 URL 不变）；后端掉线也会自动重启。
 - **不要**再运行 `start-quantdesk-remote.cmd`（它仍会启动随机 Quick Tunnel）。
 
-## 5. 开机自启（可选，建议）
+## 5. 开机自启（已配置，2026-12-28 19:00 实测）
 
-命名隧道/看门狗进程在电脑重启后不会自动恢复。可选其一：
-- 把 `C:\Users\Public\QuantDesk\cloudflared.exe tunnel --config C:\Users\Public\QuantDesk\cloudflared-named.yml run quantdesk` 做成计划任务/启动快捷方式；
-- 或电脑启动后运行一次 `scripts\setup_named_tunnel.ps1 -SkipLogin`（复用已有隧道与配置，不需要再登录/改 DNS；若后端未启动，先 `scripts\update_backend.ps1 -NoToken -SkipCopy`）。
-- 更省事：`shell:startup` 放入一个快捷方式，登录后自动执行上述脚本。需要我配置计划任务/开机启动，完成第 3 步后告诉我。
+- **触发方式**：当前 Windows 用户登录后自动运行（隐藏窗口）。计划任务（`schtasks /SC ONLOGON`）因当前终端无管理员权限被拒绝，安装脚本已自动回退为**启动文件夹快捷方式**：
+  `C:\Users\常先生\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\QuantDesk Named Tunnel.lnk`
+  → `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\Users\Public\QuantDesk\start_named_stack.ps1"`。
+- **运行时脚本（纯英文路径）**：
+  - `C:\Users\Public\QuantDesk\start_named_stack.ps1`：幂等启动缺失的 后端(8765) / 命名隧道(cloudflared-named.yml) / 看门狗；带互斥锁避免重复触发；日志 `data\quant\logs\startup.log`。
+  - `C:\Users\Public\QuantDesk\watch_backend.ps1`：后端或命名隧道掉线时自动拉起（固定地址不变）。
+- **实测（不重启电脑的等价验证）**：19:00:46 手动结束全部 QuantDesk/命名 cloudflared/看门狗进程；19:00:47 运行隐藏启动脚本；19:00:49 后端启动、19:00:53 后端就绪/命名隧道/看门狗启动；**19:00:57 固定域名 `https://quantai.dpdns.org/api/health` 恢复 200**（约 10–17 秒）；`startup.log` 记录完整。之前还验证过单独杀命名隧道后看门狗约 15 秒自动拉起。
+- **前提**：电脑需开机并登录该 Windows 用户（锁屏可以，未登录不行）；网络就绪后 cloudflared 会自动重连。若希望“无需登录/开机即启动”，需管理员权限注册系统服务或计划任务（以管理员身份运行 `scripts\install_startup.ps1`，或手动把脚本注册为 `ONSTART` 服务/任务）。
+- **手动测试**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start_named_stack.ps1`
+- **重装/更新自启**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install_startup.ps1`（会重新部署运行时脚本并保留/刷新快捷方式）
+- **取消自启**：删除启动文件夹里的 `QuantDesk Named Tunnel.lnk`（或运行 `schtasks /Delete /TN "QuantDesk Named Tunnel Stack" /F` 若已注册计划任务）；不影响当前运行中的服务。
+- **注意**：`scripts\update_backend.ps1 -NoToken` 改版后会自动重启看门狗（使用项目脚本）；Public 下的 `watch_backend.ps1` 副本在下次运行 `install_startup.ps1` 时同步。若只改看门狗脚本，记得重新运行 `install_startup.ps1` 更新 Public 副本。
 
 ## 6. 常见问题
 

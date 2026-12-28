@@ -9,6 +9,7 @@
 3. **固定地址（已完成）**：Cloudflare Named Tunnel 已切换，固定地址 **`https://quantai.dpdns.org`**（2026-12-28 18:52；旧 Quick Tunnel 已停）；手机“服务器连接”把地址改为它、口令留空即可。操作记录见 `docs/NAMED_TUNNEL_SETUP.md`。
 4. **登录/口令**：访问口令层临时关闭（口令留空），账号登录仍强制；自助注册关闭；管理员密码由用户保管。
 5. **测试**：pytest 133 passed；dev verify 31/31；本地/阻断网络下缓存重载仍渲染；生产同设备重复登录旧 token 401；APK 3.9.0(40) 签名与旧版一致。
+6. **开机自启（已配置）**：当前用户登录后自动运行隐藏脚本 `C:\Users\Public\QuantDesk\start_named_stack.ps1`（启动文件夹快捷方式），拉起后端+命名隧道+看门狗；实测停掉全部后 10–17 秒恢复 `https://quantai.dpdns.org`；日志 `startup.log`；需登录 Windows（可锁屏）。
 
 > V3.8 及更早说明保留如下，作为历史记录。
 

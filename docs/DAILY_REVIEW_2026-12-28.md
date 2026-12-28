@@ -285,4 +285,5 @@ TypeError: unsupported format string passed to NoneType.__format__
 - 版本 **3.9.0**、schema **12**、APK **3.9.0(versionCode 40)**、SW `quantdesk-shell-v3.9.0`；pytest **133 passed**、dev verify **31/31 PASS**。
 - 生产经 `update_backend.ps1 -NoToken` 保留云端隧道更新到 3.9.0/schema 12，7 用户/14 报告/会话保留；随后完成 Named Tunnel 切换为固定域名 `https://quantai.dpdns.org`；`allow_registration=0`、`max_sessions_per_user=5`、口令层关闭。
 - 已完成：① Named Tunnel 切换并验证固定域名 `https://quantai.dpdns.org` + 看门狗自愈；② Cloudflare Active/NS 核对。
-- 尚未完成：① 手机 App “服务器连接”改为 `https://quantai.dpdns.org`（口令留空）后复测；② 真机 Android 安装 3.9.0 APK 验证 device_id 持久化/返回键/双指缩放；③ 固定域名外部链路仍 2–7s，若体验仍不佳可考虑 VPS/更优线路；④ 开机自启（计划任务）未配置。
+- **开机自启（已完成并实测）**：计划任务创建被拒（当前无管理员），`install_startup.ps1` 回退为启动文件夹快捷方式 `QuantDesk Named Tunnel.lnk` → 隐藏运行 `C:\Users\Public\QuantDesk\start_named_stack.ps1`（同时拉起后端/命名隧道/看门狗，互斥幂等）；运行时副本在 Public。19:00:46 手动停掉全部相关进程（backend/cloudflared/watchdog），19:00:47 执行隐藏启动脚本 → 19:00:49 后端启动、19:00:53 就绪、命名隧道与看门狗启动、**19:00:57 固定域名恢复 200**；`startup.log` 留痕。需用户登录 Windows（可锁屏）；系统服务级需管理员。
+- 尚未完成：① 手机 App “服务器连接”改为 `https://quantai.dpdns.org`（口令留空）后复测；② 真机 Android 安装 3.9.0 APK 验证 device_id 持久化/返回键/双指缩放；③ 固定域名外部链路仍 2–7s，若体验仍不佳可考虑 VPS/更优线路。
