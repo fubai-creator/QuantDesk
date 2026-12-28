@@ -278,10 +278,11 @@ TypeError: unsupported format string passed to NoneType.__format__
 - 等 Cloudflare 显示 **Active**（`nslookup -type=NS quantai.dpdns.org` 应返回 Cloudflare NS；可能几分钟到数小时）。
 - 之后在这台电脑浏览器登录 Cloudflare 账号，运行 `scripts\setup_named_tunnel.ps1 -Hostname quantai.dpdns.org`（会运行 `cloudflared tunnel login`，浏览器选 `quantai.dpdns.org` → Authorize 一次；随后自动创建隧道、绑定 DNS、启动、验证、写 remote_url、重启看门狗）。
 - 完成后固定网址 `https://quantai.dpdns.org`，手机服务器地址改成它（口令留空）；以后改版只用 `scripts\update_backend.ps1 -NoToken`，不再换地址。完整步骤见 `docs/NAMED_TUNNEL_SETUP.md`。
-- 当前临时地址 `（当前临时 Quick Tunnel 地址见电脑端 `remote_url.txt`/远程窗口；每次隧道重启会变，不写入仓库）`（16:56 重启后）；在切换前手机先用这个地址。Named Tunnel 脚本已写好并做语法/参数校验；因 Cloudflare 账号授权与 NS 生效需用户操作，尚未实际创建隧道。
+- **已执行并完成（18:51–18:53）**：Cloudflare 授权页确认 `quantai.dpdns.org` 为 Active；`cloudflared tunnel login` 授权成功（cert.pem）；创建隧道 `quantdesk`（`bab5a6d5-156c-445a-9a0b-10dc009ba1af`）；`tunnel route dns` 添加 CNAME（脚本首跑因 PowerShell 把 cloudflared 的 INFO(stderr) 当错误而中止，修正 ErrorActionPreference 后重跑成功）；写入 `cloudflared-named.yml`/`cloudflared-named.json`；停旧 Quick Tunnel（PID 40872）；启动命名隧道；`remote_url.txt`=`https://quantai.dpdns.org`、`remote_provider.txt`=`cloudflare_named`；公网 `/api/health` 200=3.9.0/schema 12、`/api/auth/status` user_count=7/allow_registration=false/max_sessions=5、根页面 200、未登录 `/api/market` 401。看门狗重启并实测：18:52:48 杀掉命名隧道，18:53:03 自动重启（固定 URL 18:53:09 恢复）。固定域名链路实测：health≈2.0s、lite≈4.4s、full≈7.4s（外部仍偏慢，缓存优先已缓解重复打开）。
 
 ### 9.4 版本/测试/部署
 
 - 版本 **3.9.0**、schema **12**、APK **3.9.0(versionCode 40)**、SW `quantdesk-shell-v3.9.0`；pytest **133 passed**、dev verify **31/31 PASS**。
-- 生产经 `update_backend.ps1 -NoToken` 保留 cloudflared（当前临时地址不变）更新到 3.9.0/schema 12，7 用户/14 报告/会话保留；`allow_registration=0`、`max_sessions_per_user=5`、口令层关闭。
-- 尚未完成：① 用户完成 Cloudflare NS/Zone Active 后执行 Named Tunnel 切换（脚本待跑）；② 真机 Android 安装 3.9.0 APK 验证 device_id 持久化/返回键/双指缩放；③ 若免费隧道仍慢，考虑换域名+VPS/更优线路。
+- 生产经 `update_backend.ps1 -NoToken` 保留云端隧道更新到 3.9.0/schema 12，7 用户/14 报告/会话保留；随后完成 Named Tunnel 切换为固定域名 `https://quantai.dpdns.org`；`allow_registration=0`、`max_sessions_per_user=5`、口令层关闭。
+- 已完成：① Named Tunnel 切换并验证固定域名 `https://quantai.dpdns.org` + 看门狗自愈；② Cloudflare Active/NS 核对。
+- 尚未完成：① 手机 App “服务器连接”改为 `https://quantai.dpdns.org`（口令留空）后复测；② 真机 Android 安装 3.9.0 APK 验证 device_id 持久化/返回键/双指缩放；③ 固定域名外部链路仍 2–7s，若体验仍不佳可考虑 VPS/更优线路；④ 开机自启（计划任务）未配置。

@@ -96,7 +96,13 @@ Write-Host "[OK] 已写入配置 $namedCfg"
 
 # 5) DNS route (creates/overwrites CNAME for the hostname; zone must be active on Cloudflare).
 Write-Host "[DNS] 绑定 $Hostname -> $TunnelName ..."
-& $cf tunnel route dns -f $TunnelName $Hostname 2>&1 | ForEach-Object { Write-Host ("  " + $_) }
+# cloudflared writes its INFO logs to stderr; with ErrorActionPreference=Stop PowerShell 5.1 would
+# treat a successful "Added CNAME ..." line as a terminating error. Temporarily relax it.
+$dnsEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+$dnsOut = & $cf tunnel route dns -f $TunnelName $Hostname 2>&1
+$ErrorActionPreference = $dnsEap
+$dnsOut | ForEach-Object { Write-Host ("  " + $_) }
 
 # 6) Stop old quick tunnel + its monitor (do not touch the backend or the watchdog).
 $old = Get-CimInstance Win32_Process | Where-Object {

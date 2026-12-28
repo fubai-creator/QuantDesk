@@ -6,7 +6,7 @@
 
 1. **打开更快、每次自动最新**：首屏 `/api/market?lite=1`（不含 5MB universe）先渲染，后台再补全；最近轻量快照（按用户隔离、去 AI）存 IndexedDB，**再次打开缓存优先秒开**（实测 0.13s 渲染）；SW 改 stale-while-revalidate；服务端自动刷新（交易日约每90秒/收盘后补刷一次，打开行情过期也会后台触发）；前端每 10 秒只轮询轻量 `/api/market/meta`，仅变化时才拉完整行情；自动刷新完成后页面自动重绘。首次打开仍需下载轻量快照，免费隧道慢时可能数秒。
 2. **同一设备只算一台**：每浏览器/APK 安装生成稳定 `device_id`（localStorage，APK 覆盖升级保留）；登录时同设备旧会话被替换，不再占新名额；上限生产设为 5。**旧版 APK 仍可连接，但建议更新到 3.9.0 才带去重**。同一账号不同浏览器/不同手机仍各算一台（符合设备上限语义）。
-3. **固定地址**：切换 Cloudflare Named Tunnel 后固定 `https://quantai.dpdns.org`；操作见 `docs/NAMED_TUNNEL_SETUP.md`，脚本 `scripts\setup_named_tunnel.ps1`。当前临时地址 `（当前临时 Quick Tunnel 地址见电脑端 `remote_url.txt`/远程窗口；每次隧道重启会变，不写入仓库）`；NS1/NS2 要填 Cloudflare 给的两个 nameserver，不是 ns1.digitalplat.net。
+3. **固定地址（已完成）**：Cloudflare Named Tunnel 已切换，固定地址 **`https://quantai.dpdns.org`**（2026-12-28 18:52；旧 Quick Tunnel 已停）；手机“服务器连接”把地址改为它、口令留空即可。操作记录见 `docs/NAMED_TUNNEL_SETUP.md`。
 4. **登录/口令**：访问口令层临时关闭（口令留空），账号登录仍强制；自助注册关闭；管理员密码由用户保管。
 5. **测试**：pytest 133 passed；dev verify 31/31；本地/阻断网络下缓存重载仍渲染；生产同设备重复登录旧 token 401；APK 3.9.0(40) 签名与旧版一致。
 
