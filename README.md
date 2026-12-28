@@ -1,19 +1,59 @@
-# 量策 QuantDesk V3.7 · 我的个人中心 · K线近一年缩放 · 超级管理员/登录上限 · 系统返回键 · 管理后台无缝切换 · 公网远程
+# 量策 QuantDesk V3.8 · 五项导航 · 短线强势/涨停观察 · 规则交易（同花顺口令）· 刷新提速 · 过热软扣分 · 资金流研究候选 · 公网远程
 > **QuantDesk (量策)** is a local-first A-share & on-exchange fund research terminal: multi-factor screening, deep order-flow/cost analytics, a streaming AI strategy hub with persistent multi-conversation memory, broker-native conditional-order worklists, QMT gateway, strategy backtest lab, virtual shadow portfolios, daily review, and a Capacitor Android app. Built with FastAPI + SQLite + vanilla JS; tested with pytest + Playwright.
 >
 > **GitHub 仓库：[fubai-creator/QuantDesk](https://github.com/fubai-creator/QuantDesk)**　｜　**运行地址：[http://127.0.0.1:8765](http://127.0.0.1:8765)**　｜　Python 3.13 / FastAPI / SQLite WAL / 原生前端 / Capacitor Android / PyInstaller
 > **V3.7 新增（2026-12-27晚，针对本轮 6 项反馈）：** ① **管理后台↔客户端无缝切换**：浏览器端打开同源 `/admin`（不再拼 API 地址导致跨 origin 丢会话），进入后台/返回客户端均免重连免重登；跨标签同步登录/退出/服务器变更。② **超级管理员 + 登录数量限制**：首个账号自动为超级管理员（`is_super=true`），**不可被删除/停用/降级**；普通管理员只能管理普通成员；新增 `max_users`（默认20）与 `max_sessions_per_user`（默认3，第 N+1 台设备登录返回409），管理端“系统设置”可调。③ **K线近一年 + 可缩放**：日K由160根扩到 **300个交易日（约1年以上）**（实测 2025-09-29→2026-12-25），默认近一年，支持 3月/6月/1年/全部、双指捏合/拖动平移/滚轮/按钮缩放、全屏放大、十字光标与高清重绘。④ **Android 返回键逐级返回**：点击弹窗→关闭、抽屉→收起、策略/账户子页→上一级；一级导航模块或登录页按返回才回桌面（原生 `OnBackPressedDispatcher` 已编译进 APK）。⑤ **抽屉排版**：× 移入头部独立列，≥44px 点击区，320–430px/1440px 均不压股价。⑥ **“设置”改“我的”**：个人中心含资料/角色徽章/服务器/设备数、账号与安全/退出、设置（服务器/策略/AI模型/刷新/管理后台）、关于；普通成员隐藏管理员项。
 > **V3.6 新增（2026-12-27晚，账号体系/多用户/管理端）：** ① **SQLite 账号体系（schema v9）**：注册/登录/退出、PBKDF2-SHA256 密码（24万次迭代+随机盐）、30天会话（DB只存token哈希）、登录限流、改密/我的设备/管理员重置密码、本地管理员恢复脚本；首个账号自动为管理员并**认领 V3.5 旧 AI 对话与策略参数**。② **独立用户识别**：AI对话/消息与策略参数按用户隔离（跨用户404、不复制全局AI报告）；每台手机登录都是独立会话，可在账号/管理端逐设备撤销。③ **角色权限**：普通成员可用行情/选股/深研/AI/自己的参数与只读策略库/影子盘/复盘；实盘账户、条件单、审计、模型配置、刷新、回测/模拟写操作、管理端仅管理员（中间件403 + 前端锁定/隐藏）。④ **独立管理后台 `/admin`**：概览统计、用户管理（新增/编辑/重置密码/停用/删除/撤销会话）、在线会话/设备、自助注册开关、操作日志；APK内置 `/admin.html`。⑤ **公网地址/跨网连接**：免费隧道不保证永久固定地址；启动器优先保留 Cloudflare Quick Tunnel（无外网拦截页、跨网络更可靠；本机自检失败也不会丢弃已注册隧道），Cloudflare 不可用时才回退 LocalTunnel（固定子域名优先）/Serveo；重连期间保留原URL并显示新地址；永久固定需 ngrok静态域名/Cloudflare Named Tunnel/Tailscale Funnel/云主机（见[ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)）。⑥ V3.5 的手机安全区/底部7项导航/AI多对话与V3.0–V3.5策略/影子盘/复盘全部保留。
 
-![量策 QuantDesk V3.7 · “我的”个人中心（超级管理员）](screenshots/v3/85-mobile-my-super-390.png)
-![量策 QuantDesk V3.7 · 恒生电子近一年K线全屏缩放](screenshots/v3/89-mobile-kline-fullscreen-390.png)
+> **V3.8 新增（2026-12-28 午间，针对本轮刷新/导航/选股/规则交易/短线研究反馈）：** ① **刷新失败修复+提速**：修复 `NoneType.__format__`（盘中缺失字段 None 直接格式化导致整次刷新中断）→ 全链路 None 安全；快照/基金/K线/分钟/深研并行化与缓存降级、慢缓存后台预热、8 秒冷却 → 实测热刷新 **13.5s**（原 17.5–20.8s）、冷分钟 **17.6s**、重复点击 **0.47s**。② **五项导航**：决策 / 选股 / AI策略 / 交易 / 我的；选股含全市场选股·深研因子·**短线强势**；交易含**规则交易**·策略库·影子盘·复盘·条件单·实盘；返回键层级同步。③ **选股模型**：过热改为**只软扣分不硬拦**（0–3 分 + 风险标签 + 风险等级/半仓提示；`action_score=final_score−penalty` 排序）；新增独立高风险模型 **短线强势 Top20 / 涨停·首板观察**（含梅雁吉祥 2 板这类涨停观察；首板 13 日负样本 vs 116 池 2 年正样本**两组同时披露**）。④ **规则交易**：选股→规则策略→**同花顺 AI 口令（必含股票名称+买入+卖出+风控）**+精确规则+回测+券商设置清单+“我的规则计划”状态跟踪（schema 11 `rule_trade_plans`，每用户独立，普通成员可用）；同花顺/券商无官方自动交易 API，**不代下单**。⑤ **研究候选**：策略库 13 条，新增 `v38_flow_mom_strong`（120 日 +14.50%/回撤 -21.45%/221 笔/胜率 46.2%）与 `v38_flow_mom_cool`（+3.88%/-15.20%/142 笔/37.3%），**仅研究候选·高风险·小仓，不保证收益**；首板/连板不写入自动买入。
 
-> 当前行情：**2026-12-25 周五收盘快照**（抓取 2026-12-26 18:16:31，周六休市）。演示快照使用本机保存的示例参数：**本金¥10,000 / 单票50% / 最多4只 / 单笔风险5% / 盈亏比2.5 / 最低分75**。
-> 示例数据库状态：真实券商账户0（QMT/真实人工账本未连接）；旧版模拟撮合已下线；V3.2/V3.3有**2个虚拟影子模拟盘**（各¥100,000、仅模拟资金、不连接券商/同花顺）、`strategy_reports=11`、`sim_pending_orders=6`、`sim_signals=6`、`sim_equity=2`、`review_snapshots=2`；`conditional_rules=6`全部`draft`，`audit_logs=1`，`ai_conversations=1/ai_messages=5`，审计链`ok=true`；V3.7 已迁移到 **SQLite schema v10**（V3.6 的 `users`/`user_sessions`/`user_settings`/`admin_events` + `ai_conversations.pinned/user_id`，V3.7 新增 `users.super_admin`；`system_settings` 增加 `max_users`/`max_sessions_per_user`，缺省 20/3）。本地示例库当前 `users=0`（首次打开由你初始化超级管理员并认领原对话/参数；公网库已有用户数据，升级后原最早管理员自动成为超级管理员，原数据保留）。
+![量策 QuantDesk V3.8 · 手机短线强势：涨停·首板观察（双样本披露）](screenshots/v3/96-mobile-short-limitup-390.png)
+![量策 QuantDesk V3.8 · 手机规则交易：同花顺口令含股票名+买入+卖出](screenshots/v3/98-mobile-rules-result-390.png)
+
+> 当前行情：**2026-12-28 周一午间快照**（午间 12:09 首次复盘；12:36 预刷新写入 V3.8 快照，13:00 后需重新刷新）。演示快照使用本机保存的示例参数：**本金¥10,000 / 单票50% / 最多4只 / 单笔风险5% / 盈亏比2.5 / 最低分75**。12:36 快照稳健候选：雷赛智能 84.8（执行分 83.8）、达梦数据 83.4、蔚蓝锂芯 81.8、禾川科技 81.8（亏损/PE 为负，不执行）……；默认 1 万本金下计划买入蔚蓝锂芯 200 股 + 申达股份 300 股（雷赛/达梦因 100 股一手超出单票仓位上限而 qualified_no_lot）。
+> 示例数据库状态：真实券商账户0（QMT/真实人工账本未连接）；旧版模拟撮合已下线；V3.2/V3.3有**2个虚拟影子模拟盘**（各¥100,000、仅模拟资金、不连接券商/同花顺）、`strategy_reports=13`（9 同花顺示例 + 2 验证候选 + 2 短线研究候选）、`fund_flow_daily=19800`（165 只/含 116 只×120 日研究资金流）、`sim_pending_orders=6`、`sim_signals=6`、`sim_equity=2`、`review_snapshots=2`；`conditional_rules=6`全部`draft`，`audit_logs=1`，`ai_conversations=1/ai_messages=5`，审计链`ok=true`；V3.8 已迁移到 **SQLite schema v11**（V3.6 的 `users`/`user_sessions`/`user_settings`/`admin_events`、V3.7 的 `users.super_admin`/上限设置，V3.8 新增 `rule_trade_plans`）。本地示例库当前 `users=0`（首次打开由你初始化超级管理员并认领原对话/参数；公网库保留原 7 个账号/对话/参数，当前主用管理员为超级管理员）。
 
 ---
 
-## V3.7 本轮交付（2026-12-27晚）：我的 · K线一年可缩放 · 超级管理员与登录上限 · 返回键 · 管理后台无缝切换
+## V3.8 本轮交付（2026-12-28 午间）：刷新修复与提速 · 五项导航 · 短线强势/涨停观察 · 规则交易 · 过热软扣分 · 研究候选
+
+> 针对用户本轮 5 项反馈：手机刷新 `NoneType.__format__` 失败且约 20s 太慢；底部 7 项太多；昨日第 1 顶点软件今日 -5.18%、第 3 盐田港 +2.68%、梅雁吉祥再涨停；条件单只限价格、未与规则策略一体化（同花顺 AI 口令缺股票名称/买入/卖出）；希望结合多源/历史数据探索更高胜率与收益的短线打法。完整盘中复盘与数据表见 [DAILY_REVIEW_2026-12-28.md](docs/DAILY_REVIEW_2026-12-28.md)，研究见 [STRATEGY_RESEARCH.md](docs/STRATEGY_RESEARCH.md) §9 与 [docs/V38_QUANT_RESEARCH.md](docs/V38_QUANT_RESEARCH.md)。
+
+### 1. 刷新失败根因 + 提速
+- **根因**：`quantdesk/service.py::_strategy_reasons` 对盘中缺失字段（大单平均成本、主力成本等为 `None`）仍用 `:.2f` 格式化，`TypeError: unsupported format string passed to NoneType.__format__` 中断整次刷新（复现 `build/v38_refresh_repro.txt`）。修复：新增 `_fmt_num` 安全格式化，覆盖涨跌幅/成交额/量比/换手/主力成本/大单成本与浮盈/分钟热力等；缺失转“—”，不再抛异常；修复后 60/60 深研、60/60 分钟热力、刷新成功。
+- **提速**：A股快照 16 路 + 基金宇宙并行（基金磁盘缓存 10 分钟复用）；K线 24 路 + 30 分钟缓存；分钟 32 路并发 + 最多等 8s + 后台补全；深研拆阶段（报价→分钟→**仅缓存组装**→慢缓存**组装后**后台预热，避免 GIL 争用把组装拖到 28.8s）；指数/情绪/基金深研并行；8 秒冷却。**实测：热刷新 13.5s（原 17.5–20.8s）、重启后冷分钟 17.6s、8 秒内重复点击 0.47s**；部署时已预刷新生产快照。
+
+### 2. 五项导航
+- 底部/侧栏：**决策 / 选股 / AI策略 / 交易 / 我的**（AI 居中，移动端不换行、安全区不变）。
+- 选股：全市场选股（默认）/ 深研因子 / **短线强势**；交易：**规则交易（默认）** / 策略库 / 影子盘 / 复盘 / 条件单·实盘；原指南仍可在规则交易页与使用说明查看。
+- 个股抽屉新增“制定交易规则”按钮（顶部 + 移动底部粘性条）；返回键层级更新（弹窗→K线全屏→抽屉→搜索→子标签→子层→一级模块 exit）；管理后台不变。
+
+### 3. 选股模型：过热只软扣分 + 短线强势/涨停观察
+- **过热只软扣分，不硬拦截**：`advanced` 新增 `overheat_penalty`(0–3)、`action_score=final_score−penalty`、`risk_flags`、`risk_level`(normal/watch/high)、`position_multiplier`(1.0/0.5)、`entry_note`；`final_rank`/`action_plan`/`min_score` 按执行分。标签=[5日涨幅≥15%、RSI≥70、获利盘≥85%、现价高于主力成本≥10%、今日涨幅≥7%]，`penalty=min(3, 标签数+(5日≥20%?1:0))`；3+ 标签或极端读数 → high+建议半仓。`execution_ok` 不再因过热为 False。**不保证避跌**：顶点软件按新公式扣 2.0（85.6→83.6），盐田港扣 2.0（84.3→82.3）；研究显示过热≠会跌，真正负期望的是次日高开>7% 追进（-2.00% vs 对照 +0.27%）。
+- **短线强势 Top20**：非涨停、非 ST/新股，成交额≥1.5亿、价格≥2元、流通市值≥20亿；综合当日+5日主力净流入率、涨幅、量比/换手、RSI/均线；输出 short_score/tags/risk_flags/metrics；明显过热/极端者剔除或降权。
+- **涨停·首板观察**：今日涨停池 41 只（首板 37/2 板 3/3 板 1；天融信 3 板；梅雁吉祥 2 板）；展示连板标签、封板资金、炸板、换手、行业、风险标签；首板优先；**仅观察/复盘，不是自动买入推荐**。首板研究同时展示 13 日小票样本（首板 538 次、胜率 43.3%、均值 -0.69%、大面 18.8%、再涨停率 12.6%、按日聚类 -0.25% 不显著）与 116 池 2 年样本（823 次、+0.71%、54.3%；幸存者偏差+强势区间，方向相反）。
+
+### 4. 规则交易：条件单与规则策略一体化
+- 新增 `quantdesk/trade_rules.py` 与 `POST /api/trade/rule-plan`、`/api/trade/plans` CRUD（schema 11 `rule_trade_plans`，每用户独立；登录即可用，普通成员亦可用；不代下单、不登录同花顺/券商）。
+- 生成内容：**同花顺口令**（`股票名（代码）：…时买入，…时卖出；风控：…`，解决同花顺 AI 编辑助手因缺股票名称/买入/卖出描述而生成失败；附简化版）、精确规则（含 `max_hold_days`/`max_entry_gap_pct`/`entry_filter`）、止损价/移动止盈、回测摘要（含资金流策略 7–9 月校准段/10–12 月验证段说明）、券商/同花顺设置清单、风险提示。
+- 前端：选股/短线卡片/抽屉→交易→规则交易预选股票与策略→生成→复制口令→保存到“我的交易计划”→状态（待设置/已在券商或同花顺设置/已触发或已成交/已取消/已过期）/备注/删除。
+- 边界：同花顺/券商无面向个人的官方自动交易 API；规则交易只生成规则与口令、到价风控价位与设置清单；价格条件单保留为“到价风控单”。QMT 真实账户流程不变。
+
+### 5. 策略库 13 条 + 2 个研究候选（高风险，仅小仓）
+- 新增 `v38_flow_mom_strong`（研究候选 · 短线资金强势·2日）与 `v38_flow_mom_cool`（研究候选 · 短线资金动量+过热过滤·2日）：`group=short_term`、`flow_required=True`、`max_hold_days=2`、`max_entry_gap_pct=5.0`、`stop_loss_pct=0.05`、`backtest_window=["2026-07-03","2026-12-25"]`；资金流仅 120 日、全部位于验证区间、无独立长期训练期，**不标 validated、不保证收益**。
+- 引擎支持 `max_hold_days`（到期次日开盘卖）、`max_entry_gap_pct`（高开超限跳过）、`score`/`rank` 同日排序、`sell=None`；`indicators` 新增 `main_net_rate/main_net_5d/main_net_5d_rate/cost_dev_pct/limit_up_today`。
+- 回测（116 池、含费用/印花税/滑点、T+1 开盘、涨停不可买、高开>5% 不追）：strong 全期 **+14.50%**/回撤 **-21.45%**/221 笔/胜率 46.2%/均笔 +0.52%，7–9 月 +2.00%、10–12 月 +12.60%；cool **+3.88%**/-15.20%/142 笔/37.3%/+0.16%，7–9 月 -4.62%、10–12 月 +9.90%；同窗口基准 -7.02%。**没有稳健正期望的短线策略**；B1 突破 OOS 为负、C2 首板显著跑输基准且与 13 日证据矛盾、连板无正期望 → 不写入自动买入；成本是短线最大侵蚀（A2 零成本 +11.70%→净 +3.88%）。
+- 数据：`scripts/import_flow_cache.py` 将 `build/v38_flow_cache.json`（116 只×120 日新浪四档资金流，万元）幂等导入 `fund_flow_daily`；生产回测引擎复现研究数字。研究脚本/报告在 `build/`（`v38_quant_research.md` 610 行）。
+
+### 6. 测试、构建与部署（2026-12-28 午间）
+- **pytest 128 passed**（109 原有 + 19 新增 V3.8：schema 11/迁移、None 安全、软过热与刷新、short_term、规则计划/CRUD/权限/隔离、引擎 max_hold/gap/rank、策略详情回填、情绪缓存）；前端冒烟 **61/61** + 移动端 390/360 E2E/返回键/K线回归（详见 `build/v38-*.txt`）。
+- **截图**：`screenshots/v3/96–111`（手机：短线强势·涨停观察、资金强势 Top20、首板双样本、规则交易生成/简化口令/回测/清单/我的计划、抽屉制定规则、策略库/研究候选详情、我的；桌面 1440：决策、短线强势、首板双样本、策略库/详情、规则交易、影子盘/账户弹窗）。截图使用本地示例库（林知远/周明/陈研），未包含真实公网地址/口令。
+- **版本**：EXE/前端 **3.8.0**、APK **3.8.0(versionCode39)**、SQLite **schema 11**、Service Worker `quantdesk-shell-v3.8.0`（含 v9/v10.css）。`dist/QuantDesk.exe`（约 82.7MB）、`dist/QuantDesk-Mobile-Android.apk`（约 4.2MB，debug 签名与旧版一致）。
+- **生产部署（2026-12-28 12:46–12:47 实测）**：Public 库自动迁移 schema 10→11，保留 7 个账号/9 个会话/对话/设置（当前主用管理员为超级管理员）；导入 116 只研究资金流（`fund_flow_daily=26280`）、补 2 条策略报告（报告总数 13）；保留原 cloudflared 隧道与公网地址（仅重启后端、未重启隧道），口令不变。公网 `/api/health`=3.8.0、schema 11、market_loaded、缓存 12:46:16 预刷新；根页面 200 且为 V3.8；无口令/未登录均 401；`/assets/v10.css` 200。因生产管理员口令仅用户掌握，生产未跑登录后的完整 `verify.py`；dev 8791 **verify 31/31 PASS**（`build/v38-verify-dev.txt`），生产核对日志 `build/v38-prod-verify.txt`。详见 [DAILY_REVIEW_2026-12-28.md](docs/DAILY_REVIEW_2026-12-28.md) §6.1。
+
+---
+
+## V3.7 交付（2026-12-27晚）：我的 · K线一年可缩放 · 超级管理员与登录上限 · 返回键 · 管理后台无缝切换
 
 > 这 6 项来自你的手机截图反馈：①管理后台↔客户端反复连接 ②超级管理员（不可删除）+ 账户登录数量限制 ③K线不能缩放、不清晰、只能看到2026年7月 ④手机返回键直接回桌面 ⑤×与股价重叠 ⑥“设置”改“我的”并加必要功能。完整账号/权限/上限见 [ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)，手机细节见 [MOBILE_APP.md](docs/MOBILE_APP.md)。
 
