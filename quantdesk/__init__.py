@@ -1,3 +1,3 @@
 """量策 QuantDesk — full-market A-share multi-factor short-swing terminal."""
 
-__version__ = "3.9.2"
+__version__ = "3.9.3"

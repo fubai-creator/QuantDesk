@@ -1,9 +1,11 @@
-# 量策 QuantDesk V3.9.2 · 应用内自动更新 · 两步验证 TOTP · “我的”统一主视图 · 固定域名自动连接 · 秒开/自动刷新 · 设备级登录去重
+# 量策 QuantDesk V3.9.3 · 导航平滑切换 · AI策略导航中性化 · 策略库检索 · UI 优化 · 应用内自动更新 · 两步验证 TOTP
 > **QuantDesk (量策)** is a local-first A-share & on-exchange fund research terminal: multi-factor screening, deep order-flow/cost analytics, a streaming AI strategy hub with persistent multi-conversation memory, broker-native conditional-order worklists, QMT gateway, strategy backtest lab, virtual shadow portfolios, daily review, and a Capacitor Android app. Built with FastAPI + SQLite + vanilla JS; tested with pytest + Playwright.
 >
 > **GitHub 仓库：[fubai-creator/QuantDesk](https://github.com/fubai-creator/QuantDesk)**　｜　**运行地址：[http://127.0.0.1:8765](http://127.0.0.1:8765)**　｜　Python 3.13 / FastAPI / SQLite WAL / 原生前端 / Capacitor Android / PyInstaller
 > **V3.7 新增（2026-12-27晚，针对本轮 6 项反馈）：** ① **管理后台↔客户端无缝切换**：浏览器端打开同源 `/admin`（不再拼 API 地址导致跨 origin 丢会话），进入后台/返回客户端均免重连免重登；跨标签同步登录/退出/服务器变更。② **超级管理员 + 登录数量限制**：首个账号自动为超级管理员（`is_super=true`），**不可被删除/停用/降级**；普通管理员只能管理普通成员；新增 `max_users`（默认20）与 `max_sessions_per_user`（默认3，第 N+1 台设备登录返回409），管理端“系统设置”可调。③ **K线近一年 + 可缩放**：日K由160根扩到 **300个交易日（约1年以上）**（实测 2025-09-29→2026-12-25），默认近一年，支持 3月/6月/1年/全部、双指捏合/拖动平移/滚轮/按钮缩放、全屏放大、十字光标与高清重绘。④ **Android 返回键逐级返回**：点击弹窗→关闭、抽屉→收起、策略/账户子页→上一级；一级导航模块或登录页按返回才回桌面（原生 `OnBackPressedDispatcher` 已编译进 APK）。⑤ **抽屉排版**：× 移入头部独立列，≥44px 点击区，320–430px/1440px 均不压股价。⑥ **“设置”改“我的”**：个人中心含资料/角色徽章/服务器/设备数、账号与安全/退出、设置（服务器/策略/AI模型/刷新/管理后台）、关于；普通成员隐藏管理员项。
 > **V3.6 新增（2026-12-27晚，账号体系/多用户/管理端）：** ① **SQLite 账号体系（schema v9）**：注册/登录/退出、PBKDF2-SHA256 密码（24万次迭代+随机盐）、30天会话（DB只存token哈希）、登录限流、改密/我的设备/管理员重置密码、本地管理员恢复脚本；首个账号自动为管理员并**认领 V3.5 旧 AI 对话与策略参数**。② **独立用户识别**：AI对话/消息与策略参数按用户隔离（跨用户404、不复制全局AI报告）；每台手机登录都是独立会话，可在账号/管理端逐设备撤销。③ **角色权限**：普通成员可用行情/选股/深研/AI/自己的参数与只读策略库/影子盘/复盘；实盘账户、条件单、审计、模型配置、刷新、回测/模拟写操作、管理端仅管理员（中间件403 + 前端锁定/隐藏）。④ **独立管理后台 `/admin`**：概览统计、用户管理（新增/编辑/重置密码/停用/删除/撤销会话）、在线会话/设备、自助注册开关、操作日志；APK内置 `/admin.html`。⑤ **公网地址/跨网连接**：免费隧道不保证永久固定地址；启动器优先保留 Cloudflare Quick Tunnel（无外网拦截页、跨网络更可靠；本机自检失败也不会丢弃已注册隧道），Cloudflare 不可用时才回退 LocalTunnel（固定子域名优先）/Serveo；重连期间保留原URL并显示新地址；永久固定需 ngrok静态域名/Cloudflare Named Tunnel/Tailscale Funnel/云主机（见[ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)）。⑥ V3.5 的手机安全区/底部7项导航/AI多对话与V3.0–V3.5策略/影子盘/复盘全部保留。
+
+> **V3.9.3 新增（2026-12-28 晚，针对“导航切换更平滑、去掉点击蓝光、AI策略不再特殊高亮/去掉小黄点、优化 UI”反馈）：** ① **导航动效**：主导航改为唯一滑动指示器（桌面纵向/手机横向滑行），切换主视图用 0.42s 方向感淡入+轻微位移；子标签内容 0.3s 淡入；`prefers-reduced-motion` 自动降级。② **去掉点击蓝光**：全局移除 tap-highlight，按钮使用金色/中性按压反馈，键盘 focus-visible 仍保留。③ **AI策略导航中性化**：非激活时与其它项同色同底，激活时才统一金色；右上角小黄点已删除。④ **策略库检索**：新增关键词+分组筛选（全部/已验证候选/短线研究/截图复刻）、结果计数、空状态与重置；检索时收起长介绍。⑤ **UI 优化**：面板/按钮/搜索框/卡片层次和过渡统一；手机顶栏更紧凑（搜索满宽、隐藏 `/` 键、模型胶囊收为“点+AI”）；宽表加滑动提示。⑥ **参考视频**：[《400亿token自制系统：完整策略池》](https://www.bilibili.com/video/BV1DzsP6bE1b/) 的“先检索、先看口径与风险”的思路已吸收，但**未导入其 758 条资料/关系图/代码**，也未采信其历史收益数字；说明见 [V393_UI_AND_RESEARCH_NOTES.md](docs/V393_UI_AND_RESEARCH_NOTES.md)。⑦ 实测：UI/动效 **44/44**、pytest **140 passed**、dev verify **31/31**、生产 **25/25**；APK **3.9.3 / versionCode 43（4.15MB）**，EXE **82.94MB**；生产已部署 3.9.3，更新接口 42→43 可用。
 
 > **V3.9.2 新增（2026-12-28 晚，针对“每次都要手动传 APK / 我的模块不一致 / 安全待办”反馈）：** ① **应用内自动更新**：3.9.2 起 Android 客户端启动自动检查服务器更新，**后台下载新版 APK → SHA-256/大小校验 → 提示一次系统安装确认**；服务端新增 `/api/app/update`、`/api/app/download` 与 `updates/latest.json`，新增 `scripts\build_apk.ps1` / `publish_apk_update.ps1` 发布流程。**标准 Android 不允许静默覆盖安装**，首次安装未知应用需授权、系统会要求用户点一次“更新”；**3.9.1 及更早 APK 没有更新器代码，需最后手动装一次 3.9.2**，之后即可自助更新。详见 [docs/APP_UPDATES.md](docs/APP_UPDATES.md)。② **“我的”统一为主视图**：不再弹出模态框，与决策/选股/AI策略/交易共用顶栏、底部导航和面板语言；新增应用更新面板与两步验证入口。③ **安全重点落地**：**TOTP 两步验证（RFC 6238）+ 8 个一次性恢复码 + 登录两步挑战 + 防重放 + 管理员重置**，schema 13；两步验证登录/失败进入管理员审计。完整模型见 [docs/SECURITY.md](docs/SECURITY.md)。④ 实测：pytest **140 passed**、TOTP UI **13/13**、更新器 UI **11/11**、生产核验 **27/27**；APK **3.9.2 / versionCode 42**、EXE **82.93MB**；生产 `/api/health`=3.9.2/schema 13、更新接口已可用。
 
@@ -17,9 +19,46 @@
 ![量策 QuantDesk V3.8 · 手机规则交易：同花顺口令含股票名+买入+卖出](screenshots/v3/98-mobile-rules-result-390.png)
 
 > 当前行情：**2026-12-28 周一收盘后快照**（17:13 刷新；盘中快照 13:52；V3.9 自动刷新会在交易时段约每 90 秒及收盘后更新）。演示参数：**本金¥10,000 / 单票50% / 最多4只 / 单笔风险5% / 盈亏比2.5 / 最低分75**。收盘前后稳健候选/计划随行情变化，以页面实时为准。
-> 示例数据库状态：真实券商账户0（QMT/真实人工账本未连接）；**2个虚拟影子模拟盘**（各¥100,000、仅虚拟资金）；`strategy_reports=14`（9 示例 + 2 验证 + 3 研究候选）、`fund_flow_daily=19800`（165 只/含 116 只×120 日研究资金流）、`sim_pending_orders=6`、`sim_signals=6`、`sim_equity=2`、`review_snapshots=2`；`conditional_rules=6`全部`draft`，`audit_logs=1`，`ai_conversations=1/ai_messages=5`，审计链`ok=true`；**V3.9 已迁移到 SQLite schema v12**（`user_sessions.device_id`；V3.8 的 `rule_trade_plans`、V3.7 `users.super_admin`/上限设置、V3.6 accounts 全部保留）。本地示例库 `users=0`（首次打开由你初始化超级管理员）；公网库保留原 7 个账号/会话/对话/参数（`allow_registration=0`、`max_sessions_per_user=5`、访问口令层临时关闭）。
+> 示例数据库状态：真实券商账户0（QMT/真实人工账本未连接）；**2个虚拟影子模拟盘**（各¥100,000、仅虚拟资金）；`strategy_reports=14`（9 示例 + 2 验证 + 3 研究候选）、`fund_flow_daily=19800`（165 只/含 116 只×120 日研究资金流）、`sim_pending_orders=6`、`sim_signals=6`、`sim_equity=2`、`review_snapshots=2`；`conditional_rules=6`全部`draft`，`audit_logs=1`，`ai_conversations=1/ai_messages=5`，审计链`ok=true`；**V3.9.3 当前为 SQLite schema v13**（V3.9.2 新增 TOTP/挑战表；V3.9 `user_sessions.device_id`；V3.8 的 `rule_trade_plans`、V3.7 `users.super_admin`/上限设置、V3.6 accounts 全部保留）。本地示例库 `users=0`（首次打开由你初始化超级管理员）；公网库当前 5 个账号/会话/对话/参数（用户此前自行调整；`allow_registration=0`、`max_sessions_per_user=5`、访问口令层临时关闭）。
 
 ---
+
+## V3.9.3 交付（2026-12-28 晚）：导航平滑切换 · AI策略导航中性化 · 策略库检索 · UI 优化
+
+> 针对本轮反馈：① 参考视频的策略池思路，看看有什么可借鉴；② 导航条之间切换要带平滑动画，不要点一下闪一下蓝光；③ AI策略导航不用特殊高亮、去掉右上角小黄点；④ 整体 UI 优化，切换加点平滑动画。
+> 视频拆解、落地边界与动效参数见 [V393_UI_AND_RESEARCH_NOTES.md](docs/V393_UI_AND_RESEARCH_NOTES.md)。
+
+![V3.9.3 手机决策页：AI策略与其它导航项同色同底，无小黄点；底部为滑动指示器](screenshots/v3/119-mobile-v393-decision.png)
+![V3.9.3 策略库检索：输入 MACD 立即收起长介绍并显示 3 条匹配研究](screenshots/v3/120-mobile-v393-research-search.png)
+![V3.9.3 策略库顶部研究检索栏：关键词 + 全部/已验证候选/短线研究/截图复刻分组](screenshots/v3/121-mobile-v393-research.png)
+![V3.9.3 桌面策略库检索：先看口径与风险，再看回测数字](screenshots/v3/123-desktop-v393-research-search.png)
+
+### 1. 导航与页面切换：平滑、无蓝光、AI策略不再特殊
+
+- **一个滑动指示器**：删除各项硬切的 active 背景，改为 `.nav-glider` 按当前按钮真实位置滑行（桌面纵向、手机横向，0.44s `cubic-bezier(.22,1,.36,1)`）；窗口/横竖屏变化用 `ResizeObserver` 即时对齐。没有 JS 时旧样式仍可回退。
+- **AI策略导航中性化**：`v7.css` 中的金色文字、`::after` 小黄点与专属 active 背景已删除；`v12.css` 再覆盖一层防旧缓存回退。现在非激活时与选股/交易同色，激活时才统一金色。点击底部“AI策略”时，AI 线程重建延后两帧，让转场先启动。
+- **去掉蓝色点击闪**：全局 `-webkit-tap-highlight-color: transparent`；`:focus:not(:focus-visible)` 不显示焦点框，键盘 `:focus-visible` 仍保留金色轮廓；按钮/导航项改为轻微缩放按压反馈。
+- **切换动画**：主模块 0.42s 方向感淡入+上移（桌面 14px/手机 9px 水平位移，前进/后退方向不同）；标题/副标题 0.32s 上移淡入；选股/交易子标签内容 0.3s 淡入上移；`prefers-reduced-motion` 全部关闭。动画不使用 fill-mode，结束后不残留 transform，固定定位抽屉/弹窗不受影响。
+
+### 2. UI 优化（桌面 + 手机）
+
+- **顶栏**：搜索框聚焦改为金色描边；移动端搜索满宽、隐藏无意义的 `/` 键、副标题单行省略；≤520px 模型胶囊收为“状态点 + AI”，减少截断；320/360/390/430px 实测无横向溢出。
+- **视觉一致性**：面板改为更柔和的渐变与 14–16px 圆角；按钮/输入框/图标按钮/策略卡/我的卡片统一圆角与 hover/active 过渡；选股宽表增加“左右滑动表格，查看完整指标 →”提示。
+- **不改业务语义**：仅动呈现层，未改接口、权限、回测计算或数据库迁移（仍 schema 13）。
+
+### 3. 从视频里借鉴了什么（以及没做什么）
+
+- 视频：作者把 **758 条策略资料**整理成可按名称/作者/分类/方法搜索的策略图谱，覆盖 16 个方向；508 条有回测指标、438 条有年化；作者强调资料**未统一清洗、非逐条重测、非实盘**，数字越亮眼越要核对原始条件/回撤区间/成本假设，并点名配对套利、期货跨合约、tick 盘口/日内等方向。
+- **借鉴并落地**：① 在原生“策略库”新增**研究检索栏**（名称/来源/买卖条件/假设搜索 + 4 组筛选 + 计数 + 空状态 + 清空/重置/Esc），检索时收起长介绍，让结果直接出现在检索栏下方；② 把“先看逻辑、样本区间与成本口径，再看回测数字”固定在检索栏；保留训练/样本外、成本与数据限制警示；③ 顺手修复广泛样本基准显示 `—` 的问题（全期基准 +104.6%）。
+- **没有做**：未导入视频的 758 条资料/源码/关系图，未做收益榜单或新的交易建议；关系图要等真实、可核验的方法关系与来源/许可数据到位后再考虑。视频里的历史收益数字未被采信或引用为业绩。
+
+### 4. 验证 / 产物 / 部署
+
+- **测试**：`pytest` **140 passed**（更新接口测试更新为 3.9.3/43）；dev `verify.py` **31/31**；新增 UI/动效浏览器测试 **44/44**（glider 中间态/逐项对齐、AI 中性、点击透明、view/pane 动画、320–430px 顶栏、策略检索/分组/空状态/详情图、reduced-motion、无 JS 错误）；生产核验 **25/25**。
+- **产物**：APK **3.9.3 / versionCode 43 / 4.15MB / SHA-256 `7df10e0d723206fef7b5d61977836d64987bc5d961ca3f4bcc1a176128133b0e`**（同 debug 签名，可覆盖 3.9.2）；EXE **82.94MB**；SW `quantdesk-shell-v3.9.3`；`app.js?v=3.9.3`、`v12.css?v=3.9.3`、`v7.css?v=3.9.3`、`admin.js?v=3.9.3` 版本化，避免 Cloudflare 旧缓存。
+- **部署（23:19–23:21）**：`update_backend.ps1 -NoToken` 保留命名隧道/固定域名/自启；生产 `/api/health`=**3.9.3/schema 13**，更新接口 3.9.2(42)→3.9.3(43) 可用、3.9.3 为当前；公网 APK 下载 4,346,815 字节、SHA-256 与本地一致；生产 EXE 与构建一致；当前 5 个账号/14 报告/29294 资金流保留，诊断会话清理，无临时账号。
+- **真实自动更新**：3.9.2 手机下次启动应能自动发现/下载/提示安装 3.9.3；3.9.1 及更早仍需手动安装一次（现在可直接装 3.9.3）。首次系统安装确认/未知来源授权仍需真机验证，详见 [APP_UPDATES.md](docs/APP_UPDATES.md)。
+- **截图**：`118-desktop-v393-decision.png`、`119-mobile-v393-decision.png`、`120-mobile-v393-research-search.png`、`121-mobile-v393-research.png`、`122-mobile-v393-profile.png`、`123-desktop-v393-research-search.png`。
 
 ## V3.9.2 交付（2026-12-28 晚）：应用内自动更新 · “我的”统一主视图 · 两步验证 TOTP
 
@@ -76,7 +115,7 @@
 
 ## V3.9.1 交付（2026-12-28 晚）：内置固定域名自动连接 · 去掉启动服务器弹窗 · 会话滑动续期 · 登录加固
 
-> 历史版本记录（V3.9.1）；当前最新版本为 V3.9.2。
+> 历史版本记录（V3.9.1）；当前最新版本为 V3.9.3。
 
 > 针对最新反馈：① 地址已经固定，每次打开不应再弹出“服务器连接 / 访问口令”窗口，应该自动填好并直接连接；② 访问口令只是安全手段之一，目前暂时关闭，正式发布如何在不要求每次输入口令的前提下保证安全——有办法直接执行。
 > 完整安全模型、诚实边界与后续路线见 [docs/SECURITY.md](docs/SECURITY.md)。

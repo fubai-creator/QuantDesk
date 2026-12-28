@@ -42,6 +42,9 @@
     labLoaded: false,
     labBusy: false,
     labDetailBusy: false,
+    labFilter: "all",
+    labQuery: "",
+    labFilterTimer: null,
     simSelectedId: null,
     simState: null,
     simBusy: false,
@@ -119,8 +122,8 @@
   // public HTTPS endpoint and only needs an explicit URL for a private/LAN deployment.
   const DEFAULT_REMOTE_BASE = "https://quantai.dpdns.org";
   const LEGACY_QUICK_TUNNEL_RE = /\.trycloudflare\.com$/i;
-  const APP_VERSION = "3.9.2";
-  const APP_VERSION_CODE = 42;
+  const APP_VERSION = "3.9.3";
+  const APP_VERSION_CODE = 43;
   let API_BASE = "";
   let ACCESS_TOKEN = "";
   // V3.6 two-layer auth: optional server access token (X-QuantDesk-Token) + per-user session (Authorization: Bearer).
@@ -1698,6 +1701,59 @@
   }
 
   // ------------------------- rendering root (V3.8: 5 modules) -------------------------
+  // V3.9.3 navigation polish: one gliding active indicator + gentle view transitions. The nav
+  // buttons themselves only change colour; no per-item highlight or tap flash.
+  const NAV_ORDER = ["terminal", "select", "ai", "trade", "profile"];
+  let NAV_GLIDER_READY = false;
+  function positionNavGlider(instant = false) {
+    const nav = document.querySelector(".side-nav"), glider = nav?.querySelector(".nav-glider");
+    if (!nav || !glider) return;
+    const active = nav.querySelector(".nav-item.active");
+    if (!active) { glider.style.opacity = "0"; return; }
+    const navRect = nav.getBoundingClientRect(), itemRect = active.getBoundingClientRect();
+    if (itemRect.width < 1 || itemRect.height < 1) { glider.style.opacity = "0"; return; }
+    if (instant) nav.classList.add("nav-glider-instant");
+    glider.style.width = `${itemRect.width}px`;
+    glider.style.height = `${itemRect.height}px`;
+    const x = itemRect.left - navRect.left - nav.clientLeft;
+    const y = itemRect.top - navRect.top - nav.clientTop;
+    glider.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`;
+    nav.classList.add("has-glider");
+    glider.style.opacity = "1";
+    if (instant) {
+      void glider.offsetWidth;
+      requestAnimationFrame(() => nav.classList.remove("nav-glider-instant"));
+    }
+  }
+  function initNavGlider() {
+    if (NAV_GLIDER_READY) return;
+    const nav = document.querySelector(".side-nav");
+    if (!nav?.querySelector(".nav-glider")) return;
+    NAV_GLIDER_READY = true;
+    nav.classList.add("nav-glider-instant");
+    positionNavGlider(true);
+    let raf = 0;
+    const reposition = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => positionNavGlider(true));
+    };
+    if (window.ResizeObserver) { try { new ResizeObserver(reposition).observe(nav); } catch (_) { /* ignore */ } }
+    window.addEventListener("resize", reposition, { passive: true });
+    window.addEventListener("orientationchange", reposition, { passive: true });
+    window.setTimeout(() => positionNavGlider(true), 240);
+    if (document.fonts?.ready) document.fonts.ready.then(() => positionNavGlider(true)).catch(() => {});
+  }
+  function animatePageHeading() {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const title = $("pageTitle"), sub = $("pageSubtitle");
+    for (const [el, delay] of [[title, 0], [sub, 28]]) {
+      if (!el || typeof el.animate !== "function") continue;
+      el.animate(
+        [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
+        { duration: 320, delay, easing: "cubic-bezier(.22,1,.36,1)", fill: "backwards" }
+      );
+    }
+  }
   function isPaperView() { return S.view === "trade" && S.tradeTab === "paper"; }
   function renderAll() {
     renderTicker();
@@ -1719,7 +1775,11 @@
   }
   function renderTabsActive() {
     const view = VIEW_META[S.view] ? S.view : "terminal";
-    $$(".nav-item[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+    $$(".nav-item[data-view]").forEach((b) => {
+      const on = b.dataset.view === view;
+      b.classList.toggle("active", on);
+      if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
     for (const v of ["terminal", "select", "ai", "trade", "profile"]) {
       const el = $(`view-${v}`); if (el) el.classList.toggle("active", v === view);
     }
@@ -1738,6 +1798,7 @@
     const meta = VIEW_META[view];
     $("pageTitle").textContent = meta[0];
     $("pageSubtitle").textContent = meta[1];
+    requestAnimationFrame(() => positionNavGlider(false));
   }
   function setSelectTab(tab) {
     if (!["market", "factors", "short"].includes(tab)) return;
@@ -1774,6 +1835,7 @@
     window.scrollTo({ top: 0, behavior: "instant" });
   }
   function switchView(view) {
+    const previousView = VIEW_META[S.view] ? S.view : null;
     let module = view, selectTab = null, tradeTab = null;
     if (VIEW_ALIASES[view]) {
       module = VIEW_ALIASES[view][0];
@@ -1782,6 +1844,11 @@
     if (!VIEW_META[module]) return;
     if (module === "select") S.selectTab = selectTab || "market";
     if (module === "trade") { S.tradeTab = tradeTab || "rules"; if (S.tradeTab === "paper") S.paperListOnly = false; if (S.tradeTab === "sim") S.simListOnly = false; }
+    if (previousView && previousView !== module) {
+      const prevIdx = NAV_ORDER.indexOf(previousView), nextIdx = NAV_ORDER.indexOf(module);
+      const main = document.querySelector(".main-area");
+      if (main) main.dataset.navDirection = nextIdx >= prevIdx ? "forward" : "backward";
+    }
     S.view = module;
     renderTabsActive();
     if (module === "select") {
@@ -1789,12 +1856,21 @@
       else if (S.selectTab === "factors") renderFactorView();
       else renderShortTerm();
     } else if (module === "ai") {
-      renderAI(); loadConversations().then(() => renderAI()).catch(() => {});
+      // V3.9.3: let the tab transition start on the next paint before rebuilding the (potentially
+      // long) AI thread/conversation DOM; the cached AI view is already painted during the switch.
+      const refreshAI = () => {
+        if (S.view !== "ai") return;
+        renderAI();
+        loadConversations().then(() => { if (S.view === "ai") renderAI(); }).catch(() => {});
+      };
+      if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) refreshAI();
+      else requestAnimationFrame(() => requestAnimationFrame(refreshAI));
     } else if (module === "trade") {
       enterTradeTab(S.tradeTab);
     } else if (module === "profile") {
       renderProfileView();
     }
+    if (previousView !== module) animatePageHeading();
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
@@ -3923,9 +3999,73 @@
     if (!list.length) return `<div class="lab-empty">暂无已平仓交易。该规则在样本期内没有产生可成交的完整交易，或全部买入被涨跌停/仓位限制拦截。</div>`;
     return `<div class="lab-trades-wrap"><table class="lab-table"><thead><tr><th>日期</th><th>股票</th><th>方向</th><th class="num">价格</th><th class="num">股数</th><th class="num">盈亏</th><th>原因</th></tr></thead><tbody>${list.map((t) => `<tr><td>${esc(t.trade_date || "")}</td><td class="name">${esc(t.name || t.code || t.symbol)}<small>${esc(t.code || "")}</small></td><td><span class="lab-verdict ${t.side === "buy" ? "fail" : "pass"}">${t.side === "buy" ? "买入" : "卖出"}</span></td><td class="num">${fmtNum(t.price, 2)}</td><td class="num">${t.shares}</td><td class="num ${t.pnl == null ? "" : (t.pnl > 0 ? "up" : t.pnl < 0 ? "down" : "")}">${t.pnl == null ? "—" : `${t.pnl > 0 ? "+" : ""}${fmtNum(t.pnl, 0)}<small>${labSigned(t.pnl_pct)}</small>`}</td><td>${esc(t.reason || "")}</td></tr>`).join("")}</tbody></table></div>`;
   }
+  // V3.9.3: searchable / filterable research index, inspired by the video's strategy-pool workflow
+  // (find by name/source/method, then inspect assumptions and risk). It filters our existing reports;
+  // it does not import the video's 758-entry dataset or present a return leaderboard.
+  const LAB_GROUP_LABEL = { improved: "已验证候选", short: "短线研究", examples: "截图复刻" };
+  function labStrategyGroup(s) {
+    if (s.group === "improved") return "improved";
+    if (s.group === "short_term" || s.group === "short") return "short";
+    return "examples";
+  }
+  function labFilteredStrategies(items = S.labData?.strategies || []) {
+    const tokens = String(S.labQuery || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return items.filter((s) => {
+      if (S.labFilter !== "all" && labStrategyGroup(s) !== S.labFilter) return false;
+      if (!tokens.length) return true;
+      const hay = [s.id, s.name, s.source, s.ths_buy, s.buy_cn, s.ths_sell, s.sell_cn, s.thesis, s.definition, s.window_note].filter(Boolean).join(" ").toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
+  }
+  function syncLabFilterControls(items = S.labData?.strategies || []) {
+    const counts = { all: items.length, improved: 0, short: 0, examples: 0 };
+    items.forEach((s) => { const key = labStrategyGroup(s); if (key in counts) counts[key] += 1; });
+    $$(".lab-filter-chip[data-lab-filter]").forEach((btn) => {
+      const key = btn.dataset.labFilter, on = key === S.labFilter;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      const em = btn.querySelector("em"); if (em) em.textContent = String(counts[key] ?? 0);
+    });
+    const input = $("labFilterInput");
+    if (input && document.activeElement !== input && input.value !== S.labQuery) input.value = S.labQuery;
+    const clear = $("labFilterClear"); if (clear) clear.hidden = !S.labQuery;
+    const summary = $("labFilterSummary");
+    const filtering = S.labFilter !== "all" || Boolean(S.labQuery.trim());
+    const labWrap = $("view-lab"); if (labWrap) labWrap.classList.toggle("lab-filtering", filtering);
+    if (summary) {
+      const matched = labFilteredStrategies(items).length;
+      const parts = [`显示 <strong class="lab-research-count">${matched}</strong> / ${items.length} 份研究`];
+      if (S.labQuery.trim()) parts.push(`关键词「${esc(S.labQuery.trim())}」`);
+      if (S.labFilter !== "all") parts.push(`分组「${LAB_GROUP_LABEL[S.labFilter] || esc(S.labFilter)}」`);
+      summary.innerHTML = parts.join(" · ");
+    }
+  }
+  function applyLabFilterChange() {
+    if (!S.labData) return;
+    const filtered = labFilteredStrategies();
+    if (!S.labSelectedId || !filtered.some((s) => s.id === S.labSelectedId)) {
+      S.labSelectedId = filtered[0]?.id || null;
+      S.labDetail = null;
+      if (S.labSelectedId) loadStrategyDetail(S.labSelectedId);
+    }
+    renderLab();
+  }
+  function setLabFilter(filter) {
+    if (!["all", "improved", "short", "examples"].includes(filter) || filter === S.labFilter) return;
+    S.labFilter = filter;
+    applyLabFilterChange();
+  }
   function renderLabStrategies() {
     const list = $("labStrategyList"), detail = $("labStrategyDetail"); if (!list || !detail) return;
-    const items = S.labData.strategies || [];
+    const allItems = S.labData.strategies || [];
+    syncLabFilterControls(allItems);
+    const items = labFilteredStrategies(allItems);
+    if (!items.length) {
+      list.innerHTML = `<div class="panel lab-empty-research"><strong>没有找到匹配的策略</strong><span>当前检索与分组下没有研究条目。可以减少关键词，或恢复显示全部研究。</span><button type="button" class="btn btn-outline" data-lab-reset>清除检索与筛选</button></div>`;
+      detail.hidden = true; detail.innerHTML = "";
+      const discEmpty = $("labDisclaimer"); if (discEmpty) discEmpty.textContent = S.labData.disclaimer || "";
+      return;
+    }
     const improved = items.filter((x) => x.group === "improved");
     const shorts = items.filter((x) => x.group === "short_term" || x.group === "short");
     const examples = items.filter((x) => x.group !== "improved" && x.group !== "short_term" && x.group !== "short");
@@ -3963,16 +4103,20 @@
         <td>${labVerdictHtml(s)}</td>
       </tr>`;
     }).join("");
+    const bench = allItems.find((x) => x.id === "v2_ma_trend");
     list.innerHTML = `
-      <div class="lab-section-title"><h3>已验证的改进候选 <em>${improved.length} SELECTED</em></h3><p>用当前高流动性股票池做训练期/样本外双检验；${improved.length}个候选在两个区间都跑赢等权基准。点击查看规则、净值与交易明细。</p></div>
-      <div class="lab-cards">${cards}</div>
+      ${improved.length ? `<div class="lab-section-title"><h3>已验证的改进候选 <em>${improved.length} SELECTED</em></h3><p>用当前高流动性股票池做训练期/样本外双检验；${improved.length}个候选在两个区间都跑赢等权基准。点击查看规则、净值与交易明细。</p></div>
+      <div class="lab-cards">${cards}</div>` : ""}
       ${shorts.length ? `<div class="lab-section-title"><h3>短线研究候选（仅约120日样本 · 高风险 · 仅小仓） <em>${shorts.length} RESEARCH ONLY</em></h3><p>依赖资金流历史（约最近120个交易日、部分个股缺失），无独立长期训练期；window_note 中的 train 为 7–9月校准段、oos 为 10–12月验证段（不是独立长期样本外），阈值也在全样本上参考过。仅研究候选、不保证收益、不构成买入推荐；可在“交易 → 规则交易”中选中后生成同花顺口令与风控，务必小仓+止损。</p></div><div class="lab-cards">${shortCards}</div>` : ""}
-      <div class="lab-section-title"><h3>你发来的同花顺截图 · ${examples.length} 个策略复刻 <em>${examples.length} USER EXAMPLES</em></h3><p>截图是单票近两年回测，不能直接当作广泛有效；下面把它们放到同一116只股票池、同一成本与T+1口径下复核。含资金流的策略历史覆盖不足，仅作模板/前瞻观察。短线策略单独列在上方；验证候选与短线策略在“规则交易”中可直接生成同花顺口令。</p></div>
-      <div class="lab-table-wrap"><table class="lab-table"><thead><tr><th>策略（点击查看）</th><th>同花顺买入 → 卖出</th><th class="num">全期收益</th><th class="num">最大回撤</th><th class="num">训练期</th><th class="num">样本外</th><th class="num">夏普</th><th class="num">交易</th><th>广泛样本结论</th></tr></thead><tbody>${rows}</tbody></table></div>
-      <div class="lab-section-title"><h3>同花顺回测 vs 本页广泛样本（同一策略，不同检验）</h3><p>基准=同股票池等权每日再平衡，全期 ${labSigned(S.labData.strategies.find((x) => x.id === "v2_ma_trend")?.windows?.full?.benchmark_return_pct?.toFixed?.(2) ?? 0)}、训练期 ${labSigned(items.find((x) => x.id === "v2_ma_trend")?.windows?.train?.benchmark_return_pct ?? 0)}、样本外 ${labSigned(items.find((x) => x.id === "v2_ma_trend")?.windows?.oos?.benchmark_return_pct ?? 0)}。</p></div>`;
+      ${examples.length ? `<div class="lab-section-title"><h3>你发来的同花顺截图 · ${examples.length} 个策略复刻 <em>${examples.length} USER EXAMPLES</em></h3><p>截图是单票近两年回测，不能直接当作广泛有效；下面把它们放到同一116只股票池、同一成本与T+1口径下复核。含资金流的策略历史覆盖不足，仅作模板/前瞻观察。短线策略单独列在上方；验证候选与短线策略在“规则交易”中可直接生成同花顺口令。</p></div>
+      <div class="lab-table-wrap"><table class="lab-table"><thead><tr><th>策略（点击查看）</th><th>同花顺买入 → 卖出</th><th class="num">全期收益</th><th class="num">最大回撤</th><th class="num">训练期</th><th class="num">样本外</th><th class="num">夏普</th><th class="num">交易</th><th>广泛样本结论</th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
+      <div class="lab-section-title"><h3>同花顺回测 vs 本页广泛样本（同一策略，不同检验）</h3><p>基准=同股票池等权每日再平衡，全期 ${labSigned(bench?.windows?.full?.benchmark_return_pct ?? 0)}、训练期 ${labSigned(bench?.windows?.train?.benchmark_return_pct ?? 0)}、样本外 ${labSigned(bench?.windows?.oos?.benchmark_return_pct ?? 0)}。</p></div>`;
     // detail
     const d = S.labDetail;
-    if (!d || d.id !== S.labSelectedId) {
+    const selectedVisible = items.some((s) => s.id === S.labSelectedId);
+    if (!selectedVisible) {
+      detail.hidden = true; detail.innerHTML = "";
+    } else if (!d || d.id !== S.labSelectedId) {
       detail.hidden = false; detail.innerHTML = `<div class="lab-loading">${S.labDetailBusy ? "正在加载策略回测明细…" : "选择上方任一策略查看净值曲线与交易明细。"}</div>`;
     } else {
       detail.hidden = false;
@@ -4174,6 +4318,22 @@
   }
 
   function bindEvents() {
+    const labFilterInput = $("labFilterInput");
+    if (labFilterInput) {
+      labFilterInput.addEventListener("input", () => {
+        S.labQuery = labFilterInput.value || "";
+        const clear = $("labFilterClear"); if (clear) clear.hidden = !S.labQuery;
+        clearTimeout(S.labFilterTimer);
+        S.labFilterTimer = window.setTimeout(() => { S.labFilterTimer = null; applyLabFilterChange(); }, 160);
+      });
+      labFilterInput.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || !labFilterInput.value) return;
+        event.preventDefault();
+        labFilterInput.value = ""; S.labQuery = "";
+        clearTimeout(S.labFilterTimer); S.labFilterTimer = null;
+        applyLabFilterChange();
+      });
+    }
     document.addEventListener("click", async (event) => {
       const nav = event.target.closest("[data-view]");
       if (nav) { switchView(nav.dataset.view); return; }
@@ -4252,6 +4412,21 @@
       if (execTab) { setExecMode(execTab.dataset.execMode); return; }
       const labTabBtn = event.target.closest("[data-lab-tab]");
       if (labTabBtn) { setLabTab(labTabBtn.dataset.labTab); return; }
+      const labFilterBtn = event.target.closest(".lab-filter-chip[data-lab-filter]");
+      if (labFilterBtn) { setLabFilter(labFilterBtn.dataset.labFilter); return; }
+      if (event.target.closest("#labFilterClear")) {
+        S.labQuery = ""; S.labFilterTimer && clearTimeout(S.labFilterTimer); S.labFilterTimer = null;
+        const input = $("labFilterInput"); if (input) { input.value = ""; input.focus(); }
+        applyLabFilterChange();
+        return;
+      }
+      if (event.target.closest("[data-lab-reset]")) {
+        S.labFilter = "all"; S.labQuery = "";
+        S.labFilterTimer && clearTimeout(S.labFilterTimer); S.labFilterTimer = null;
+        const input = $("labFilterInput"); if (input) input.value = "";
+        applyLabFilterChange();
+        return;
+      }
       const labStratBtn = event.target.closest("[data-lab-strategy]");
       if (labStratBtn) { selectLabStrategy(labStratBtn.dataset.labStrategy); return; }
       const simAccBtn = event.target.closest("[data-sim-account]");
@@ -4627,6 +4802,9 @@
     S.conversations = []; S.conversationId = null; S.messages = []; S.conversationLoaded = false; S.conversationsLoaded = false;
     S.aiBusy = false; S.aiStreaming = false; S.aiStreamText = ""; S.aiStreamController = null;
     S.labData = null; S.labDetail = null; S.labLoaded = false; S.labBusy = false; S.labDetailBusy = false;
+    S.labFilter = "all"; S.labQuery = "";
+    clearTimeout(S.labFilterTimer); S.labFilterTimer = null;
+    const labFilterInput = $("labFilterInput"); if (labFilterInput) labFilterInput.value = "";
     S.simSelectedId = null; S.simState = null; S.simBusy = false;
     S.reviewState = null; S.reviewBusy = false; S.reviewLoaded = false;
     S.detail = null; S.detailSymbol = null; S.searchResults = []; S.searchFocus = -1;
@@ -5961,7 +6139,7 @@
   window.__handleAndroidBack = handleAndroidBack;
 
   async function init() {
-    bindEvents(); updateClock();
+    bindEvents(); updateClock(); initNavGlider();
     window.addEventListener("resize", () => {
       if (S.view !== "trade") return;
       if (S.tradeTab === "strategies" && S.labDetail?.id === S.labSelectedId) drawLabEquityChart("labEquityCanvas", S.labDetail.full?.equity || []);

@@ -1,5 +1,19 @@
 # Changelog
 
+## V3.9.3 — 2026-12-28 晚 · 导航平滑切换 · AI策略导航中性化 · 策略库检索 · UI 优化
+
+- **导航平滑切换（无蓝光）**：新增唯一的 `.nav-glider` 滑动指示器（桌面纵向、手机横向；0.44s `cubic-bezier(.22,1,.36,1)`，`ResizeObserver` 自适应），取代逐项硬切的 active 下划线/底色；主导航项补充 `aria-current="page"`。全局移除 `-webkit-tap-highlight-color` 点击蓝光，`focus:not(:focus-visible)` 隐藏轮廓，键盘 `focus-visible` 仍为金色；按压只做轻微图标缩放，无闪烁。
+- **AI策略导航与其它项一致**：删除 `v7.css` 中 `[data-view="ai"]` 的金色文字、右上角 `::after` 小黄点与专属 active 背景，并在 `v12.css` 中保留同规则覆盖，兼容旧 CSS 被 Cloudflare 缓存的情况。现在非激活与其它项同色，激活统一金色。
+- **转场动效**：主视图 0.42s `viewSwitchIn` 方向感淡入（桌面 14px / 手机 9px 水平位移 + 9px 上移 + 0.994 缩放）；标题/副标题 0.32s WAAPI 上移淡入；选股/交易子页 0.3s `paneIn`；AI 线程重建延后两帧避免卡住转场；`prefers-reduced-motion` 全部关闭；动画不保留 transform。
+- **UI 优化**：面板/圆角/按钮/输入框/卡片层次与过渡统一；搜索框 focus 改金色描边；手机端搜索满宽并隐藏 `/` 键、副标题单行省略、≤520px 模型胶囊收为“状态点+AI”；320–430px 无横向溢出；选股宽表增加“左右滑动表格，查看完整指标”提示。
+- **策略库检索（参考公开视频的策略池工作流）**：策略库顶部新增 `#labResearchToolbar`：关键词检索策略名称/来源/买卖条件/假设/说明 + 分组筛选（全部 14 / 已验证候选 2 / 短线研究 3 / 截图复刻 9）、结果计数、空状态、× 清空、Esc 清空与“清空检索与筛选”；检索时自动收起长介绍；筛选后自动选中最接近的策略并加载详情/净值图；保留全部研究口径与风险警示。修复“同花顺回测 vs 本页广泛样本”全期基准因字符串传给 `num()` 显示 `—` 的问题（现为 +104.6%）。
+- **视频参考与边界**：参考 [《400亿token自制系统：完整策略池，今天终于开源了！》](https://www.bilibili.com/video/BV1DzsP6bE1b/)（杨子说量化，2:09）的“可搜索的策略库、先看逻辑/口径/风险再看收益”思路；**未导入其 758 条资料/关系图/源码**，未采信其中历史回测数字，也未提供新投资建议。详细拆解见 [docs/V393_UI_AND_RESEARCH_NOTES.md](docs/V393_UI_AND_RESEARCH_NOTES.md)。
+- **测试/验证**：`pytest` **140 passed**（更新接口用例改为 3.9.3/43）；dev `verify.py` **31/31**；dev UI/动效 Playwright **44/44**；生产核验 **25/25**（3.9.3/schema 13、版本化资源、42→43 更新、APK/EXE 与本地一致、原生壳登录、glider 中间态/中性 AI、策略检索、320–430px 顶栏、清理诊断会话与基线保持）。
+- **版本/产物**：`3.9.3` / schema `13`（无迁移）/ APK **3.9.3 (versionCode 43，4.15MB，SHA-256 `7df10e0d723206fef7b5d61977836d64987bc5d961ca3f4bcc1a176128133b0e`，同 debug 签名)** / EXE **82.94MB** / SW `quantdesk-shell-v3.9.3` / `app.js?v=3.9.3`、`v7.css?v=3.9.3`、`v12.css?v=3.9.3`、`admin.js?v=3.9.3` 版本化。
+- **生产部署（23:19–23:21）**：`update_backend.ps1 -NoToken` 保留命名隧道/固定域名/自启；`/api/health`=3.9.3/schema 13；APK 与 `latest.json` 已发布到 `data\quant\updates`，更新接口 42→available、43→current；公网 APK 4,346,815 字节、SHA-256 与本地一致；生产 EXE 与 dist 哈希一致；当前 5 个账号/14 报告/29294 资金流基线保留，诊断会话清理。
+- **真机边界**：本机仍无 Android 模拟器/真机，未实际点击系统安装器；3.9.2 客户端升级 3.9.3 的首次“安装未知应用/系统确认”仍需真机验证。旧 3.9.1 及更早需手动安装一次（现在可直接装 3.9.3）。
+- **截图**：`118-desktop-v393-decision.png`、`119-mobile-v393-decision.png`、`120-mobile-v393-research-search.png`、`121-mobile-v393-research.png`、`122-mobile-v393-profile.png`、`123-desktop-v393-research-search.png`。
+
 ## V3.9.2 — 2026-12-28 晚 · 应用内自动更新 · “我的”统一主视图 · 两步验证 TOTP（schema 13）
 
 - **应用内自动更新（Android，3.9.2+）**：客户端启动/每 6 小时/回到前台自动查询 `GET /api/app/update?platform=android&version_code=<当前>`；有新版本则后台调用原生 `AppUpdater` 插件下载 APK，边下边校验 **SHA-256 + 大小**，完成后自动弹出“发现新版本”提示；点击“立即安装”由 Android 系统安装器确认覆盖。可在“我的 → 应用更新”查看当前/最新版本、进度并手动安装；“稍后”保留已下载包。服务端新增公开 `/api/app/update`、`/api/app/download` 与 `<DATA_DIR>/updates/latest.json`，APK 下载字节/大小/SHA-256 已校验。新增 `AppUpdaterPlugin.java`（`getInfo`/`download`/`install`）、`REQUEST_INSTALL_PACKAGES`、FileProvider（仅暴露 `files/updates/`）；拒绝目录外路径，下载失败/哈希不符删除临时文件。

@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="description" content="量策 QuantDesk V3：沪深A股+场内基金多因子研究、大单成本获利、流式AI与真实QMT券商网关">
   <meta name="theme-color" content="#08111d">
-<title>量策 QuantDesk V3.9.2 · 自动更新 · 两步验证 · 选股 · 规则交易 · AI策略 · 我的</title>
+<title>量策 QuantDesk V3.9.3 · 自动更新 · 平滑导航 · 两步验证 · 选股 · 规则交易 · AI策略 · 我的</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="/assets/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/assets/icon-192.png">
@@ -15,11 +15,12 @@
   <link rel="stylesheet" href="/assets/v4.css">
   <link rel="stylesheet" href="/assets/v5.css">
 <link rel="stylesheet" href="/assets/v6.css">
-<link rel="stylesheet" href="/assets/v7.css">
+<link rel="stylesheet" href="/assets/v7.css?v=3.9.3">
 <link rel="stylesheet" href="/assets/v8.css">
 <link rel="stylesheet" href="/assets/v9.css">
 <link rel="stylesheet" href="/assets/v10.css">
   <link rel="stylesheet" href="/assets/v11.css">
+  <link rel="stylesheet" href="/assets/v12.css?v=3.9.3">
 </head>
 <body>
   <!-- ======================= V3.6 AUTH GATE · first-run setup / login / register ======================= -->
@@ -30,7 +31,7 @@
           <span class="auth-brand-glyph" aria-hidden="true">
             <svg viewBox="0 0 40 40"><path d="M8 8h18a7 7 0 0 1 7 7v10a7 7 0 0 1-7 7H15a7 7 0 0 1-7-7V8Z" fill="none" stroke="currentColor" stroke-width="2.3"/><path d="m23 23 9 9" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><path d="M12 20v-3m4 3v-6m4 6v-9m4 9v-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           </span>
-<span class="auth-brand-word"><strong>量策 QuantDesk</strong><small>V3.9.2 · RESEARCH → RULE TRADE</small></span>
+<span class="auth-brand-word"><strong>量策 QuantDesk</strong><small>V3.9.3 · RESEARCH → RULE TRADE</small></span>
         </div>
         <div class="auth-hero-copy">
           <span class="panel-eyebrow">RESEARCH · STRATEGY · DISCIPLINE</span>
@@ -92,7 +93,7 @@
         <p class="auth-server-note">默认自动连接固定服务器，无需填写服务器地址或访问口令；输入个人账号密码登录一次，之后由设备会话自动保持登录。仅私有部署启用访问口令时，才需要在“服务器连接（高级）”填写；忘记密码请联系管理员重置。</p>
       </section>
     </div>
-    <p class="auth-copyright">量策 QuantDesk V3.9.2 · 本地优先 · 仅供研究与纪律辅助，不构成投资建议</p>
+    <p class="auth-copyright">量策 QuantDesk V3.9.3 · 本地优先 · 仅供研究与纪律辅助，不构成投资建议</p>
   </div>
 
   <div id="app" class="app-shell">
@@ -104,6 +105,7 @@
         <span class="logo-word"><strong>量策</strong><small>QUANTDESK</small></span>
       </button>
       <nav class="side-nav" aria-label="主导航">
+        <span class="nav-glider" aria-hidden="true"></span>
         <button class="nav-item active" type="button" data-view="terminal">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V9m5 9V5m5 13v-7m5 7V3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M2.5 21h19" stroke="currentColor" stroke-width="1.5" opacity=".5"/></svg>
           <span>决策</span>
@@ -134,7 +136,7 @@
       <button class="sidebar-gear" id="openStrategySettingsSide" type="button" aria-label="策略参数" title="策略参数">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Zm8.1 4.8.1-.9-.1-1 .1-.3 1.9-1.5-1.9-3.3-2.3.9c-.5-.4-1.1-.8-1.7-1l-.4-2.5h-3.8l-.4 2.5c-.6.2-1.2.6-1.7 1l-2.3-.9-1.9 3.3L7.7 11l.1.3-.1 1 .1.9-.1.3-1.9 1.5 1.9 3.3 2.3-.9c.5.4 1.1.8 1.7 1l.4 2.5h3.8l.4-2.5c.6-.2 1.2-.6 1.7-1l2.3.9 1.9-3.3-1.9-1.5Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" transform="translate(0 -.8) scale(.95)"/></svg>
       </button>
-<div class="sidebar-version">v3.9.2 · AUTO UPDATE</div>
+<div class="sidebar-version">v3.9.3 · AUTO UPDATE</div>
     </aside>
 
     <div class="workspace">
@@ -307,6 +309,7 @@
                 </div>
               </div>
             </div>
+            <div class="mobile-scroll-hint" aria-hidden="true">左右滑动表格，查看完整指标</div>
             <div class="table-scroll dark-scroll market-table-wrap">
               <table class="data-table screener-table">
                 <thead><tr><th class="w-rank">#</th><th class="w-stock">股票 / 基金</th><th class="align-r">最新价</th><th class="align-r">涨跌幅</th><th class="align-r">综合/执行分</th><th class="w-heat">六因子热力</th><th class="align-r">主力净流入 / 盘口主动</th><th class="align-r">成交额</th><th class="align-r">换手</th><th class="align-r">量比</th><th class="align-r">PE(TTM)</th><th>入池 / 策略状态</th></tr></thead>
@@ -555,6 +558,23 @@
             <span class="lab-readonly-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.6 12S6.1 5.6 12 5.6 21.4 12 21.4 12 17.9 18.4 12 18.4 2.6 12 2.6 12Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span>
             <div><strong>只读模式 · 普通成员</strong><span>当前为普通成员，策略实验室为只读：可查看策略/回测/影子盘/每日复盘；回测重算、开新模拟盘、运行回放、防守调整仅管理员可操作。</span></div>
           </div>
+          <section class="lab-research-toolbar" id="labResearchToolbar" data-trade-pane="strategies" role="search" aria-label="策略库检索与筛选">
+            <div class="lab-search-box">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4.3 4.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              <input id="labFilterInput" type="search" maxlength="80" autocomplete="off" spellcheck="false" placeholder="检索策略名称、来源或买卖条件（如 MACD / 均线）" aria-label="检索策略">
+              <button type="button" id="labFilterClear" class="lab-filter-clear" aria-label="清除检索" hidden>×</button>
+            </div>
+            <div class="lab-filter-chips" role="group" aria-label="按研究分组筛选">
+              <button type="button" class="lab-filter-chip active" data-lab-filter="all" aria-pressed="true">全部 <em id="labFilterCountAll">—</em></button>
+              <button type="button" class="lab-filter-chip" data-lab-filter="improved" aria-pressed="false">已验证候选 <em id="labFilterCountImproved">—</em></button>
+              <button type="button" class="lab-filter-chip" data-lab-filter="short" aria-pressed="false">短线研究 <em id="labFilterCountShort">—</em></button>
+              <button type="button" class="lab-filter-chip" data-lab-filter="examples" aria-pressed="false">截图复刻 <em id="labFilterCountExamples">—</em></button>
+            </div>
+            <div class="lab-toolbar-meta">
+              <span id="labFilterSummary">共 0 份研究 · 加载中…</span>
+              <span class="lab-evidence-tip">研究顺序：先看策略逻辑、样本区间与成本口径，再看回测数字；历史回测不代表未来收益。</span>
+            </div>
+          </section>
           <div class="panel lab-hero">
             <div class="lab-hero-main">
               <span class="panel-eyebrow">STRATEGY LAB · BACKTEST → FORWARD PAPER · ZERO AUTO-BROKER</span>
@@ -800,7 +820,7 @@
         <div class="profile-list">
           <button type="button" class="profile-item" data-mobile-action="about">
             <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 10.8v5.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="7.8" r="1.1" fill="currentColor"/></svg></span>
-          <span class="profile-item-text"><b>关于 QuantDesk</b><small>版本 3.9.2 · SQLite schema 13 · 更新说明</small></span>
+          <span class="profile-item-text"><b>关于 QuantDesk</b><small>版本 3.9.3 · SQLite schema 13 · 更新说明</small></span>
             <span class="profile-chevron" aria-hidden="true">›</span>
           </button>
           <button type="button" class="profile-item" data-mobile-action="tips">
@@ -810,7 +830,7 @@
           </button>
         </div>
       </div>
-      <p class="mobile-menu-note">量策 QuantDesk V3.9.2 · 自动更新 · 两步验证 TOTP · 选股 / 规则交易 / 策略库 / 影子盘 / 复盘，不构成投资建议。</p>
+      <p class="mobile-menu-note">量策 QuantDesk V3.9.3 · 自动更新 · 平滑导航 · 两步验证 TOTP · 选股 / 规则交易 / 策略库 / 影子盘 / 复盘，不构成投资建议。</p>
             </article>
             
           </div>
@@ -1032,6 +1052,6 @@
 
   <div id="globalLoading" class="global-loading" hidden><div class="loading-card"><div class="quant-loader"><i></i><i></i><i></i><b></b></div><strong id="loadingTitle">正在计算全市场…</strong><span id="loadingDetail">全市场快照 → 六因子初筛 → 订单流/筹码/情绪深研</span></div></div>
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
-<script src="/assets/app.js?v=3.9.2"></script>
+<script src="/assets/app.js?v=3.9.3"></script>
 </body>
 </html>

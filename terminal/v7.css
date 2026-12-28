@@ -130,9 +130,6 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .nav-item { flex: 1 1 0; min-width: 0; width: auto; justify-content: center; padding: 5px 0 7px; gap: 3px; border-radius: 9px; }
   .nav-item svg { width: clamp(16px, 4.7vw, 19px); height: clamp(16px, 4.7vw, 19px); }
   .nav-item span { font-size: clamp(7.6px, 2.36vw, 9.5px); line-height: 1.2; letter-spacing: 0; }
-  .nav-item[data-view="ai"] { color: #e7c07e; }
-  .nav-item[data-view="ai"]::after { content: ""; position: absolute; top: 3px; right: 8px; width: 4px; height: 4px; border-radius: 50%; background: #e7b866; opacity: .8; }
-  .nav-item[data-view="ai"].active { color: #f7cf8e; background: linear-gradient(180deg, rgba(242,189,97,.17), rgba(242,189,97,.04)); }
   .nav-item.active::before { left: 26%; right: 26%; top: auto; bottom: 1px; width: auto; height: 2px; border-radius: 2px; box-shadow: 0 0 8px rgba(242,189,97,.6); }
   .nav-item.nav-item-mobile-only { display: flex; }
   .nav-item:focus-visible { outline: 2px solid #f0c176; outline-offset: -2px; }

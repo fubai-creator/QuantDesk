@@ -376,3 +376,45 @@ TypeError: unsupported format string passed to NoneType.__format__
 - 3.9.2 APK 仍是 debug 签名；正式发布需 release 签名（换签名需一次卸载重装，后续另行安排）。
 - 后续安全：Passkeys/FIDO2、Android Keystore + 生物识别、CSP、Cloudflare WAF/边缘限流、普通密码登录全量审计、release 构建。
 - 管理员应使用强且唯一密码、开启 Cloudflare/GitHub 2FA；当前生产账号/密码未在本轮改动。
+
+## 12. 2026-12-28 晚 V3.9.3：视频策略池参考、导航平滑切换、AI策略导航中性化、UI 优化
+
+> 用户本轮要求：① 理解 B 站视频《400亿token自制系统：完整策略池，今天终于开源了！》（`https://b23.tv/3gH6yWT`），看有哪些可参考、有用的东西；② 导航条切换要有平滑动画，不要点一下闪一下蓝光；③ AI策略导航不要特殊高亮、与其它项一致，去掉右上角小黄点；④ 优化 UI，切换增加平滑动画。
+
+### 12.1 视频理解（公开视频，2:09；非逐字稿）
+
+- 视频作者把 **758 条量化策略资料**整理成可搜索/筛选/看方法关系与源码的可视化策略池，覆盖 **16 个方向**（小市值、ETF 轮动、多因子、趋势、配对套利、期货、日内等）；**508 条有回测指标、438 条有年化**。作者明确说这是资料条目，**不是 758 个完全独立策略**（有重复/不同版本）。
+- 使用方式：按策略名、作者分类、方法标签搜索；节点看资料、回测记录、源码；也可切台账筛选/排序/导出。
+- **作者的核心提醒**：部分历史数字亮眼，但来自整理资料，未统一清洗、未逐条重测、不是实盘业绩；回到原码核对选股条件、回撤区间、成本假设与回撤；重点在逻辑、风险和适用条件。还提到配对/统计套利（价差偏离与关系失效）、股指期货跨合约套利、tick 盘口/日内策略，以及社区资料的来源/署名/许可标注。
+- 参考价值判断：最值得借鉴的是“**资料多时先检索、先看口径与风险**”，不是把它当作收益榜单或直接导入数据。本次未获取到可核验的公开仓库/数据许可，因此**未导入 758 条资料、关系图或源码**，不采信其历史收益。
+
+### 12.2 落地：导航、AI策略、UI
+
+- **一个滑动指示器**：`terminal/index.html` 的 `.side-nav` 加入 `.nav-glider`；`app.js` 新增 `positionNavGlider()` / `initNavGlider()`，用当前 active 按钮的实际几何位置定位（桌面纵向、手机横向），切换 0.44s `cubic-bezier(.22,1,.36,1)`，ResizeObserver/尺寸变化即时对齐。导航项补充 `aria-current="page"`。
+- **去掉点击蓝光**：全局 `-webkit-tap-highlight-color: transparent`；`:focus:not(:focus-visible)` 不显示轮廓，键盘 `:focus-visible` 保留金色；按压仅做图标轻缩放（0.86）；不再有蓝色 tap-highlight 或默认焦点闪烁。`-webkit-user-select:none` 仅用于导航/标签/按钮，不影响输入框。
+- **AI策略中性化**：删除 `v7.css` 中 `[data-view="ai"]` 的特殊金色、`::after` 小黄点与专属 active 背景；`v12.css` 再保留覆盖，避免旧 CSS 缓存回退。非激活时与其它项同色，激活才统一金色。切到 AI策略 时线程重建延后两帧（`requestAnimationFrame` ×2），先让转场启动，避免主线程阻塞动画。
+- **转场**：主视图 `viewSwitchIn` 0.42s，桌面水平 14px/手机 9px（按导航顺序 forward/backward），叠加 9px 上移与 0.994 缩放；无 fill-mode，结束后 transform 归零；标题/副标题 0.32s WAAPI 动画；选股/交易二级子页 `paneIn` 0.3s；`prefers-reduced-motion: reduce` 下全部关闭。
+- **UI 优化**：新增 `terminal/v12.css`（约 26KB）：面板/卡片层次与圆角、按钮/输入框/搜索框统一过渡、搜索框金色聚焦、导航 glider/旧下划线兼容、mobile 顶栏与检索栏样式；移动端搜索满宽、隐藏 `/` 键、副标题单行省略、≤520px 模型胶囊显示“状态点+AI”；320–430px 无横向溢出；选股宽表加“左右滑动表格，查看完整指标 →”提示。
+- **版本化资源**：`v7.css?v=3.9.3`、`v12.css?v=3.9.3`、`app.js?v=3.9.3`、`admin.js?v=3.9.3`，SW `quantdesk-shell-v3.9.3` 并预缓存新地址；生产 `cf-cache=MISS`（新 URL 不命中旧缓存）。
+
+### 12.3 落地：策略库检索（视频思路）
+
+- 交易 → 策略库顶部新增 `#labResearchToolbar`：搜索框（名称/来源/买卖条件/假设/研究说明，大小写不敏感、多词 AND）、“全部/已验证候选/短线研究/截图复刻”四组、计数 14/2/3/9、结果摘要、× 清空、Esc 清空、无结果状态与“清空检索与筛选”重置。检索时自动收起长介绍（`#view-lab.lab-filtering .lab-hero`），让结果直接出现在检索栏下方，避免先滚过整段说明；筛选后自动选中首个匹配策略并加载详情/净值图。
+- 保留全部原有研究口径与风险警示：训练/样本外、116 只池约 2 年、T+1/成本假设、资金流历史限制、验证候选/短线研究/截图复刻分组；不生成收益排行或新推荐。
+- 修复既有显示问题：广泛样本基准行把 `toFixed(2)` 的字符串传给只接受 number 的 `num()` 导致“全期 —”；改为直接传数值，现显示 +104.6%/+69.9%/+17.4%。
+- **未做**：758 条资料库、关系图谱、来源/许可标签、收藏/导出；这些需真实数据与许可，不做装饰性或不可核验的图。
+
+### 12.4 测试/构建/部署
+
+- **dev 测试**：`pytest` **140 passed**（更新接口用例改为 3.9.3/43）；`scripts/verify.py` **31/31**；新增 `build/v393_ui_smoke.py` **44/44**（glider 初始化/逐项几何对齐/80ms 中间态/桌面纵向/反向；AI 非激活同色、无小黄点、激活同金；tap 透明；view/pane 动画；320–430px 顶栏无溢出与搜索满宽；策略检索/分组/AND/空状态/重置/清空/Esc/详情图；reduced-motion；无 JS 错误）。
+- **构建**：APK **3.9.3 / versionCode 43 / 4.15MB（4,346,815 字节）/ SHA-256 `7df10e0d723206fef7b5d61977836d64987bc5d961ca3f4bcc1a176128133b0e`**，同 debug 签名；DEX `classes4.dex` 含 AppUpdaterPlugin/downloadProgress；内嵌 index/app/v7/v12/sw/admin 与磁盘一致。EXE **82.94MB**（23:19:02；APK 23:16:59）。APK 内嵌 `v12.css` 与 `app.js`（APP_VERSION=3.9.3/code 43）。
+- **部署（23:19–23:21）**：`scripts\update_backend.ps1 -NoToken` 保留命名隧道 PID 35160/固定域名/自启；`/api/health`=3.9.3/schema 13；`/api/auth/status` user_count=5、allow_registration=false、max_sessions=5；APK 与 `latest.json` 发布到 `C:\Users\Public\QuantDesk\data\quant\updates`（23:20:36）；更新接口 3.9.2(42)→available、3.9.3(43)→current。
+- **生产核验 25/25**（`build/v393_prod_verify.py`）：版本化 root/assets/admin/sw、安全头、42→43 feed、APK 4,346,815 字节与 SHA-256 匹配本地、EXE 与 dist 哈希一致；原生壳真实登录 9.67s、无服务器弹窗；导航 glider 中间态（AI 切换 x 106.6→143.2→151.6）与反向滑回；AI 非激活色=普通项、激活金、无小黄点；策略库 14 报告、分组计数 14/2/3/9、搜索 MACD→3、无结果→重置恢复；我的主视图；桌面 4 项导航垂直对齐、搜索“均线”→3、无溢出；无 JS 错误；诊断会话已退出/清理、无 `v393-prod-*` 残留；账号 5/报告 14/资金流 29294 保持不变，活跃会话 8→8。
+- **截图**：`118-desktop-v393-decision.png`、`119-mobile-v393-decision.png`、`120-mobile-v393-research-search.png`、`121-mobile-v393-research.png`、`122-mobile-v393-profile.png`、`123-desktop-v393-research-search.png`（均为 dev 数据/测试账号，不含生产 AI 会话内容）。
+
+### 12.5 边界/后续
+
+- 本机无 Android 模拟器/真机，未实际点击系统安装确认；3.9.2→3.9.3 是首次可用的 App 内自动更新路径，真机若报错请反馈具体提示。
+- 3.9.3 未改账号/TOTP/权限/回测/交易逻辑，schema 13 无新迁移；TOTP 仍可选且密钥明文存本机 SQLite 等既有安全边界不变。
+- 视频的 758 条资料/关系图/源码未导入；如后续要引入，需要先确认公开仓库、数据许可与来源署名，并避免把未复核回测包装成收益承诺。
+- UI 动效只做呈现层：不修改数据，不替代风控；如低端机帧率不足，可通过系统“减少动态效果”关闭动画。
