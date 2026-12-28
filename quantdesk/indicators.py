@@ -202,6 +202,9 @@ def compute_features(df: pd.DataFrame, flow: pd.DataFrame | None = None, *, with
     h["main_net_5d"] = h["main_net"].rolling(5, min_periods=5).sum()
     amt5 = amt.rolling(5, min_periods=5).sum()
     h["main_net_5d_rate"] = np.where(amt5 > 0, h["main_net_5d"] / amt5 * 100.0, np.nan)
+    # 成交额（亿元），用于首板/打板与涨停观察类研究策略的排序与流动性过滤；
+    # 与 build/v38_quant_prepare.py 的研究口径一致。
+    h["amount_yi"] = amt / 10000.0
     if "chip_avg_cost" in h.columns:
         h["cost_dev_pct"] = np.where(pd.to_numeric(h["chip_avg_cost"], errors="coerce") > 0, (close / pd.to_numeric(h["chip_avg_cost"], errors="coerce") - 1.0) * 100.0, np.nan)
     else:

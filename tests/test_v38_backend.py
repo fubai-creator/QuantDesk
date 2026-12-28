@@ -1360,9 +1360,9 @@ def test_backtest_rank_prioritises_higher_rank_when_signals_exceed_slots(v38_env
 
 def test_public_catalog_new_fields_and_strategies_api(v38_api_env, monkeypatch):
     catalog = strategy_lab.public_catalog()
-    assert len(catalog) == len(strategy_lab.STRATEGIES) == 13
+    assert len(catalog) == len(strategy_lab.STRATEGIES) == 14
     assert {c["id"] for c in catalog} == set(strategy_lab.STRATEGY_BY_ID)
-    assert {g: sum(1 for c in catalog if c["group"] == g) for g in ("user_example", "improved", "short_term")} == {"user_example": 9, "improved": 2, "short_term": 2}
+    assert {g: sum(1 for c in catalog if c["group"] == g) for g in ("user_example", "improved", "short_term")} == {"user_example": 9, "improved": 2, "short_term": 3}
     required = {"id", "name", "group", "source", "buy_cn", "sell_cn", "ths_buy", "ths_sell", "display_rule", "definition", "thesis", "flow_required", "stop_loss_pct", "trail_stop_pct", "max_hold_days", "max_entry_gap_pct", "backtest_window"}
     for entry in catalog:
         assert required <= set(entry), (entry["id"], required - set(entry))
@@ -1392,6 +1392,13 @@ def test_public_catalog_new_fields_and_strategies_api(v38_api_env, monkeypatch):
         assert callable(raw["buy"]) and callable(raw["sell"]) and callable(raw["score"])
         cat = next(c for c in catalog if c["id"] == sid)
         assert cat["backtest_window"] == ["2026-07-03", "2026-12-25"] and cat["max_hold_days"] == 2 and cat["max_entry_gap_pct"] == 5.0
+    # V3.8 afternoon user-preference aggressive candidate: chase / limit-up board, wider gap cap, same research window.
+    chase = strategy_lab.STRATEGY_BY_ID["v38_aggressive_chase"]
+    assert chase["group"] == "short_term" and chase["flow_required"] is True
+    assert chase["max_hold_days"] == 2 and chase["max_entry_gap_pct"] == 9.0 and chase["stop_loss_pct"] == 0.05
+    assert chase["backtest_window"] == ["2026-07-03", "2026-12-25"]
+    assert chase["ths_buy"] and chase["ths_sell"] and chase["definition"] and chase["thesis"]
+    assert callable(chase["buy"]) and callable(chase["sell"]) and callable(chase["score"])
 
     # --- /api/strategies: catalogue fields survive the index/API layer ---
     client = v38_api_env.client
@@ -1407,8 +1414,9 @@ def test_public_catalog_new_fields_and_strategies_api(v38_api_env, monkeypatch):
         assert s["ths_buy"] and s["ths_sell"]
         assert "generated_at" in s and "windows" in s and "validated" in s
     short_items = {s["id"]: s for s in items if s["group"] == "short_term"}
-    assert set(short_items) == {"v38_flow_mom_strong", "v38_flow_mom_cool"}
-    assert all(s["flow_required"] is True and s["max_hold_days"] == 2 and s["max_entry_gap_pct"] == 5.0 for s in short_items.values())
+    assert set(short_items) == {"v38_flow_mom_strong", "v38_flow_mom_cool", "v38_aggressive_chase"}
+    assert all(s["flow_required"] is True and s["max_hold_days"] == 2 for s in short_items.values())
+    assert all(s["max_entry_gap_pct"] == (9.0 if s["id"] == "v38_aggressive_chase" else 5.0) for s in short_items.values())
     assert next(s for s in items if s["id"] == "v38_flow_mom_strong")["validated"] is False  # research candidates are not "validated"
 
     # --- old report rows (written before V3.8 added the new fields) are backfilled from public_catalog ---

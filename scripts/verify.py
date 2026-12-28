@@ -138,10 +138,12 @@ def main() -> int:
     check("V3.8 first-board study shows both directions", bool((fb.get("first_board") or {}).get("n")) and bool(((fb.get("liquid116") or {}).get("first_board") or {}).get("n")) and bool(fb.get("disclaimer")), f"13d n={(fb.get('first_board') or {}).get('n')}, 116-pool n={((fb.get('liquid116') or {}).get('first_board') or {}).get('n')}")
     check("audit hash chain valid", chain.get("ok") is True, str(chain))
     check("real broker registry present", any(b.get("id") == "qmt_real" for b in accounts.get("brokers", [])), str([b.get("id") for b in accounts.get("brokers", [])]))
-    check("no fake default paper account", not any(a.get("is_simulated") for a in accounts.get("accounts", [])), str([(a.get("id"), a.get("account_type")) for a in accounts.get("accounts", [])]))
+    # V3.8: an explicit local paper account ('paper') is a legitimate user-created tool; only
+    # simulated accounts masquerading as real/manual-live accounts are a problem.
+    check("no fake real account (paper account must be explicit)", all((a.get("account_type") == "paper") or not a.get("is_simulated") for a in accounts.get("accounts", [])), str([(a.get("id"), a.get("account_type"), a.get("is_simulated")) for a in accounts.get("accounts", [])]))
     check("summary arithmetic", abs(float(summary.get("planned_amount") or 0) - sum((x.get("plan") or {}).get("estimated_amount", 0) for x in market.get("action_plan", []))) < 0.05, str(summary.get("planned_amount")))
     strat_list = strategies.get("strategies", [])
-    check("V3.8 strategy lab: 9 examples + 2 validated + 2 short-term research candidates", len(strat_list) == 13 and sum(1 for x in strat_list if x.get("validated")) == 2 and sum(1 for x in strat_list if x.get("group") == "short_term") == 2, str(len(strat_list)))
+    check("V3.8 strategy lab: 9 examples + 2 validated + 3 short-term research candidates", len(strat_list) == 14 and sum(1 for x in strat_list if x.get("validated")) == 2 and sum(1 for x in strat_list if x.get("group") == "short_term") == 3, str(len(strat_list)))
     verified = [x for x in strat_list if x.get("validated") and (x.get("windows") or {}).get("oos", {}).get("total_return_pct", -999) > (x.get("windows") or {}).get("oos", {}).get("benchmark_return_pct", 0)]
     check("V3.2 validated candidates beat OOS benchmark", len(verified) == 2, str([x.get("id") for x in verified]))
     check("V3.8 flow candidate report + window fields", strategy_detail.get("backtest_window") == ["2026-07-03", "2026-12-25"] and strategy_detail.get("max_hold_days") == 2 and strategy_detail.get("max_entry_gap_pct") == 5.0 and bool(strategy_detail.get("window_note")) and ((strategy_detail.get("full") or {}).get("metrics") or {}).get("trades_closed") == 221, f"full ret={((strategy_detail.get('full') or {}).get('metrics') or {}).get('total_return_pct')}%, mdd={((strategy_detail.get('full') or {}).get('metrics') or {}).get('max_drawdown_pct')}%")

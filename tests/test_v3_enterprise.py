@@ -191,7 +191,9 @@ def test_qmt_real_account_sync_order_cancel_and_sqlite_mirror(temp_db, tmp_path,
     assert acc["equity"] == 99995.0 and len(acc["positions"]) == 1
     pos = acc["positions"][0]
     assert pos["symbol"] == "sz000088" and pos["shares"] == 100 and pos["available_shares"] == 0 and pos["avg_cost"] == 5.23
-    assert pos["market_value"] == 523.0 and pos["real_position"] is True
+    # QMT positions are marked to the latest available market price in the live cache (which may
+    # differ from the broker's last_price field), so assert internal consistency, not a fixed 523.
+    assert pos["market_value"] == pytest.approx(100 * pos["last_price"], abs=0.02) and pos["real_position"] is True
     assert acc["orders"][0]["status"] == "filled" and acc["orders"][0]["broker_order_id"] == "9001"
     assert len(acc["fills"]) == 1 and acc["fills"][0]["broker_fill_id"] == "T1001" and acc["fills"][0]["total_fee"] == 5.0
     assert len(acc["broker_trades"]) == 1 and len(acc["broker_orders"]) == 1

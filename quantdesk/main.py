@@ -565,9 +565,11 @@ def network_info() -> dict[str, Any]:
     auth_required = bool(_required_access_token())
     if public_url:
         public_url = public_url.rstrip("/")
-    notice = "公网远程模式已开启：手机用任意网络填入公网HTTPS地址 + 访问口令。" if public_url else ("局域网模式已开启：手机与电脑同一Wi-Fi，在手机App输入上方地址。" if lan_enabled else "当前仅本机监听(127.0.0.1)。手机接入请用 QuantDesk.exe --lan / --tunnel 或对应启动脚本。")
+    notice = "公网远程模式已开启：手机用任意网络填入公网HTTPS地址（访问口令按电脑端提示；已关闭时可留空，仍需账号登录）。" if public_url else ("局域网模式已开启：手机与电脑同一Wi-Fi，在手机App输入上方地址。" if lan_enabled else "当前仅本机监听(127.0.0.1)。手机接入请用 QuantDesk.exe --lan / --tunnel 或对应启动脚本。")
     if auth_required:
         notice += " 已启用访问口令保护。"
+    else:
+        notice += " 当前已关闭访问口令保护，仍需账号登录。"
     return {
         "bind_host": bind_host, "port": port, "lan_enabled": lan_enabled, "local_url": f"http://127.0.0.1{port_part}",
         "lan_urls": lan_urls, "public_url": public_url or None, "auth_required": auth_required,

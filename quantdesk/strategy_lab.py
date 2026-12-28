@@ -218,6 +218,28 @@ STRATEGIES: list[dict[str, Any]] = [
         "sell": lambda f: pd.Series(False, index=f.index),
         "stop_loss_pct": 0.05, "trail_stop_pct": None, "max_hold_days": 2, "max_entry_gap_pct": 5.0, "flow_required": True,
     },
+    # V3.8 用户偏好追加（2026-12-28 下午）：用户希望系统不回避追高/涨停打板。
+    # 研究证据：追高开>7% 在116池中负期望、首板在13日小票样本为负；但“今日涨幅≥7%+强资金+放量、高开≤9%、持有2日”
+    # 在120日资金流窗口内回测为正（+44.45%/-11.12%/144笔/52.1%），仅作为“研究候选·极高风险”，
+    # 不标 validated、不自动进入稳健执行计划；只适合小仓/模拟，且必须接受大回撤与失效风险。
+    {
+        "id": "v38_aggressive_chase",
+        "name": "研究候选 · 追高/打板强势·2日（极高风险）",
+        "group": "short_term", "source": "V3.8追加研究（用户偏好）：116只流动性池，2026-07-03~12-25（120交易日，Sina资金流）",
+        "backtest_window": ["2026-07-03", "2026-12-25"],
+        "buy_cn": "今日涨幅≥7%（含涨停/打板），当日及5日主力资金净流入，量比≥1.5，成交额≥3亿；按5日主力净流入率排序；允许高开≤9%追入",
+        "sell_cn": "持有2个交易日到期（T+3开盘卖），或收盘跌破成本5%止损",
+        "ths_buy": "今日涨幅大于7%（含涨停），主力资金当日和5日净流入，量比大于1.5，成交额大于3亿元",
+        "ths_sell": "持有2个交易日后卖出，或收盘跌破买入价5%止损",
+        "display_rule": "买入：今日涨幅≥7%（含涨停/打板）、当日+5日主力净流入、量比≥1.5、成交额≥3亿；卖出：持有2日或收盘-5%止损；T+1开盘涨停不追、高开>9%不追；仅研究候选·极高风险",
+        "definition": "ret1>=7%（含涨停）；main_net>0且5日main_net>0；vol_ratio5>=1.5；amount_yi>=3；T+1开盘不涨停且高开<=9%；score=main_net_5d_rate；最多5只；持有2日或收盘<=成本*0.95离场",
+        "thesis": "用户偏好进攻：覆盖追高与涨停/打板，以资金强度排序。120日资金流窗口：全期+44.45%、回撤-11.12%、144笔、胜率52.1%（7–9月+1.35%、10–12月+43.61%）。但仅120日强势区间、阈值事后选择、多重比较、无独立长期训练期；极高风险，不保证收益，只宜小仓/模拟。",
+        "buy": lambda f: ((f["ret1"] >= 7.0) & (f["main_net"] > 0) & (f["main_net_5d"] > 0)
+                          & (f["vol_ratio5"] >= 1.5) & (f["amount_yi"] >= 3.0)).fillna(False),
+        "score": lambda f: f["main_net_5d_rate"],
+        "sell": lambda f: pd.Series(False, index=f.index),
+        "stop_loss_pct": 0.05, "trail_stop_pct": None, "max_hold_days": 2, "max_entry_gap_pct": 9.0, "flow_required": True,
+    },
 ]
 
 STRATEGY_BY_ID = {s["id"]: s for s in STRATEGIES}

@@ -40,11 +40,11 @@ def test_indicator_features_are_bounded_and_complete():
     assert f.loc[hi_i, "profit_ratio"] > f.loc[lo_i, "profit_ratio"]
     # standard catalog invariants
     ids = [s["id"] for s in strategy_lab.STRATEGIES]
-    assert len(ids) == len(set(ids)) == 13  # V3.8: 9 同花顺示例 + 2 验证候选 + 2 短线研究候选
+    assert len(ids) == len(set(ids)) == 14  # V3.8: 9 同花顺示例 + 2 验证候选 + 3 短线研究候选（含追高/打板）
     assert sum(1 for s in strategy_lab.STRATEGIES if s["group"] == "user_example") == 9
     assert sum(1 for s in strategy_lab.STRATEGIES if s["group"] == "improved") == 2
-    assert sum(1 for s in strategy_lab.STRATEGIES if s["group"] == "short_term") == 2
-    assert sum(1 for s in strategy_lab.STRATEGIES if s.get("flow_required")) == 4  # 2 同花顺示例 + 2 短线候选
+    assert sum(1 for s in strategy_lab.STRATEGIES if s["group"] == "short_term") == 3
+    assert sum(1 for s in strategy_lab.STRATEGIES if s.get("flow_required")) == 5  # 2 同花顺示例 + 3 短线候选
     for s in strategy_lab.public_catalog():
         assert s["ths_buy"] and s["ths_sell"]
         assert s["definition"] and s["display_rule"]

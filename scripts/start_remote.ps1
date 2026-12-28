@@ -15,6 +15,7 @@ $serverErr = Join-Path $logDir "remote-server.err.log"
 $urlFile = Join-Path $pub "data\quant\remote_url.txt"
 $providerFile = Join-Path $pub "data\quant\remote_provider.txt"
 $tokenFile = Join-Path $pub "access_token.txt"
+$noTokenFlag = Join-Path $pub "data\quant\no_access_token.flag"
 
 function Write-Step([string]$m) { Write-Host "[QuantDesk Remote] $m" }
 
@@ -93,7 +94,8 @@ function Start-PublicTunnel {
   $ltOut = Join-Path $logDir "localtunnel.out.log"
   $ltErr = Join-Path $logDir "localtunnel.err.log"
   if ($Provider -ne "serveo") {
-    $sub = "quantdesk-" + $env:QUANTDESK_ACCESS_TOKEN.Substring(0, 8).ToLower()
+    $tokForSub = [string]$env:QUANTDESK_ACCESS_TOKEN
+    $sub = if ($tokForSub.Length -ge 8) { "quantdesk-" + $tokForSub.Substring(0, 8).ToLower() } else { "quantdesk" }
     # Attempt 1: requested stable subdomain. Attempt 2: random subdomain (more reliable when the old tunnel still reserves the name).
     $attempts = @("--subdomain $sub", "")
     foreach ($attempt in $attempts) {
@@ -179,14 +181,22 @@ try {
     }
   }
 
-  # 3) Access token: env override, otherwise stable random token stored beside portable data.
-  $token = [string]$env:QUANTDESK_ACCESS_TOKEN
-  if (-not $token.Trim()) {
-    if (Test-Path $tokenFile) { $token = (Get-Content -LiteralPath $tokenFile -Raw).Trim() }
-    if ($token.Length -lt 16) { $token = [guid]::NewGuid().ToString("N"); Set-Content -LiteralPath $tokenFile -Value $token -Encoding ASCII }
+  # 3) Access token: when data\quant\no_access_token.flag exists, the shared access-token layer is
+  # temporarily disabled (account login + session is still required for every non-public API).
+  # Otherwise: env override, or stable random token stored beside portable data.
+  if (Test-Path -LiteralPath $noTokenFlag) {
+    $token = ""
+    Remove-Item Env:QUANTDESK_ACCESS_TOKEN -ErrorAction SilentlyContinue
+    Write-Step "检测到 no_access_token.flag：已临时关闭访问口令层（仅账号登录；公网入口请勿外传）"
+  } else {
+    $token = [string]$env:QUANTDESK_ACCESS_TOKEN
+    if (-not $token.Trim()) {
+      if (Test-Path $tokenFile) { $token = (Get-Content -LiteralPath $tokenFile -Raw).Trim() }
+      if ($token.Length -lt 16) { $token = [guid]::NewGuid().ToString("N"); Set-Content -LiteralPath $tokenFile -Value $token -Encoding ASCII }
+    }
+    if ($token.Length -lt 16) { throw "QUANTDESK_ACCESS_TOKEN 太短（至少16字符）。" }
+    $env:QUANTDESK_ACCESS_TOKEN = $token
   }
-  if ($token.Length -lt 16) { throw "QUANTDESK_ACCESS_TOKEN 太短（至少16字符）。" }
-  $env:QUANTDESK_ACCESS_TOKEN = $token
 
   # 4) Start packaged backend with token protection.
   Remove-Item Env:QUANTDESK_PUBLIC_URL -ErrorAction SilentlyContinue
@@ -204,7 +214,8 @@ try {
     if (Test-Path $serverErr) { Get-Content $serverErr -Tail 20 | Write-Host }
     throw "QuantDesk 后端启动失败（可能端口被非本次管理的进程占用）。"
   }
-  Write-Step "本机后端已就绪：http://127.0.0.1:$port（访问口令保护已启用，版本 $($h.version)）"
+  if ($token.Length -ge 16) { Write-Step "本机后端已就绪：http://127.0.0.1:$port（访问口令保护已启用，版本 $($h.version)）" }
+  else { Write-Step "本机后端已就绪：http://127.0.0.1:$port（访问口令已临时关闭，仅账号登录；版本 $($h.version)）" }
 
   # 5) Start public tunnel with automatic fallback.
   $t = Start-PublicTunnel
@@ -216,6 +227,7 @@ try {
 
   # 6) Security check on local endpoint + edge reachability.
   $protected = $false
+  $tokenEnabled = $token.Length -ge 16
   try { Invoke-WebRequest -Uri "http://127.0.0.1:$port/api/health" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop | Out-Null } catch { if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401) { $protected = $true } }
   $edgeOk = $false
   for ($i = 0; $i -lt 6; $i++) {
@@ -229,17 +241,17 @@ try {
   Write-Host "  隧道方式 : $providerLabel"
   if ($activeProvider -eq "localtunnel" -and $addressStable) { Write-Host "  固定地址 : 已获取固定子域名（保持远程窗口开启即可沿用）" -ForegroundColor Green } else { Write-Host "  固定地址 : 本次为随机地址（免费隧道；重启后可能变化，以本窗口为准）" -ForegroundColor Yellow }
   Write-Host "  公网地址 : $publicUrl"
-  Write-Host "  访问口令 : $token"
+  if ($tokenEnabled) { Write-Host "  访问口令 : $token" } else { Write-Host "  访问口令 : （已临时关闭，仅账号登录）" -ForegroundColor Yellow }
   Write-Host "  手机连接 : 任意网络(4G/5G/其他Wi-Fi) → 服务器连接 → 服务器地址填公网地址，访问口令填上面口令 → 测试并连接"
-  Write-Host "  本机打开 : http://127.0.0.1:$port/?token=$token"
-  Write-Host "  验证结果 : 公共入口可达=$reachText · 无口令被拒(401)=$protected"
+  if ($tokenEnabled) { Write-Host "  本机打开 : http://127.0.0.1:$port/?token=$token" } else { Write-Host "  本机打开 : http://127.0.0.1:$port/" }
+  if ($tokenEnabled) { Write-Host "  验证结果 : 公共入口可达=$reachText · 无口令被拒(401)=$protected" } else { Write-Host "  验证结果 : 公共入口可达=$reachText · 访问口令=已关闭（仍强制账号登录）" }
   if ($activeProvider -eq "serveo") {
     Write-Host "  注意     : 备用Serveo隧道下，手机APP（内置界面，走API）可直接连接；若用手机/电脑浏览器直接打开公网地址，会先出现 Serveo Warning，点 Continue to Site 即可。" -ForegroundColor Yellow
   }
   if ($activeProvider -eq "localtunnel") {
     Write-Host "  注意     : 备用LocalTunnel下，手机APP（内置界面，走API且带bypass头）可直接连接；若用手机/电脑浏览器直接打开公网地址，可能出现本地隧道提醒页，需按页面提示继续/输入密码。" -ForegroundColor Yellow
   }
-  Write-Host "  安全提示 : 口令是唯一入口，勿截图发给他人/公开群；仅本机可信；不要关闭本窗口，关闭即停止公网服务。"
+  if ($tokenEnabled) { Write-Host "  安全提示 : 口令是唯一入口，勿截图发给他人/公开群；仅本机可信；不要关闭本窗口，关闭即停止公网服务。" } else { Write-Host "  安全提示 : 访问口令已关闭：任何人拿到公网地址即可打开登录页（仍须账号密码；已关闭自助注册以防陌生人注册）。勿公开转发地址。" -ForegroundColor Yellow }
   Write-Host "  重要限制 : 仍需电脑开机、联网；免费隧道地址每次重启可能变化（重启后请用窗口里的新地址）；长期稳定请迁 Oracle/Railway。" -ForegroundColor Yellow
   Write-Host "======================================================================" -ForegroundColor Cyan
   Write-Host ""
@@ -247,7 +259,7 @@ try {
     if ($activeProvider -eq "cloudflare") { Write-Step "提示：Cloudflare 隧道已注册，但本机无法完成公网自检（本机代理/DNS fake-IP 常见）；请用手机4G/5G/其他网络实测公网地址。服务窗口保持打开。" }
     else { Write-Step "警告：公网地址自检暂未通过（可能刚建立需多等几秒或本机网络受限）；请稍等后用手机重试。服务窗口保持打开。" }
   }
-  if (-not $protected) { Write-Step "警告：未确认到无口令 401（口令保护可能未生效）；请勿把地址给别人。" }
+  if ($tokenEnabled -and -not $protected) { Write-Step "警告：未确认到无口令 401（口令保护可能未生效）；请勿把地址给别人。" }
   if (-not $NoBrowser) { try { Start-Process "http://127.0.0.1:$port/?token=$token" | Out-Null } catch { } }
 
   # 7) Keep running; if tunnel process exits, start a fresh tunnel (auto provider) and print new URL/token unchanged.
