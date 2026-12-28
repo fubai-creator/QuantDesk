@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -38,9 +40,11 @@ def test_indicator_features_are_bounded_and_complete():
     assert f.loc[hi_i, "profit_ratio"] > f.loc[lo_i, "profit_ratio"]
     # standard catalog invariants
     ids = [s["id"] for s in strategy_lab.STRATEGIES]
-    assert len(ids) == len(set(ids)) == 11
+    assert len(ids) == len(set(ids)) == 13  # V3.8: 9 同花顺示例 + 2 验证候选 + 2 短线研究候选
+    assert sum(1 for s in strategy_lab.STRATEGIES if s["group"] == "user_example") == 9
     assert sum(1 for s in strategy_lab.STRATEGIES if s["group"] == "improved") == 2
-    assert sum(1 for s in strategy_lab.STRATEGIES if s.get("flow_required")) == 2
+    assert sum(1 for s in strategy_lab.STRATEGIES if s["group"] == "short_term") == 2
+    assert sum(1 for s in strategy_lab.STRATEGIES if s.get("flow_required")) == 4  # 2 同花顺示例 + 2 短线候选
     for s in strategy_lab.public_catalog():
         assert s["ths_buy"] and s["ths_sell"]
         assert s["definition"] and s["display_rule"]
@@ -87,6 +91,10 @@ def test_shadow_simulation_next_open_replay_and_t_plus_one(tmp_path, monkeypatch
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "sim_test.db")
     db.init_db()
     monkeypatch.setattr(simulation, "iso_now", lambda: "2026-12-27T13:00:00+08:00")
+    # V3.8: create_account/run_account also consult now_cn() to decide whether a new account is created
+    # intraday (<15:05 on a weekday skips the previous close signal). Freeze it to a weekend afternoon so the
+    # test does not depend on the real wall clock (it used to fail when run on a Monday midday).
+    monkeypatch.setattr(simulation, "now_cn", lambda: datetime(2026, 12, 27, 16, 0, 0, tzinfo=timezone(timedelta(hours=8))))
     # Synthetic strategy: buy signal on 2026-12-25 close, sell signal on 2026-12-28 close.
     test_strategy = {
         "id": "_test_sim", "name": "单元模拟策略", "group": "improved", "source": "test", "buy_cn": "测试买入信号", "sell_cn": "测试卖出信号",

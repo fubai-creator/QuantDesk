@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import pandas as pd
 import pytest
 
@@ -32,6 +34,9 @@ def test_review_detects_gap_limit_skip_and_defense_pauses_new_buys(tmp_path, mon
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "review_test.db")
     db.init_db()
     monkeypatch.setattr(simulation, "iso_now", lambda: "2026-12-27T13:00:00+08:00")
+    # V3.8: account creation picks the previous close signal only outside weekday trading hours (real now_cn()).
+    # Freeze now_cn() to a weekend afternoon so this test is independent of the wall clock (Monday midday runs).
+    monkeypatch.setattr(simulation, "now_cn", lambda: datetime(2026, 12, 27, 16, 0, 0, tzinfo=timezone(timedelta(hours=8))))
     monkeypatch.setattr(review, "iso_now", lambda: "2026-12-28T16:00:00+08:00")
     test_strategy = {
         "id": "_test_review", "name": "复盘单元策略", "group": "improved", "source": "test", "buy_cn": "测试买入", "sell_cn": "测试卖出",

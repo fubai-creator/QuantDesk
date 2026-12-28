@@ -1,6 +1,8 @@
 """V3.7 regression tests: super admin, permission matrix, account/login caps and 300-bar K-line.
 
-Contract: ``build/v37_contract.md`` (QuantDesk 3.7.0, SQLite schema 10).
+Contract: ``build/v37_contract.md`` (QuantDesk 3.7.0). This regression suite is
+maintained against the current release, so schema/version checks track the
+current schema (11 since V3.8) instead of pinning the V3.7 patch version.
 
 Isolation rules for this file
 -----------------------------
@@ -62,8 +64,7 @@ MSG_ONLY_SUPER_MANAGE = "只有超级管理员可以管理管理员账号。"
 MSG_ONLY_SUPER_CREATE = "只有超级管理员可以创建或设置管理员账号。"
 MSG_ONLY_SUPER_SETTINGS = "只有超级管理员可以修改系统设置。"
 
-EXPECTED_VERSION = "3.7.0"
-EXPECTED_SCHEMA = 10
+EXPECTED_SCHEMA = 11  # schema at V3.8; the V3.7 behaviours below still apply on top of it
 DEFAULT_MAX_USERS = 20
 DEFAULT_MAX_SESSIONS = 3
 
@@ -209,6 +210,10 @@ def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _version_tuple(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in str(version).split(".") if part.isdigit())
+
+
 def _request(client: TestClient, method: str, path: str, headers: dict | None = None, payload: dict | None = None):
     kwargs: dict = {"headers": headers or {}}
     if payload is not None:
@@ -291,7 +296,7 @@ def _setup_roles(client: TestClient) -> SimpleNamespace:
 
 
 # ---------------------------------------------------------------------------
-# Schema v10 / schema-v9 migration helpers
+# Schema v11 / schema-v9 migration helpers
 # ---------------------------------------------------------------------------
 SCHEMA9_STUB_SQL = """
 CREATE TABLE schema_migrations (
@@ -418,16 +423,16 @@ def _fake_stock_cache() -> dict:
 
 
 # ===========================================================================
-# 1. Schema v10, bootstrap super admin, public is_super
+# 1. Current schema (v11 since V3.8), bootstrap super admin, public is_super
 # ===========================================================================
-def test_fresh_schema_v10_bootstrap_is_super_admin_and_status_defaults(v37_env):
-    assert __version__ == EXPECTED_VERSION
+def test_fresh_schema_v11_bootstrap_is_super_admin_and_status_defaults(v37_env):
+    assert _version_tuple(__version__) >= (3, 7, 0)
     assert db.SCHEMA_VERSION >= EXPECTED_SCHEMA
 
     with db.read_conn() as conn:
         user_columns = {r["name"]: dict(r) for r in conn.execute("PRAGMA table_info(users)").fetchall()}
         versions = [r["version"] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()]
-    assert "super_admin" in user_columns, "schema v10 must add users.super_admin"
+    assert "super_admin" in user_columns, "schema v10+ must add users.super_admin"
     column = user_columns["super_admin"]
     assert column["type"].upper() == "INTEGER" and column["notnull"] == 1 and str(column["dflt_value"]) == "0"
     assert EXPECTED_SCHEMA in versions and db.SCHEMA_VERSION in versions
@@ -545,7 +550,7 @@ def test_schema9_migration_is_visible_through_auth_api(api_env):
     status_body = status.json()
     assert status_body["needs_setup"] is False and status_body["user_count"] == 4
     assert status_body["max_users"] == DEFAULT_MAX_USERS and status_body["max_sessions_per_user"] == DEFAULT_MAX_SESSIONS
-    assert status_body["version"] == EXPECTED_VERSION and status_body["schema"] == db.SCHEMA_VERSION >= EXPECTED_SCHEMA
+    assert status_body["version"] == __version__ and status_body["schema"] == db.SCHEMA_VERSION >= EXPECTED_SCHEMA
 
     # The migrated super admin logs in normally and is flagged is_super in login + me.
     super_user, super_token = _login_api(client, "admin2", PWD)
@@ -1436,7 +1441,7 @@ def test_auth_status_me_sessions_and_overview_expose_limits_and_super_flags(api_
     assert status["needs_setup"] is False and status["has_users"] is True and status["allow_registration"] is True
     assert status["user_count"] == 3 and status["max_users"] == 7 and status["max_sessions_per_user"] == 4
     assert status["registration_full"] is False
-    assert status["version"] == EXPECTED_VERSION and status["schema"] == db.SCHEMA_VERSION >= EXPECTED_SCHEMA
+    assert status["version"] == __version__ and status["schema"] == db.SCHEMA_VERSION >= EXPECTED_SCHEMA
 
     # --- /api/auth/me: limits + active_sessions + is_super; current flag follows the presented token ---
     _, member_token2 = _login_api(client, "member", PWD)
@@ -1496,7 +1501,7 @@ def test_auth_status_me_sessions_and_overview_expose_limits_and_super_flags(api_
         resp = client.get("/api/admin/overview", headers=headers)
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert body["version"] == EXPECTED_VERSION and body["schema"] == db.SCHEMA_VERSION >= EXPECTED_SCHEMA
+        assert body["version"] == __version__ and body["schema"] == db.SCHEMA_VERSION >= EXPECTED_SCHEMA
         viewer = body["viewer"]
         assert viewer["username"] == viewer_name and viewer["role"] == "admin" and viewer["is_super"] is viewer_is_super
         assert isinstance(viewer["is_super"], bool)
