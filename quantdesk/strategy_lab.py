@@ -173,6 +173,51 @@ STRATEGIES: list[dict[str, Any]] = [
         "sell": lambda f: (f["close"] < f["ma20"]).fillna(False),
         "stop_loss_pct": 0.08, "trail_stop_pct": 0.08, "flow_required": False,
     },
+    # ------------------------------------------------------------------
+    # V3.8 short-term research candidates (116-liquid-stock pool, Sina money flow
+    # 2026-07-03~2026-12-25 = 120 trading days only). HIGH RISK research candidates,
+    # NOT validated strategies. See docs/STRATEGY_RESEARCH.md and the 2026-12-28
+    # daily review. Rules are point-in-time at T close, fill at T+1 open.
+    # ------------------------------------------------------------------
+    {
+        "id": "v38_flow_mom_strong",
+        "name": "研究候选 · 短线资金强势·2日（高风险）",
+        "group": "short_term", "source": "V3.8研究：116只流动性池，2026-07-03~12-25（120交易日，Sina资金流）",
+        "backtest_window": ["2026-07-03", "2026-12-25"],
+        "buy_cn": "当日及5日主力资金净流入，今日涨幅≥3%，量比≥1.5，非涨停；按资金强度排序",
+        "sell_cn": "持有2个交易日到期（T+3开盘卖），或收盘跌破成本5%止损",
+        "ths_buy": "主力资金当日和5日净流入，今日涨幅大于3%，量比大于1.5，且不是涨停",
+        "ths_sell": "持有2个交易日后卖出，或收盘跌破买入价5%止损",
+        "display_rule": "买入：主力资金当日和5日净流入、今日涨幅≥3%、量比≥1.5、非涨停；卖出：持有2日或收盘-5%止损；高开>5%不追",
+        "definition": "main_net>0且5日main_net>0；ret1>=3%；vol_ratio5>=1.5；ret1<limit_pct*100-0.4；T+1开盘不涨停且高开<=5%；score=0.5*main_net_rate+0.5*main_net_5d_rate；最多5只；持有2日或收盘<=成本*0.95离场",
+        "thesis": "跟随短期大单持续流入+当日走强+放量的强势股，2日持有；120日样本内收益最高（+14.50%）但回撤大（-21.45%），仅120日流动池样本，属高风险研究候选，不是稳健有效策略。",
+        "buy": lambda f: ((f["main_net"] > 0) & (f["main_net_5d"] > 0) & (f["ret1"] >= 3.0)
+                          & (f["vol_ratio5"] >= 1.5) & (~(f["ret1"] >= (f["limit_pct"] * 100.0 - 0.4)))).fillna(False),
+        "score": lambda f: 0.5 * f["main_net_rate"] + 0.5 * f["main_net_5d_rate"],
+        "sell": lambda f: pd.Series(False, index=f.index),
+        "stop_loss_pct": 0.05, "trail_stop_pct": None, "max_hold_days": 2, "max_entry_gap_pct": 5.0, "flow_required": True,
+    },
+    {
+        "id": "v38_flow_mom_cool",
+        "name": "研究候选 · 短线资金动量+过热过滤·2日（高风险）",
+        "group": "short_term", "source": "V3.8研究：116只流动性池，2026-07-03~12-25（120交易日，Sina资金流）",
+        "backtest_window": ["2026-07-03", "2026-12-25"],
+        "buy_cn": "当日及5日主力资金净流入且流入率居前，今日涨幅1%~6%，5日涨幅3%~12%，RSI50~70，量比≥1.2，获利盘≤85%，成本上方≤10%，非涨停",
+        "sell_cn": "持有2个交易日到期（T+3开盘卖），或收盘跌破成本5%止损",
+        "ths_buy": "主力资金当日和5日净流入，当日主力净流入率大于2%，5日主力净流入率大于1%，今日涨幅在1%到6%，5日涨幅在3%到12%，RSI在50到70，量比大于1.2，获利盘小于85%，收盘价比主力成本高不超过10%，且不是涨停",
+        "ths_sell": "持有2个交易日后卖出，或收盘跌破买入价5%止损",
+        "display_rule": "买入：资金净流入率居前+涨幅温和+RSI50~70+获利盘≤85%+成本上方≤10%+非涨停；卖出：持有2日或收盘-5%止损；高开>5%不追",
+        "definition": "main_net>0且5日main_net>0；main_net_rate>=2%且main_net_5d_rate>=1%；ret1在1%~6%；ret5在3%~12%；rsi14在50~70；vol_ratio5>=1.2；profit_ratio<=85%；cost_dev_pct<=10%；非涨停；T+1高开<=5%；score=main_net_5d_rate；最多5只；持有2日或收盘<=成本*0.95离场",
+        "thesis": "资金流入+温和上涨+不过热；回撤低于强势版（-15.20% vs -21.45%），但7-9月为负（-4.62%）、平均每笔仅+0.16%，仅120日样本，仅适合小仓研究。",
+        "buy": lambda f: ((f["main_net"] > 0) & (f["main_net_5d"] > 0) & (f["main_net_rate"] >= 2.0) & (f["main_net_5d_rate"] >= 1.0)
+                          & (f["ret1"] >= 1.0) & (f["ret1"] <= 6.0) & (f["ret5"] >= 3.0) & (f["ret5"] <= 12.0)
+                          & (f["rsi14"] >= 50.0) & (f["rsi14"] <= 70.0) & (f["vol_ratio5"] >= 1.2)
+                          & (f["profit_ratio"] <= 85.0) & (f["cost_dev_pct"] <= 10.0)
+                          & (~(f["ret1"] >= (f["limit_pct"] * 100.0 - 0.4)))).fillna(False),
+        "score": lambda f: f["main_net_5d_rate"],
+        "sell": lambda f: pd.Series(False, index=f.index),
+        "stop_loss_pct": 0.05, "trail_stop_pct": None, "max_hold_days": 2, "max_entry_gap_pct": 5.0, "flow_required": True,
+    },
 ]
 
 STRATEGY_BY_ID = {s["id"]: s for s in STRATEGIES}
@@ -225,6 +270,7 @@ def load_features(force: bool = False) -> dict[str, Any]:
         if feats.empty or len(feats) < BACKTEST_DEFAULTS["min_bars"]:
             continue
         feats["limit_pct"] = _limit_pct(it["code"], it["name"])
+        feats["limit_up_today"] = pd.to_numeric(feats["ret1"], errors="coerce") >= (feats["limit_pct"] * 100.0 - 0.4)
         stocks[sym] = {"meta": it, "df": feats}
     _FEATURES_CACHE = {"key": key, "universe": uni, "stocks": stocks}
     return _FEATURES_CACHE
@@ -311,7 +357,7 @@ def run_backtest(strategy: dict[str, Any], stocks: dict[str, dict[str, Any]] | N
                  params: dict[str, Any] | None = None) -> dict[str, Any]:
     """Run one long-only portfolio backtest and return metrics, equity curve and trades."""
 
-    p = {**BACKTEST_DEFAULTS, **(params or {})}
+    p = {**BACKTEST_DEFAULTS, **{k: v for k, v in (strategy.get("params") or {}).items()}, **(params or {})}
     if initial_cash is not None:
         p["initial_cash"] = initial_cash
     if stocks is None:
@@ -319,18 +365,28 @@ def run_backtest(strategy: dict[str, Any], stocks: dict[str, dict[str, Any]] | N
     dates = [d for d in _closed_bar_dates(stocks) if start <= d <= end]
     if not dates:
         raise ValueError("回测区间没有交易日数据")
+    date_idx = {d: i for i, d in enumerate(dates)}
     # Precompute buy/sell masks per symbol.
     masks: dict[str, tuple[pd.Series, pd.Series, pd.Series, pd.Series, pd.Series]] = {}
     for sym, s in stocks.items():
         f = s["df"]
         try:
             buy = strategy["buy"](f).fillna(False).astype(bool).to_numpy()
-            sell = strategy["sell"](f).fillna(False).astype(bool).to_numpy()
+            sell_fn = strategy.get("sell")
+            sell = sell_fn(f).fillna(False).astype(bool).to_numpy() if callable(sell_fn) else np.zeros(len(f), dtype=bool)
         except Exception:
             buy = np.zeros(len(f), dtype=bool)
             sell = np.zeros(len(f), dtype=bool)
         lookup = {d: i for i, d in enumerate(f["date"].astype(str))}
         masks[sym] = (lookup, f, buy, sell, pd.Series(True, index=f.index))
+    ranks: dict[str, np.ndarray] = {}
+    rank_fn = strategy.get("rank") or strategy.get("score")
+    if callable(rank_fn):
+        for sym, s in stocks.items():
+            try:
+                ranks[sym] = pd.to_numeric(rank_fn(s["df"]), errors="coerce").fillna(-1e9).to_numpy(dtype=float)
+            except Exception:
+                ranks[sym] = np.full(len(s["df"]), -1e9)
     bench = _benchmark_series(stocks, _closed_bar_dates(stocks), start, end)
     cash = float(p["initial_cash"])
     positions: dict[str, dict[str, Any]] = {}
@@ -398,6 +454,12 @@ def run_backtest(strategy: dict[str, Any], stocks: dict[str, dict[str, Any]] | N
             if open_px >= prev_close * (1.0 + lim - 0.002):
                 events.append({"date": d, "symbol": sym, "type": "buy_skipped_limit_up"})
                 continue
+            max_gap = strategy.get("max_entry_gap_pct")
+            if max_gap is not None:
+                gap_pct = (open_px / prev_close - 1.0) * 100.0 if prev_close else 0.0
+                if gap_pct > float(max_gap):
+                    events.append({"date": d, "symbol": sym, "type": "buy_skipped_gap_too_high", "gap_pct": round(gap_pct, 2)})
+                    continue
             fill = open_px * (1.0 + p["slippage"])
             budget = min(cash, prev_equity * float(p["position_pct"]))
             gross_budget = budget / (1.0 + p["fee_rate"])
@@ -456,18 +518,26 @@ def run_backtest(strategy: dict[str, Any], stocks: dict[str, dict[str, Any]] | N
                 pos["peak_close"] = max(float(pos.get("peak_close", px_close)), px_close)
                 stop_hit = bool(pos.get("stop_price")) and float(f.at[i, "close"]) <= float(pos["stop_price"])
                 trail_hit = bool(strategy.get("trail_stop_pct")) and px_close <= float(pos["peak_close"]) * (1.0 - float(strategy["trail_stop_pct"]))
-                exit_signal = bool(sell[i]) or stop_hit or trail_hit
+                held = date_idx.get(d, 0) - date_idx.get(pos["entry_date"], date_idx.get(d, 0)) + 1
+                hold_exit = strategy.get("max_hold_days") is not None and held >= int(strategy["max_hold_days"])
+                exit_signal = bool(sell[i]) or stop_hit or trail_hit or hold_exit
                 if exit_signal:
                     if stop_hit:
                         reason = "收盘止损-%.0f%%" % (float(strategy.get("stop_loss_pct") or 0.0) * 100.0)
                     elif trail_hit:
                         reason = "移动止盈：自持仓期最高收盘回撤%.0f%%" % (float(strategy["trail_stop_pct"]) * 100.0)
+                    elif hold_exit:
+                        reason = "持有到期：最长%d日，次日开盘卖出" % int(strategy["max_hold_days"])
                     else:
                         reason = "卖出信号：" + strategy["sell_cn"]
                     next_pending_sells.append({"symbol": sym, "reason": reason})
             else:
                 if bool(buy[i]):
-                    next_pending_buys.append({"symbol": sym, "code": f"", "name": "", "reason": "买入信号：" + strategy["buy_cn"]})
+                    rk = float(ranks[sym][i]) if sym in ranks and i < len(ranks[sym]) else 0.0
+                    next_pending_buys.append({"symbol": sym, "code": f"", "name": "", "rank": rk, "reason": "买入信号：" + strategy["buy_cn"]})
+        if ranks:
+            # Higher rank first when there are more signals than free slots; stable otherwise.
+            next_pending_buys.sort(key=lambda o: -(o.get("rank") or 0.0))
         # Fill metadata names
         for o in next_pending_buys:
             meta = stocks[o["symbol"]]["meta"]
@@ -494,14 +564,38 @@ def evaluate_windows(strategy: dict[str, Any], stocks: dict[str, dict[str, Any]]
 
     if stocks is None:
         stocks = load_features()["stocks"]
-    full = run_backtest(strategy, stocks, start=FULL_START, end=OOS_END)
-    train = run_backtest(strategy, stocks, start=TRAIN_START, end=TRAIN_END)
-    oos = run_backtest(strategy, stocks, start=OOS_START, end=OOS_END)
+    bw = strategy.get("backtest_window")
+    if bw:
+        # V3.8 flow strategies: history only has ~120 trading days of money-flow data
+        # (2026-07-03~2026-12-25). Evaluate on that window and split it into an earlier
+        # calibration block and a later validation block. Both are short and there is no
+        # independent long training period -> research candidate only.
+        full_start, full_end = str(bw[0]), str(bw[1])
+        calib_end, valid_start = "2026-09-30", "2026-10-08"
+        full = run_backtest(strategy, stocks, start=full_start, end=full_end)
+        train = run_backtest(strategy, stocks, start=full_start, end=calib_end)
+        oos = run_backtest(strategy, stocks, start=valid_start, end=full_end)
+        window_note = (
+            f"资金流策略研究窗口：全期 {full_start}~{full_end}（约120个交易日）；"
+            f"train=7–9月校准段（{full_start}~{calib_end}）；oos=10–12月验证段（{valid_start}~{full_end}）。"
+            "资金流历史短、无独立长期训练期，阈值也在全样本上参考过；仅研究候选，不保证未来收益。"
+        )
+    else:
+        full_start, full_end = FULL_START, OOS_END
+        full = run_backtest(strategy, stocks, start=FULL_START, end=OOS_END)
+        train = run_backtest(strategy, stocks, start=TRAIN_START, end=TRAIN_END)
+        oos = run_backtest(strategy, stocks, start=OOS_START, end=OOS_END)
+        window_note = (
+            f"全期={FULL_START}~{OOS_END}；train={TRAIN_START}~{TRAIN_END}；oos={OOS_START}~{OOS_END}。"
+            "样本外也用于候选筛选，非完全盲测。"
+        )
     return {
         "id": strategy["id"], "name": strategy["name"], "group": strategy["group"], "source": strategy.get("source", ""),
         "buy_cn": strategy["buy_cn"], "sell_cn": strategy["sell_cn"], "ths_buy": strategy.get("ths_buy", strategy["buy_cn"]), "ths_sell": strategy.get("ths_sell", strategy["sell_cn"]), "display_rule": strategy["display_rule"],
         "definition": strategy["definition"], "thesis": strategy.get("thesis", ""),
-        "flow_required": strategy.get("flow_required", False), "stop_loss_pct": strategy.get("stop_loss_pct"),
+        "flow_required": strategy.get("flow_required", False), "stop_loss_pct": strategy.get("stop_loss_pct"), "trail_stop_pct": strategy.get("trail_stop_pct"),
+        "max_hold_days": strategy.get("max_hold_days"), "max_entry_gap_pct": strategy.get("max_entry_gap_pct"),
+        "backtest_window": [full_start, full_end], "window_note": window_note,
         "full": full, "train": train, "oos": oos, "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
 
@@ -509,7 +603,7 @@ def evaluate_windows(strategy: dict[str, Any], stocks: dict[str, dict[str, Any]]
 def public_catalog() -> list[dict[str, Any]]:
     """Serializable strategy metadata for API/UI."""
 
-    cols = ["id", "name", "group", "source", "buy_cn", "sell_cn", "ths_buy", "ths_sell", "display_rule", "definition", "thesis", "flow_required", "stop_loss_pct"]
+    cols = ["id", "name", "group", "source", "buy_cn", "sell_cn", "ths_buy", "ths_sell", "display_rule", "definition", "thesis", "flow_required", "stop_loss_pct", "trail_stop_pct", "max_hold_days", "max_entry_gap_pct", "backtest_window"]
     out = []
     for s in STRATEGIES:
         d = {k: s.get(k) for k in cols}

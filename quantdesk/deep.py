@@ -296,7 +296,7 @@ def fetch_batch_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def get_flow_history(symbol: str) -> tuple[list[dict[str, Any]], str]:
+def get_flow_history(symbol: str, allow_fetch: bool = True) -> tuple[list[dict[str, Any]], str]:
     """Sina four-tier money flow (super/large/medium/small), cached. Returns (rows, quality)."""
 
     kind = "sina_flow"
@@ -305,6 +305,8 @@ def get_flow_history(symbol: str) -> tuple[list[dict[str, Any]], str]:
         cached = [dict(x) for x in conn.execute("SELECT * FROM fund_flow_daily WHERE symbol=? ORDER BY trade_date ASC", (symbol,)).fetchall()]
     if cached and _fresh(symbol, kind, ttl):
         return cached, "cache"
+    if not allow_fetch:
+        return cached, ("cache_fallback" if cached else "unavailable")
     if not _fresh(symbol, kind, ttl):
         try:
             url = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_lscjfb"
@@ -373,13 +375,15 @@ def _fetch_minute_rows(symbol: str) -> list[dict[str, Any]]:
     return rows
 
 
-def get_minute_data(symbol: str) -> tuple[list[dict[str, Any]], str]:
+def get_minute_data(symbol: str, allow_fetch: bool = True) -> tuple[list[dict[str, Any]], str]:
     kind = "tencent_minute"
-    ttl = 90.0 if is_trading_time() else 21600.0
+    ttl = 300.0 if is_trading_time() else 21600.0
     with db.read_conn() as conn:
         cached = [dict(x) for x in conn.execute("SELECT symbol,trade_date,minute,price,volume,amount FROM minute_bars WHERE symbol=? ORDER BY trade_date ASC,minute ASC", (symbol,)).fetchall()]
     if cached and _fresh(symbol, kind, ttl):
         return cached, "cache"
+    if not allow_fetch:
+        return cached, ("cache_fallback" if cached else "unavailable")
     if not _fresh(symbol, kind, ttl):
         try:
             rows = _fetch_minute_rows(symbol)
@@ -399,7 +403,7 @@ def get_minute_data(symbol: str) -> tuple[list[dict[str, Any]], str]:
     return cached, ("cache_fallback" if cached else "unavailable")
 
 
-def get_notices(symbol: str, force: bool = False) -> list[dict[str, Any]]:
+def get_notices(symbol: str, force: bool = False, allow_fetch: bool = True) -> list[dict[str, Any]]:
     kind = "notices"
     ttl = 1800.0 if is_trading_time() else 7200.0
     with db.read_conn() as conn:
@@ -407,6 +411,8 @@ def get_notices(symbol: str, force: bool = False) -> list[dict[str, Any]]:
     if cached and _fresh(symbol, kind, ttl) and not force:
         return cached
     if _fresh(symbol, kind, ttl, error_ttl=450) and not force:
+        return cached
+    if not allow_fetch and not force:
         return cached
     try:
         now = now_cn()
@@ -439,7 +445,7 @@ def get_notices(symbol: str, force: bool = False) -> list[dict[str, Any]]:
         return cached
 
 
-def get_media_news(symbol: str, name: str) -> list[dict[str, Any]]:
+def get_media_news(symbol: str, name: str, allow_fetch: bool = True) -> list[dict[str, Any]]:
     kind = "media_news"
     ttl = 900.0 if is_trading_time() else 3600.0
     with db.read_conn() as conn:
@@ -447,6 +453,8 @@ def get_media_news(symbol: str, name: str) -> list[dict[str, Any]]:
     if cached and _fresh(symbol, kind, ttl):
         return cached
     if _fresh(symbol, kind, ttl, error_ttl=300):
+        return cached
+    if not allow_fetch:
         return cached
     try:
         from urllib.parse import quote
@@ -502,7 +510,7 @@ def _safe_float(v: Any) -> float | None:
         return None
 
 
-def get_research(symbol: str, force: bool = False) -> list[dict[str, Any]]:
+def get_research(symbol: str, force: bool = False, allow_fetch: bool = True) -> list[dict[str, Any]]:
     kind = "research"
     ttl = 43200.0
     with db.read_conn() as conn:
@@ -510,6 +518,8 @@ def get_research(symbol: str, force: bool = False) -> list[dict[str, Any]]:
     if cached and _fresh(symbol, kind, ttl) and not force:
         return cached
     if _fresh(symbol, kind, ttl, error_ttl=1800) and not force:
+        return cached
+    if not allow_fetch and not force:
         return cached
     try:
         import akshare as ak
@@ -562,7 +572,7 @@ def get_market_sentiment(trade_date: str = "20261225") -> dict[str, Any]:
     if row:
         try:
             age = abs((now_cn() - datetime.fromisoformat(row["fetched_at"])).total_seconds())
-            if age < ttl:
+            if age < ttl and "limit_up_rows" in (json.loads(row["payload_json"]) if row and row["payload_json"] else {}):
                 d = json.loads(row["payload_json"])
                 d["source"] = "cache"
                 return d
@@ -571,10 +581,20 @@ def get_market_sentiment(trade_date: str = "20261225") -> dict[str, Any]:
     try:
         import akshare as ak
 
-        with contextlib.redirect_stderr(io.StringIO()):
-            zt = ak.stock_zt_pool_em(date=trade_date)
-            zb = ak.stock_zt_pool_zbgc_em(date=trade_date)
-            prev = ak.stock_zt_pool_previous_em(date=trade_date)
+        def _quiet(fn):
+            def run():
+                with contextlib.redirect_stderr(io.StringIO()):
+                    return fn()
+            return run
+
+        # The three Eastmoney pool endpoints are independent; fetch them concurrently.
+        with cf.ThreadPoolExecutor(max_workers=3, thread_name_prefix="qd-zt") as pool:
+            f_zt = pool.submit(_quiet(lambda: ak.stock_zt_pool_em(date=trade_date)))
+            f_zb = pool.submit(_quiet(lambda: ak.stock_zt_pool_zbgc_em(date=trade_date)))
+            f_prev = pool.submit(_quiet(lambda: ak.stock_zt_pool_previous_em(date=trade_date)))
+            zt = f_zt.result()
+            zb = f_zb.result()
+            prev = f_prev.result()
         zt_n, zb_n = len(zt), len(zb)
         if zt_n + zb_n == 0:
             raise ValueError("empty limit pools")
@@ -588,6 +608,61 @@ def get_market_sentiment(trade_date: str = "20261225") -> dict[str, Any]:
         prev_chg = pd.to_numeric(prev.get("涨跌幅"), errors="coerce").dropna() if prev is not None and not prev.empty else pd.Series(dtype=float)
         prev_avg = float(prev_chg.mean()) if len(prev_chg) else 0.0
         prev_up_ratio = float((prev_chg > 0).mean() * 100.0) if len(prev_chg) else 0.0
+        # Yesterday's limit-up stocks that hit the limit again today (board-aware threshold).
+        prev_again = 0
+        if prev is not None and not prev.empty and "涨跌幅" in prev.columns:
+            for _, pr in prev.iterrows():
+                try:
+                    chg = float(pr.get("涨跌幅"))
+                    pcode = str(pr.get("代码") or "").split(".")[0].zfill(6)
+                    pname = str(pr.get("名称") or "").upper()
+                    if pcode.startswith(("300", "301", "688", "689")):
+                        th = 20.0
+                    elif "ST" in pname:
+                        th = 5.0
+                    else:
+                        th = 10.0
+                    if chg >= th - 0.3:
+                        prev_again += 1
+                except (TypeError, ValueError):
+                    continue
+        boards_dist: dict[str, int] = {}
+        limit_up_rows: list[dict[str, Any]] = []
+        if "连板数" in zt.columns and not zt.empty:
+            vals = pd.to_numeric(zt["连板数"], errors="coerce").fillna(1).astype(int)
+            boards_dist = {str(int(k)): int(v) for k, v in vals.value_counts().sort_index().items()}
+            for _, zr in zt.iterrows():
+                try:
+                    boards = int(pd.to_numeric(zr.get("连板数"), errors="coerce") or 1)
+                except (TypeError, ValueError):
+                    boards = 1
+                code = str(zr.get("代码") or "").split(".")[0].zfill(6)
+                def _fnum(v: Any) -> float | None:
+                    try:
+                        f = float(v)
+                        return f if math.isfinite(f) else None
+                    except (TypeError, ValueError):
+                        return None
+                seal = _fnum(zr.get("封板资金"))
+                amount = _fnum(zr.get("成交额"))
+                float_cap = _fnum(zr.get("流通市值"))
+                limit_up_rows.append({
+                    "code": code,
+                    "symbol": ("sh" if code.startswith("6") else "sz") + code,
+                    "name": str(zr.get("名称") or ""),
+                    "price": _fnum(zr.get("最新价")),
+                    "change_pct": _fnum(zr.get("涨跌幅")),
+                    "boards": boards,
+                    "seal_wan": round((seal or 0.0) / 10000.0, 1) if seal is not None else None,
+                    "broken": int(_fnum(zr.get("炸板次数")) or 0),
+                    "turnover_rate": _fnum(zr.get("换手率")),
+                    "industry": str(zr.get("所属行业") or ""),
+                    "amount_yi": round((amount or 0.0) / 1e8, 2) if amount is not None else None,
+                    "float_cap_yi": round((float_cap or 0.0) / 1e8, 2) if float_cap is not None else None,
+                    "first_seal": str(zr.get("首次封板时间") or ""),
+                })
+            limit_up_rows.sort(key=lambda x: (-int(x.get("boards") or 1), -(x.get("seal_wan") or 0.0), x.get("code") or ""))
+            limit_up_rows = limit_up_rows[:60]
         broken_score = float(np.interp(broken_rate, [0, 10, 20, 30, 40, 50, 60, 80], [100, 90, 80, 68, 56, 42, 28, 10]))
         prev_score = float(np.interp(prev_avg, [-5, -3, -1.5, 0, 2, 4, 7], [0, 20, 40, 55, 72, 90, 100]))
         height_score = float(np.interp(max_boards, [1, 2, 3, 4, 5, 6, 8, 12], [20, 35, 55, 70, 82, 92, 100, 95]))
@@ -595,7 +670,9 @@ def get_market_sentiment(trade_date: str = "20261225") -> dict[str, Any]:
         out = {
             "available": True, "trade_date": trade_date, "limit_up_pool": zt_n, "broken_board_pool": zb_n, "broken_rate_pct": round(broken_rate, 1),
             "max_boards": max_boards, "highest_board_names": highest_names, "prev_limit_up_count": int(len(prev_chg)), "prev_limit_up_avg_chg_pct": round(prev_avg, 2),
-            "prev_limit_up_up_ratio_pct": round(prev_up_ratio, 1), "micro_sentiment_score": micro, "broken_score": round(broken_score, 1),
+            "prev_limit_up_up_ratio_pct": round(prev_up_ratio, 1), "prev_limit_up_again_limit": prev_again,
+            "boards_distribution": boards_dist, "limit_up_rows": limit_up_rows,
+            "micro_sentiment_score": micro, "broken_score": round(broken_score, 1),
             "follow_through_score": round(prev_score, 1), "height_score": round(height_score, 1), "source": "东方财富涨跌停池（经 AKShare）", "fetched_at": iso_now(),
         }
         with db.write_conn() as conn:
@@ -1152,29 +1229,63 @@ def _assemble_one(item: dict[str, Any], history: pd.DataFrame | None, quote: dic
     return {"order_flow_raw": raw_flow, "chip": chip, "news": news}
 
 
-def enrich_shortlist(items: list[dict[str, Any]], histories: dict[str, pd.DataFrame], *, max_workers: int = 6) -> list[dict[str, Any]]:
-    """Attach deep evidence and scores to the technical shortlist. Slow upstreams are cached in SQLite."""
+def enrich_shortlist(items: list[dict[str, Any]], histories: dict[str, pd.DataFrame], *, max_workers: int = 12, warm_budget: float = 3.0, minute_budget: float = 12.0) -> list[dict[str, Any]]:
+    """Attach deep evidence and scores to the technical shortlist.
+
+    Slow upstreams (historical money flow, notices, media, research) are cached in SQLite and
+    warmed in the background *after* assembly, so one slow news request can never block the
+    whole market refresh and background JSON/DB work cannot slow the CPU-bound assembly via
+    the GIL. Assembly uses the cache only; the next refresh picks up whatever the background
+    warmers filled in. Quotes and technicals are always waited for; minute bars get a bounded
+    concurrent budget (24 workers) and the rest continue in the background.
+    """
 
     if not items:
         return items
     started = time.time()
     symbols = [x["symbol"] for x in items]
     quotes = fetch_batch_quotes(symbols)
-    # Warm slow caches concurrently (each adapter is independently fail-soft and DB-cached).
-    with cf.ThreadPoolExecutor(max_workers=max_workers) as pool:
-        list(pool.map(_warm_slow, items))
-    # Five-day minute bars: Tencent; 6 concurrent requests, cached in DB.
-    with cf.ThreadPoolExecutor(max_workers=8) as pool:
-        list(pool.map(get_minute_data, symbols))
+    LOG.info("deep stage quotes(%d): %.1fs", len(symbols), time.time() - started)
+    # Minute bars: concurrent fetch with a bounded budget. Whatever is not ready keeps warming
+    # in the background and will be picked up by the next refresh.
+    minute_pool = cf.ThreadPoolExecutor(max_workers=min(32, max(8, len(symbols))), thread_name_prefix="qd-minute")
+    minute_futs = [minute_pool.submit(get_minute_data, s) for s in symbols]
+    deadline = time.time() + max(0.0, float(minute_budget))
+    minute_done = 0
+    for fut in minute_futs:
+        remain = max(0.0, deadline - time.time())
+        try:
+            fut.result(timeout=remain)
+            minute_done += 1
+        except cf.TimeoutError:
+            break
+    minute_pool.shutdown(wait=False)
+    LOG.info(
+        "deep stage minutes(%d): minute_done=%d %.1fs (remaining minutes continue in background)",
+        len(items), minute_done, time.time() - started,
+    )
     tmp: list[dict[str, Any]] = []
-    for item in items:
+    def _assemble_cached(item: dict[str, Any]) -> dict[str, Any]:
         sym = item["symbol"]
-        flow_rows, _ = get_flow_history(sym)
-        minute_rows, _ = get_minute_data(sym)
-        notices = get_notices(sym)
-        media = get_media_news(sym, item["name"])
-        research = get_research(sym)
-        tmp.append(_assemble_one(item, histories.get(sym), quotes.get(sym, {}), flow_rows, minute_rows, notices, media, research))
+        # Cache-only reads: never block the refresh on a slow upstream here.
+        flow_rows, _ = get_flow_history(sym, allow_fetch=False)
+        minute_rows, _ = get_minute_data(sym, allow_fetch=False)
+        notices = get_notices(sym, allow_fetch=False)
+        media = get_media_news(sym, item["name"], allow_fetch=False)
+        research = get_research(sym, allow_fetch=False)
+        return _assemble_one(item, histories.get(sym), quotes.get(sym, {}), flow_rows, minute_rows, notices, media, research)
+
+    # Chip/heatmap/order-flow assembly is CPU-heavy (Python/pandas); thread-parallel assembly
+    # was slower due to the GIL, so keep it sequential but cache-only.
+    tmp = [_assemble_cached(item) for item in items]
+    LOG.info("deep stage assemble: %.1fs", time.time() - started)
+    # Now warm the slow caches in the background for the next refresh. Starting them only
+    # after assembly avoids GIL/DB contention that previously inflated assembly to ~29s.
+    warm_pool = cf.ThreadPoolExecutor(max_workers=min(8, max(2, len(items))), thread_name_prefix="qd-warm")
+    for it in items:
+        warm_pool.submit(_warm_slow, it)
+    warm_pool.shutdown(wait=False)
+    LOG.info("deep stage warmers started in background: %.1fs", time.time() - started)
     scored = score_order_flow([x["order_flow_raw"] for x in tmp])
     for item, part, flow in zip(items, tmp, scored):
         chip, news = part["chip"], part["news"]

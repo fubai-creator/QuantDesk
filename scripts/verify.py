@@ -1,11 +1,11 @@
-"""One-command health check for a running QuantDesk V3 server (V3.7 accounts-aware).
+"""One-command health check for a running QuantDesk V3 server (V3.8 accounts-aware).
 
 Usage:
   python scripts/verify.py --url http://127.0.0.1:8765 --token <访问口令> \
       --username <管理员用户名> --password <管理员密码>
 
 Environment fallbacks: QUANTDESK_ACCESS_TOKEN, QUANTDESK_VERIFY_USER, QUANTDESK_VERIFY_PASSWORD.
-V3.7 requires logging in with an **admin** account (normal APIs need a session; accounts/audit
+V3.8 requires logging in with an **admin** account (normal APIs need a session; accounts/audit
 checks are admin-only). Exits non-zero on unhealthy API, auth failure, DB/audit mismatch or
 missing V3 research fields.
 """
@@ -66,6 +66,8 @@ def main() -> int:
         accounts = session.get(base + "/api/accounts", timeout=20).json()
         market = session.get(base + "/api/market", timeout=60).json()
         strategies = session.get(base + "/api/strategies", timeout=30).json()
+        strategy_detail = session.get(base + "/api/strategies/v38_flow_mom_strong", timeout=30).json()
+        trade_plans = session.get(base + "/api/trade/plans", timeout=20).json()
         sim = session.get(base + "/api/sim", timeout=30).json()
         review = session.get(base + "/api/review", timeout=30).json()
         overview = session.get(base + "/api/admin/overview", timeout=30).json()
@@ -101,12 +103,12 @@ def main() -> int:
             span_days = 0
     try:
         version_parts = str(health.get("version", "0")).split(".")
-        version_ok = version_parts[0] == "3" and int(version_parts[1]) >= 7
+        version_ok = version_parts[0] == "3" and int(version_parts[1]) >= 8
     except (ValueError, IndexError):
         version_ok = False
-    check("version 3.7+", version_ok, str(health.get("version")))
+    check("version 3.8+", version_ok, str(health.get("version")))
     check("health ok", health.get("ok") is True)
-    check("V3.7 accounts enabled (schema v10 + users)", int(schema) >= 10 and int(stats.get("users_total") or 0) >= 1, f"schema={schema}, users={stats.get('users_total')}")
+    check("V3.8 accounts enabled (schema v11 + users)", int(schema) >= 11 and int(stats.get("users_total") or 0) >= 1, f"schema={schema}, users={stats.get('users_total')}")
     check("admin login + role check", login_data.get("user", {}).get("role") == "admin" and bool(users), f"user={login_data.get('user', {}).get('username')}, role={login_data.get('user', {}).get('role')}, is_super={login_data.get('user', {}).get('is_super')}")
     check("V3.7 protected super administrator present", int(stats.get("super_admins") or 0) >= 1 and any(u.get("is_super") for u in users), f"super_admins={stats.get('super_admins')}, viewer_is_super={viewer.get('is_super')}")
     check("V3.7 settings expose account/login limits", all(k in admin_settings for k in ("allow_registration", "max_users", "max_sessions_per_user", "user_count", "can_edit")) and int(admin_settings.get("max_sessions_per_user") or 0) >= 1, f"max_users={admin_settings.get('max_users')}, max_sessions_per_user={admin_settings.get('max_sessions_per_user')}, allow_registration={admin_settings.get('allow_registration')}")
@@ -124,14 +126,26 @@ def main() -> int:
     check("exchange funds included", int(meta.get("fund_count") or 0) > 2_000, str(meta.get("fund_count")))
     check("deep shortlist 60 + funds", len(market.get("advanced", [])) == 60 and len(market.get("fund_advanced", [])) >= 15, f"{len(market.get('advanced', []))} + {len(market.get('fund_advanced', []))}")
     check("smart-money factor available", int((market.get("deep_stats") or {}).get("smart_money_available") or 0) >= 59, str((market.get("deep_stats") or {}).get("smart_money_available")))
+    adv = market.get("advanced") or []
+    check("V3.8 overheat soft-penalty fields present", all(k in x for x in adv for k in ("risk_flags", "overheat_penalty", "action_score", "risk_level", "position_multiplier")), f"top: {adv[0].get('name') if adv else '—'} final={adv[0].get('final_score') if adv else '—'} action={adv[0].get('action_score') if adv else '—'} penalty={adv[0].get('overheat_penalty') if adv else '—'}")
+    check("V3.8 overheat is never a hard block", not any(any("短线过热" in str(b) for b in (x.get("block_reasons") or [])) for x in adv), "no '短线过热' block reasons")
+    action_formula = str((market.get("strategy") or {}).get("action_score_formula", ""))
+    check("V3.8 scoring_note + action formula", bool((market.get("meta") or {}).get("scoring_note")) and "action_score" in action_formula and "过热扣分" in action_formula and (market.get("strategy") or {}).get("overheat_policy") == "soft_penalty_only", "scoring_note + soft overheat policy present")
+    st = market.get("short_term") or {}
+    st_meta = st.get("meta") or {}
+    check("V3.8 short_term watchlist (momentum + limit_up + zt_stats)", len(st.get("momentum") or []) >= 1 and len(st.get("limit_up") or []) >= 1 and bool(st_meta.get("zt_stats")), f"momentum={len(st.get('momentum') or [])}, limit_up={len(st.get('limit_up') or [])}")
+    fb = st_meta.get("first_board_backtest") or {}
+    check("V3.8 first-board study shows both directions", bool((fb.get("first_board") or {}).get("n")) and bool(((fb.get("liquid116") or {}).get("first_board") or {}).get("n")) and bool(fb.get("disclaimer")), f"13d n={(fb.get('first_board') or {}).get('n')}, 116-pool n={((fb.get('liquid116') or {}).get('first_board') or {}).get('n')}")
     check("audit hash chain valid", chain.get("ok") is True, str(chain))
     check("real broker registry present", any(b.get("id") == "qmt_real" for b in accounts.get("brokers", [])), str([b.get("id") for b in accounts.get("brokers", [])]))
     check("no fake default paper account", not any(a.get("is_simulated") for a in accounts.get("accounts", [])), str([(a.get("id"), a.get("account_type")) for a in accounts.get("accounts", [])]))
     check("summary arithmetic", abs(float(summary.get("planned_amount") or 0) - sum((x.get("plan") or {}).get("estimated_amount", 0) for x in market.get("action_plan", []))) < 0.05, str(summary.get("planned_amount")))
     strat_list = strategies.get("strategies", [])
-    check("V3.2 strategy lab: 9 user examples + 2 validated candidates", len(strat_list) == 11 and sum(1 for x in strat_list if x.get("validated")) == 2, str(len(strat_list)))
+    check("V3.8 strategy lab: 9 examples + 2 validated + 2 short-term research candidates", len(strat_list) == 13 and sum(1 for x in strat_list if x.get("validated")) == 2 and sum(1 for x in strat_list if x.get("group") == "short_term") == 2, str(len(strat_list)))
     verified = [x for x in strat_list if x.get("validated") and (x.get("windows") or {}).get("oos", {}).get("total_return_pct", -999) > (x.get("windows") or {}).get("oos", {}).get("benchmark_return_pct", 0)]
     check("V3.2 validated candidates beat OOS benchmark", len(verified) == 2, str([x.get("id") for x in verified]))
+    check("V3.8 flow candidate report + window fields", strategy_detail.get("backtest_window") == ["2026-07-03", "2026-12-25"] and strategy_detail.get("max_hold_days") == 2 and strategy_detail.get("max_entry_gap_pct") == 5.0 and bool(strategy_detail.get("window_note")) and ((strategy_detail.get("full") or {}).get("metrics") or {}).get("trades_closed") == 221, f"full ret={((strategy_detail.get('full') or {}).get('metrics') or {}).get('total_return_pct')}%, mdd={((strategy_detail.get('full') or {}).get('metrics') or {}).get('max_drawdown_pct')}%")
+    check("V3.8 rule-trade plans endpoint", isinstance(trade_plans.get("plans"), list), f"{len(trade_plans.get('plans') or [])} plans for admin")
     sim_accounts = sim.get("accounts", [])
     check("V3.2 shadow simulation: 2 virtual accounts seeded", len(sim_accounts) == 2 and all(a["account"]["initial_cash"] == 100000 for a in sim_accounts), str([(a["account"]["id"], a["account"]["total_equity"]) for a in sim_accounts]))
     check("V3.2 shadow simulation is virtual only (no broker/同花顺 linkage)", "不连接券商" in str(sim.get("disclaimer", "")) and "不登录同花顺" in str(sim.get("disclaimer", "")), "disclaimer present")

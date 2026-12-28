@@ -42,6 +42,7 @@ from .config import (
 from . import db as db_module
 from . import deep as deep_engine
 from . import funds as fund_engine
+from . import short_term as short_term_engine
 from .factors import breadth_from_market, compute_technicals, extract_history, prepare_market, score_market
 from .llm import LLMError, call_llm, call_llm_stream, llm_status
 from .market import (
@@ -59,6 +60,15 @@ from .market import (
 LOG = logging.getLogger("quantdesk.service")
 _SERVICE: "QuantService | None" = None
 _SERVICE_LOCK = threading.Lock()
+
+# V3.8: explains the two score families to clients and to the AI assistant.
+SCORING_NOTE = (
+    "稳健模型（advanced/action_plan）：final_score 是原始深研加权分；final_rank 与 action_plan 按 "
+    "action_score = final_score − overheat_penalty 排序。过热只做软扣分与 risk_flags 风险标签，不再硬性拦截"
+    "（116只流动性池2025–2026样本：RSI≥75等过热信号次日开→收均值反而高于对照；真正负期望的是次日高开>7%追进）。"
+    "执行纪律：次日高开>5%–7%不追、不重仓追涨。short_term（短线强势/涨停观察）是独立的高风险研究模型，"
+    "不混入稳健执行计划，也不构成自动买入推荐。"
+)
 
 
 class QuantServiceError(RuntimeError):
@@ -263,6 +273,80 @@ def _block_reasons(item: dict[str, Any]) -> list[str]:
     return reasons
 
 
+def _fmt_num(value: Any, digits: int = 2, *, sign: bool = False) -> str:
+    """Format an optional numeric field without ever raising on missing intraday data."""
+
+    num = _f(value)
+    if num is None:
+        return "—"
+    return f"{num:+.{digits}f}" if sign else f"{num:.{digits}f}"
+
+
+def _overheat_risk(item: dict[str, Any]) -> tuple[float, list[str], bool]:
+    """Chase-risk *soft* penalty for the swing model (V3.8).
+
+    The raw ``final_score`` stays a pure weighted deep score; ranking / action plan use
+    ``action_score = final_score - overheat_penalty`` (soft ranking only).
+
+    V3.8 research (116-liquid-stock panel, 51,221 buyable samples, 2025-2026) found that
+    "overheated" signals (RSI>=75, ret5>=15%, profit ratio>=90%, cost premium>=10%,
+    daily gain>=7%) had *higher* next-day open-to-close returns than controls, not lower.
+    What actually had negative expectancy was chasing a big opening gap: T+1 open gap >7%
+    gave -2.00% open-to-close vs +0.27% control. Therefore overheat is no longer a hard
+    block; it only lowers the action score and attaches risk flags. Entry discipline is
+    "do not chase a gap >5-7%" (enforced by the rule strategies' max_entry_gap_pct).
+    Recommended penalty: 1 point per flag, +1 if 5-day gain >=20%, capped at 3.
+    Extreme readings / 3+ flags -> half position size (risk_level="high").
+    The 3rd return value is kept for signature compatibility and is always False.
+    """
+
+    t = item.get("technicals") or {}
+    r = item.get("raw") or {}
+    deep = item.get("deep") or {}
+    chip = deep.get("chip") or {}
+    ret5 = _f(r.get("zdf_d5")) or 0.0
+    rsi = _f(t.get("rsi14")) or 0.0
+    profit = _f(chip.get("profit_ratio_pct"))
+    prem = _f(chip.get("main_cost_premium_pct"))
+    chg = _f(item.get("change_pct")) if _f(item.get("change_pct")) is not None else (_f(r.get("zdf")) or 0.0)
+    flags: list[str] = []
+    if ret5 >= 15.0:
+        flags.append(f"5日涨幅 {ret5:.1f}%偏大")
+    if rsi >= 70.0:
+        flags.append(f"RSI {rsi:.0f}偏高")
+    if profit is not None and profit >= 85.0:
+        flags.append(f"获利盘 {profit:.0f}%偏高")
+    if prem is not None and prem >= 10.0:
+        flags.append(f"现价高于主力成本 {prem:.1f}%")
+    if chg >= 7.0:
+        flags.append(f"今日涨幅 {chg:.1f}%偏大")
+    penalty = min(3.0, float(len(flags)) + (1.0 if ret5 >= 20.0 else 0.0))
+    return penalty, flags, False
+
+
+def _overheat_level(item: dict[str, Any], penalty: float, flags: list[str]) -> tuple[str, float]:
+    """Risk level + suggested position multiplier (1.0 normal, 0.5 for high chase risk)."""
+
+    t = item.get("technicals") or {}
+    r = item.get("raw") or {}
+    chip = (item.get("deep") or {}).get("chip") or {}
+    ret5 = _f(r.get("zdf_d5")) or 0.0
+    rsi = _f(t.get("rsi14")) or 0.0
+    profit = _f(chip.get("profit_ratio_pct"))
+    prem = _f(chip.get("main_cost_premium_pct"))
+    chg = _f(item.get("change_pct")) if _f(item.get("change_pct")) is not None else (_f(r.get("zdf")) or 0.0)
+    extreme = (
+        rsi >= 80.0 or ret5 >= 20.0 or chg >= 9.5
+        or (profit is not None and profit >= 95.0)
+        or (prem is not None and prem >= 15.0)
+    )
+    if extreme or len(flags) >= 3:
+        return "high", 0.5
+    if flags or penalty > 0:
+        return "watch", 1.0
+    return "normal", 1.0
+
+
 def _strategy_reasons(item: dict[str, Any]) -> list[str]:
     t, r, f = item.get("technicals") or {}, item.get("raw") or {}, item.get("factors") or {}
     reasons: list[str] = []
@@ -271,14 +355,14 @@ def _strategy_reasons(item: dict[str, Any]) -> list[str]:
     if (_f(r.get("main_net_5d_wan"), 0) or 0) > 0:
         reasons.append(f"5日主力累计净流入 {(_f(r.get('main_net_5d_wan'), 0) or 0) / 10000:.2f} 亿元，资金有持续性。")
     if (_f(r.get("zdf_d5"), 0) or 0) > 0 and (_f(r.get("zdf_d20"), 0) or 0) > 0:
-        reasons.append(f"5日/20日涨幅 {r.get('zdf_d5'):.1f}% / {r.get('zdf_d20'):.1f}%，短中期动量同向。")
+        reasons.append(f"5日/20日涨幅 {_fmt_num(r.get('zdf_d5'), 1)}% / {_fmt_num(r.get('zdf_d20'), 1)}%，短中期动量同向。")
     if (_f(f.get("volume"), 0) or 0) >= 75 and (_f(f.get("flow"), 0) or 0) >= 75:
         reasons.append("量价与资金流因子同时处于全市场前列。")
     align = t.get("ma_alignment")
     if align:
         reasons.append(f"均线结构：{align}；MACD DIF {t.get('macd_dif')} / DEA {t.get('macd_dea')}，RSI {t.get('rsi14')}（{t.get('rsi_state')}）。")
     if (_f(r.get("turnover_yi"), 0) or 0) >= 2:
-        reasons.append(f"成交额 {r.get('turnover_yi'):.1f} 亿元，量比 {r.get('volume_ratio')}，换手 {r.get('turnover_rate'):.2f}%，小资金进出流动性充足。")
+        reasons.append(f"成交额 {_fmt_num(r.get('turnover_yi'), 1)} 亿元，量比 {_fmt_num(r.get('volume_ratio'), 2)}，换手 {_fmt_num(r.get('turnover_rate'), 2)}%，小资金进出流动性充足。")
     deep = item.get("deep") or {}
     flow = deep.get("order_flow") or {}
     chip = deep.get("chip") or {}
@@ -294,12 +378,12 @@ def _strategy_reasons(item: dict[str, Any]) -> list[str]:
         if flow.get("flow_divergence"):
             reasons.append(f"资金与价格：{flow.get('flow_divergence')}；主力连续净流入 {flow.get('main_inflow_streak', 0)} 日。")
     if chip.get("available"):
-        reasons.append(f"主力成本估算 ¥{chip.get('main_cost_estimate'):.2f}（{chip.get('main_cost_method')}），现价偏离 {float(chip.get('main_cost_premium_pct') or 0):+.2f}%；筹码平均成本 ¥{chip.get('chip_avg_cost'):.2f}，获利盘 {chip.get('profit_ratio_pct')}%，90%筹码宽度 {chip.get('concentration90_width_pct')}%。")
+        reasons.append(f"主力成本估算 ¥{_fmt_num(chip.get('main_cost_estimate'))}（{chip.get('main_cost_method') or '—'}），现价偏离 {_fmt_num(chip.get('main_cost_premium_pct'), 2, sign=True)}%；筹码平均成本 ¥{_fmt_num(chip.get('chip_avg_cost'))}，获利盘 {chip.get('profit_ratio_pct') if chip.get('profit_ratio_pct') is not None else '—'}%，90%筹码宽度 {chip.get('concentration90_width_pct') if chip.get('concentration90_width_pct') is not None else '—'}%。")
         if chip.get("super_avg_cost") is not None:
-            reasons.append(f"大单盈利结构（20日正净流入加权）：超大单平均成本 ¥{chip.get('super_avg_cost'):.2f}、平均浮盈 {float(chip.get('super_avg_profit_pct') or 0):+.2f}%、每股浮盈 ¥{float(chip.get('super_avg_pnl_per_share') or 0):+.2f}、估算浮盈 {float(chip.get('super_float_pnl_wan') or 0):+.0f} 万元；大单平均成本 ¥{chip.get('large_avg_cost'):.2f}、平均浮盈 {float(chip.get('large_avg_profit_pct') or 0):+.2f}%、估算浮盈 {float(chip.get('large_float_pnl_wan') or 0):+.0f} 万元；主力平均流入/流出比 {chip.get('main_inflow_outflow_ratio')}，大单盈利因子 {chip.get('smart_money_score')}。")
+            reasons.append(f"大单盈利结构（20日正净流入加权）：超大单平均成本 ¥{_fmt_num(chip.get('super_avg_cost'))}、平均浮盈 {_fmt_num(chip.get('super_avg_profit_pct'), 2, sign=True)}%、每股浮盈 ¥{_fmt_num(chip.get('super_avg_pnl_per_share'), 2, sign=True)}、估算浮盈 {_fmt_num(chip.get('super_float_pnl_wan'), 0, sign=True)} 万元；大单平均成本 ¥{_fmt_num(chip.get('large_avg_cost'))}、平均浮盈 {_fmt_num(chip.get('large_avg_profit_pct'), 2, sign=True)}%、估算浮盈 {_fmt_num(chip.get('large_float_pnl_wan'), 0, sign=True)} 万元；主力平均流入/流出比 {chip.get('main_inflow_outflow_ratio') if chip.get('main_inflow_outflow_ratio') is not None else '—'}，大单盈利因子 {chip.get('smart_money_score') if chip.get('smart_money_score') is not None else '—'}。")
         heat = chip.get("heatmap") or {}
         if heat.get("available"):
-            reasons.append(f"近{heat.get('session_count')}日分钟成交量热力：成交密集峰(POC) ¥{heat.get('poc_price'):.2f}，70%价值区 ¥{heat.get('value_area_low'):.2f}–¥{heat.get('value_area_high'):.2f}。")
+            reasons.append(f"近{heat.get('session_count')}日分钟成交量热力：成交密集峰(POC) ¥{_fmt_num(heat.get('poc_price'))}，70%价值区 ¥{_fmt_num(heat.get('value_area_low'))}–¥{_fmt_num(heat.get('value_area_high'))}。")
     if news.get("positive_count", 0) or news.get("analyst_rating"):
         parts = []
         if news.get("positive_count"):
@@ -392,6 +476,7 @@ class QuantService:
         self.cache: dict[str, Any] | None = None
         self.last_error: str | None = None
         self.refresh_count = 0
+        self.last_refresh_finished = 0.0
         if MARKET_CACHE_PATH.exists():
             cached = _read_json(MARKET_CACHE_PATH)
             if cached and cached.get("schema") == 4:
@@ -408,37 +493,51 @@ class QuantService:
                     age = 1e9
                 if age < 20:
                     return self.cache
+            # Cooldown: multiple devices/users pressing "refresh" at the same time should not
+            # trigger repeated full network refreshes. Reuse a snapshot finished moments ago.
+            if force and self.cache is not None and (time.time() - getattr(self, "last_refresh_finished", 0.0)) < 8.0:
+                LOG.info("refresh skipped: recent snapshot %.1fs ago", time.time() - self.last_refresh_finished)
+                return self.cache
             started = time.time()
             try:
                 # A-share snapshot and exchange-fund universe are independent; fetch in parallel.
                 with cf.ThreadPoolExecutor(max_workers=2) as boot_pool:
                     f_snapshot = boot_pool.submit(fetch_full_snapshot)
-                    f_funds = boot_pool.submit(fund_engine.fetch_fund_universe)
+                    # Fund universe changes slowly; reuse the disk cache for up to 10 minutes so
+                    # repeated refreshes don't refetch 2,200+ fund quotes every time.
+                    f_funds = boot_pool.submit(
+                        lambda: fund_engine.load_cached_funds(max_age_sec=600.0) or fund_engine.fetch_fund_universe()
+                    )
                     raw, meta = f_snapshot.result()
                     try:
                         fund_universe = f_funds.result()
                     except Exception as exc:  # noqa: BLE001
                         LOG.warning("fund universe refresh failed, trying cache: %s", exc)
                         fund_universe = fund_engine.load_cached_funds()
+                LOG.info("refresh stage snapshot+funds: %.1fs", time.time() - started)
                 df_scored = score_market(prepare_market(raw))
                 breadth = breadth_from_market(df_scored)
                 eligible = df_scored[df_scored["eligible"]].nlargest(PRESHORTLIST_N, "quant_score").copy()
                 fund_candidates = [x for x in fund_universe if x.get("eligible")][:20]
-                symbols = eligible["code"].tolist() + [x["symbol"] for x in fund_candidates if x["symbol"] not in set(eligible["code"].tolist())]
+                fund_symbols = [x["symbol"] for x in fund_candidates]
+                # Extra histories for the 1–3 day short-term watchlist (pre-ranked from the snapshot).
+                short_symbols = short_term_engine.preselect_symbols(df_scored, 35)
+                symbols = list(dict.fromkeys(eligible["code"].tolist() + fund_symbols + short_symbols))
 
                 def fetch_hist(symbol: str):
                     try:
-                        # Off-hours daily bars are complete: reuse the disk cache even for a manual refresh.
-                        # During the session a manual refresh forces fresh intraday-updated bars.
-                        return symbol, extract_history(get_kline(symbol, days=KLINE_DAYS, force=force and is_trading_time()))
+                        # Intraday bars stay fresh within 5 minutes, so repeated manual refreshes
+                        # reuse the disk cache instead of refetching ~130 symbols each time.
+                        return symbol, extract_history(get_kline(symbol, days=KLINE_DAYS, max_age_sec=1800))
                     except Exception as exc:  # noqa: BLE001
                         LOG.warning("history unavailable %s: %s", symbol, exc)
                         return symbol, None
 
                 histories: dict[str, pd.DataFrame | None] = {}
-                with cf.ThreadPoolExecutor(max_workers=20) as pool:
+                with cf.ThreadPoolExecutor(max_workers=24) as pool:
                     for symbol, frame in pool.map(fetch_hist, symbols):
                         histories[symbol] = frame
+                LOG.info("refresh stage klines(%d): %.1fs", len(symbols), time.time() - started)
                 advanced: list[dict[str, Any]] = []
                 for _, row in eligible.iterrows():
                     frame = histories.get(str(row["code"]))
@@ -449,24 +548,89 @@ class QuantService:
                     advanced.append(item)
                 # ---------- Stage 2: deep factors (order flow, chips/cost, volume heatmap, news sentiment) ----------
                 clean_histories = {k: v for k, v in histories.items() if v is not None and not v.empty}
-                advanced = deep_engine.enrich_shortlist(advanced, clean_histories, max_workers=6)
+                last_date = max(
+                    (str(f["date"].iloc[-1]) for f in clean_histories.values() if f is not None and not f.empty and "date" in f.columns),
+                    default="",
+                )
+                now0 = now_cn()
+                if now0.weekday() < 5 and now0.hour >= 9:
+                    sentiment_date = now0.strftime("%Y%m%d")
+                else:
+                    sentiment_date = (last_date or now0.date().isoformat()).replace("-", "")
+
+                def _fetch_sentiment() -> dict[str, Any]:
+                    try:
+                        st = deep_engine.get_market_sentiment(sentiment_date)
+                        if not st.get("available") and last_date and last_date.replace("-", "") != sentiment_date:
+                            st = deep_engine.get_market_sentiment(last_date.replace("-", ""))
+                        return st
+                    except Exception as exc:  # noqa: BLE001
+                        LOG.warning("market micro-sentiment unavailable: %s", exc)
+                        return {"available": False}
+
+                # Deep enrichment, fund deep, indices and limit-up sentiment are independent:
+                # run the latter three concurrently with the A-share deep stage.
+                aux_pool = cf.ThreadPoolExecutor(max_workers=3, thread_name_prefix="qd-aux")
+                f_fund_deep = aux_pool.submit(fund_engine.enrich_fund_items, fund_candidates, clean_histories)
+                f_indices = aux_pool.submit(fetch_index_snapshot)
+                f_sentiment = aux_pool.submit(_fetch_sentiment)
+                advanced = deep_engine.enrich_shortlist(advanced, clean_histories, max_workers=16, warm_budget=1.2, minute_budget=8.0)
+                LOG.info("refresh stage ashare-deep: %.1fs", time.time() - started)
                 for item in advanced:
+                    penalty, flags, _overheat_block = _overheat_risk(item)
+                    item["overheat_penalty"] = penalty
+                    item["risk_flags"] = flags
+                    raw_final = _f(item.get("final_score")) or 0.0
+                    item["action_score"] = round(max(0.0, raw_final - penalty), 1)
+                    risk_level, pos_mult = _overheat_level(item, penalty, flags)
+                    item["risk_level"] = risk_level
+                    item["position_multiplier"] = pos_mult
                     blocks = _block_reasons(item)
                     item["execution_ok"] = len(blocks) == 0
                     item["block_reasons"] = blocks
+                    # Research: overheat != next-day decline; the negative-expectancy behaviour is
+                    # chasing a >5-7% opening gap. Keep this as an explicit execution reminder.
+                    item["entry_note"] = (
+                        "过热仅作风险提示与排序降权，不硬性拦截；次日高开>5%–7%不追高、不重仓追涨"
+                        + ("；风险标签≥3项或极端读数，建议单笔仓位减半。" if risk_level == "high" else "。")
+                        if flags or risk_level != "normal" else ""
+                    )
                     item["strategy_reasons"] = _strategy_reasons(item)
-                    item["signal_grade"] = "S" if item["final_score"] >= 85 else ("A" if item["final_score"] >= 80 else ("B" if item["final_score"] >= 70 else "C"))
-                advanced.sort(key=lambda x: (-(x["final_score"] or 0), -(x["quant_score"] or 0), x["code"]))
+                    grade_score = item["action_score"]
+                    item["signal_grade"] = "S" if grade_score >= 85 else ("A" if grade_score >= 80 else ("B" if grade_score >= 70 else "C"))
+                advanced.sort(key=lambda x: (-(x.get("action_score") or 0), -(x.get("final_score") or 0), x["code"]))
                 # Give the final ranking an explicit ordinal.
                 for i, item in enumerate(advanced, start=1):
                     item["final_rank"] = i
                 scores_map = {x["symbol"]: x for x in advanced}
                 # ---------- Exchange-traded fund sleeve (independent model, never mixed into A-share action plan) ----------
                 try:
-                    fund_advanced = fund_engine.enrich_fund_items(fund_candidates, clean_histories)
+                    fund_advanced = f_fund_deep.result()
                 except Exception as exc:  # noqa: BLE001
                     LOG.warning("fund deep enrichment failed: %s", exc)
                     fund_advanced = []
+                LOG.info("refresh stage fund-deep: %.1fs", time.time() - started)
+                try:
+                    indices = f_indices.result()
+                except Exception as exc:  # noqa: BLE001
+                    LOG.warning("index snapshot unavailable: %s", exc)
+                    indices = []
+                try:
+                    sentiment_extra = f_sentiment.result()
+                except Exception as exc:  # noqa: BLE001
+                    LOG.warning("market micro-sentiment unavailable: %s", exc)
+                    sentiment_extra = {"available": False}
+                aux_pool.shutdown(wait=True)
+                LOG.info("refresh stage aux(indices/sentiment/fund): %.1fs", time.time() - started)
+                if sentiment_extra.get("available"):
+                    breadth = deep_engine.apply_market_sentiment(breadth, sentiment_extra)
+                short_today = now0.date().isoformat() if (now0.weekday() < 5 and now0.hour >= 9) else (last_date or now0.date().isoformat())
+                try:
+                    short_term_data = short_term_engine.build_short_term(df_scored, clean_histories, sentiment_extra, today=short_today)
+                except Exception as exc:  # noqa: BLE001
+                    LOG.warning("short-term watchlist unavailable: %s", exc)
+                    short_term_data = {"meta": {"model": short_term_engine.SHORT_MODEL_NAME, "generated_at": iso_now(), "trade_date": short_today, "disclaimer": short_term_engine.SHORT_DISCLAIMER, "error": f"{type(exc).__name__}: {exc}", "zt_stats": {}, "first_board_backtest": short_term_engine.FIRST_BOARD_STUDY}, "limit_up": [], "momentum": []}
+                LOG.info("refresh stage short-term: %.1fs", time.time() - started)
                 fund_map = {x["symbol"]: x for x in fund_advanced}
                 for f in fund_universe:
                     d = fund_map.get(f["symbol"])
@@ -533,19 +697,7 @@ class QuantService:
                     )
                 universe.extend(fund_universe)
                 universe.sort(key=lambda x: (-(x["quant_score"] if x["quant_score"] is not None else -1), x["code"]))
-                try:
-                    indices = fetch_index_snapshot()
-                except Exception as exc:  # noqa: BLE001
-                    LOG.warning("index snapshot unavailable: %s", exc)
-                    indices = []
-                # ---------- Stage 3: limit-pool micro sentiment blended into market temperature ----------
-                try:
-                    trade_date = max((str((x.get("technicals") or {}).get("last_date") or "") for x in advanced), default="")
-                    if trade_date:
-                        sentiment_extra = deep_engine.get_market_sentiment(trade_date.replace("-", ""))
-                        breadth = deep_engine.apply_market_sentiment(breadth, sentiment_extra)
-                except Exception as exc:  # noqa: BLE001
-                    LOG.warning("market micro-sentiment unavailable: %s", exc)
+                LOG.info("refresh stage universe: %.1fs", time.time() - started)
                 now = now_cn()
                 # If a session is still running or has not opened yet, the plan is
                 # for today; after the close (or on a weekend) it is the next weekday.
@@ -574,11 +726,13 @@ class QuantService:
                         "strategy_logic": STRATEGY_LOGIC,
                         "deep_weights": DEEP_WEIGHTS,
                         "deep_labels": DEEP_LABELS,
+                        "scoring_note": SCORING_NOTE,
                     },
                     "breadth": breadth,
                     "indices": indices,
                     "advanced": advanced,
                     "fund_advanced": fund_advanced,
+                    "short_term": short_term_data,
                     "fund_model": {
                         "name": "场内基金动量/流动性/盘口轮动",
                         "weights": fund_engine.FUND_FINAL_WEIGHTS,
@@ -590,6 +744,7 @@ class QuantService:
                 self.cache = cache
                 self.last_error = None
                 self.refresh_count += 1
+                self.last_refresh_finished = time.time()
                 _write_json(MARKET_CACHE_PATH, cache)
                 LOG.info("Market snapshot updated: %s A-shares + %s funds, %s advanced + %s fund shortlist; %.1fs", len(df_scored), len(fund_universe), len(advanced), len(fund_advanced), time.time() - started)
                 return cache
@@ -624,17 +779,18 @@ class QuantService:
                 item["strategy_status"] = "watch"
                 item["selected_for_action"] = False
                 item["plan"] = None
-                if item.get("execution_ok") and (_f(item.get("final_score"), 0) or 0) >= float(settings["min_score"]):
+                # V3.8: rank/select on action_score (raw weighted score minus overheat penalty).
+                if item.get("execution_ok") and (_f(item.get("action_score"), _f(item.get("final_score"), 0)) or 0) >= float(settings["min_score"]):
                     plan = _size_plan(item, settings, multiplier)
                     item["plan"] = plan
                     item["strategy_status"] = "qualified" if plan and plan["shares"] > 0 else "qualified_no_lot"
                 elif item.get("execution_ok"):
-                    item["block_reasons"] = list(dict.fromkeys([*(item.get("block_reasons") or []), f"综合分低于设定门槛 {settings['min_score']:.0f}"]))
+                    item["block_reasons"] = list(dict.fromkeys([*(item.get("block_reasons") or []), f"执行分低于设定门槛 {settings['min_score']:.0f}（综合分-过热扣分）"]))
                     item["strategy_status"] = "below_threshold"
 
             selected: list[dict[str, Any]] = []
             remaining_exposure = total_exposure_cap
-            for item in sorted(advanced, key=lambda x: (-(x["final_score"] or 0), x["code"])):
+            for item in sorted(advanced, key=lambda x: (-(x.get("action_score") or 0), -(x.get("final_score") or 0), x["code"])):
                 if len(selected) >= effective_max_positions:
                     break
                 if item.get("strategy_status") != "qualified":
@@ -678,7 +834,7 @@ class QuantService:
                 {
                     "app": {"name": "量策 QuantDesk", "version": __version__, "server_time": iso_now(), "disclaimer": DISCLAIMER},
                     "market_status": market_status(),
-                    "meta": {**cache["meta"], "last_error": self.last_error},
+                    "meta": {**cache["meta"], "scoring_note": SCORING_NOTE, "last_error": self.last_error},
                     "breadth": breadth,
                     "indices": cache["indices"],
                     "settings": settings,
@@ -692,6 +848,10 @@ class QuantService:
                         "deep_labels": DEEP_LABELS,
                         "final_formula": "综合分 = 基础六因子×50% + 技术/价格行为×15% + 订单流×15% + 大单平均成本/获利×10% + 筹码×5% + 公告/研报情绪×5%",
                         "deep_note": "沪深A股基础六因子覆盖可交易池，前60名进入深研；场内ETF/LOF/REITs使用独立的五因子+技术/盘口/成本模型，不混入A股综合分与执行计划。订单流/大单成本获利/筹码/情绪是相对排名与风险闸门，不保证收益。",
+                        "action_score_formula": "执行分 action_score = 综合分 final_score − 过热扣分；过热扣分=每命中1项风险标签+1分（5日涨幅≥15%、RSI≥70、获利盘≥85%、现价高于主力成本≥10%、今日涨幅≥7%），5日涨幅≥20%再+1，上限3分。final_rank 与 action_plan 按执行分排序；过热只做软扣分/风险标签/仓位提示（≥3项或极端读数建议半仓），不再硬性拦截。final_score 仍保留为原始深研加权分。短线强势/涨停观察为独立高风险模型（见 short_term 字段），不混入稳健执行计划。",
+                        "overheat_policy": "soft_penalty_only",
+                        "overheat_penalty_formula": "min(3.0, flag_count + (1.0 if ret5>=20 else 0))",
+                        "entry_discipline": "不追高开：T+1开盘涨幅>7%不买（保守档/1日策略>5%）；涨停/接近涨停不追。",
                         "market_scope": "上交所+深交所人民币交易品种：A股（主板/创业板/科创板）与场内基金（ETF/LOF/REITs/封闭基金）；排除B股、北交所、港股通、可转债、期权期货等。",
                         "stop_model": f"ATR14 × {ATR_STOP_MULTIPLE}，止损距离限制在 {MIN_STOP_PCT:.1f}%–{MAX_STOP_PCT:.1f}%；目标盈亏比 {settings['reward_risk_ratio']:.1f}",
                         "filters": "全A · 非ST · 非新股 · 价格≥¥3 · 总市值≥30亿 · 成交额≥2亿 · 非涨跌停",
@@ -714,6 +874,7 @@ class QuantService:
                     },
                     "action_plan": selected,
                     "advanced": advanced,
+                    "short_term": cache.get("short_term") or {},
                     "fund_advanced": cache.get("fund_advanced") or [],
                     "fund_model": cache.get("fund_model") or {},
                     "universe": cache["universe"],

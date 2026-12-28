@@ -225,12 +225,12 @@ def fetch_fund_universe() -> list[dict[str, Any]]:
     return rows
 
 
-def load_cached_funds() -> list[dict[str, Any]]:
+def load_cached_funds(max_age_sec: float = 12 * 3600) -> list[dict[str, Any]]:
     try:
         if FUND_UNIVERSE_CACHE.exists():
             obj = json.loads(FUND_UNIVERSE_CACHE.read_text(encoding="utf-8"))
             ts = obj.get("fetched_at")
-            if ts and (deep.now_cn() - deep.datetime.fromisoformat(ts)).total_seconds() < 12 * 3600:
+            if ts and (deep.now_cn() - deep.datetime.fromisoformat(ts)).total_seconds() < max_age_sec:
                 return obj.get("rows", [])
     except (OSError, ValueError):
         pass

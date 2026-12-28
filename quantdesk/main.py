@@ -30,6 +30,7 @@ from . import db as db_module
 from . import simulation as sim_engine
 from . import review as review_engine
 from . import strategy_lab
+from . import trade_rules
 from .accounts import ORDER_STATUS_LABEL, SIDE_LABEL, SOURCE_LABEL
 from .automation import get_autotrader
 from .config import DATA_DIR, DEFAULT_SETTINGS, DISCLAIMER, DEEP_LABELS, DEEP_WEIGHTS, WEB_DIR
@@ -367,6 +368,22 @@ class ConditionalGenerateRequest(BaseModel):
 
 class StrategyBacktestRequest(BaseModel):
     strategy_id: str | None = Field(None, max_length=80)
+
+
+class RulePlanRequest(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=20)
+    strategy_id: str = Field(..., min_length=1, max_length=80)
+    shares: int | None = Field(None, ge=100, le=10_000_000)
+    note: str = Field("", max_length=300)
+
+
+class RulePlanSaveRequest(RulePlanRequest):
+    pass
+
+
+class RulePlanUpdateRequest(BaseModel):
+    status: str | None = Field(None, max_length=20)
+    note: str | None = Field(None, max_length=300)
 
 
 class SimCreateRequest(BaseModel):
@@ -1263,6 +1280,8 @@ def _report_summary(payload: dict[str, Any]) -> dict[str, Any]:
         "display_rule": payload.get("display_rule", ""), "definition": payload.get("definition", ""),
         "thesis": payload.get("thesis", ""), "flow_required": payload.get("flow_required", False),
         "stop_loss_pct": payload.get("stop_loss_pct"), "trail_stop_pct": payload.get("trail_stop_pct"),
+        "max_hold_days": payload.get("max_hold_days"), "max_entry_gap_pct": payload.get("max_entry_gap_pct"),
+        "backtest_window": payload.get("backtest_window"), "window_note": payload.get("window_note", ""),
         "generated_at": payload.get("generated_at"),
         "windows": {k: (payload.get(k) or {}).get("metrics", {}) for k in ("full", "train", "oos")},
         "validated": payload.get("group") == "improved" and not payload.get("flow_required", False),
@@ -1333,8 +1352,85 @@ def strategy_get(strategy_id: str) -> JSONResponse:
     if not row:
         raise HTTPException(status_code=404, detail="该策略尚未运行回测，请先 POST /api/strategies/backtest")
     payload = json.loads(row["payload_json"])
+    # V3.8: older stored reports lack newly added catalog fields (max_hold_days,
+    # max_entry_gap_pct, ths_buy/ths_sell, trailing stop, ...). Fill them from the live
+    # catalog so clients always get the complete contract.
+    cat = next((c for c in strategy_lab.public_catalog() if c["id"] == strategy_id), None)
+    if cat:
+        payload = {**cat, **payload}
     payload["updated_at"] = row["updated_at"]
     return JSONResponse(payload)
+
+
+# ---------------------------------------------------------------------------
+# V3.8 Rule-based trade plans: stock + strategy -> 同花顺 prompt / risk / checklist
+# (generation only; no broker/同花顺 login and no order placement)
+# ---------------------------------------------------------------------------
+@app.post("/api/trade/rule-plan")
+def trade_rule_plan(payload: RulePlanRequest, http_request: Request) -> JSONResponse:
+    _current_user(http_request)
+    data = _payload(http_request)
+    try:
+        plan = trade_rules.generate_plan(data, payload.symbol, payload.strategy_id, shares=payload.shares, note=payload.note or "")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        LOG.exception("Rule plan generation failed")
+        raise HTTPException(status_code=500, detail=f"生成规则计划失败：{exc}") from exc
+    return JSONResponse(plan, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/trade/plans")
+def trade_plans_list(http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
+    plans = trade_rules.list_plans(user["id"])
+    return JSONResponse({"plans": plans, "total": len(plans)}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/trade/plans/{plan_id}")
+def trade_plan_get(plan_id: str, http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
+    plan = trade_rules.get_plan(user["id"], plan_id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="规则计划不存在或无权访问。")
+    return JSONResponse({"ok": True, "plan": plan}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/trade/plans")
+def trade_plan_create(payload: RulePlanSaveRequest, http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
+    data = _payload(http_request)
+    try:
+        plan = trade_rules.create_plan(user["id"], data, payload.symbol, payload.strategy_id, shares=payload.shares, note=payload.note or "")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        LOG.exception("Rule plan save failed")
+        raise HTTPException(status_code=500, detail=f"保存规则计划失败：{exc}") from exc
+    return JSONResponse({"ok": True, "plan": plan}, headers={"Cache-Control": "no-store"})
+
+
+@app.patch("/api/trade/plans/{plan_id}")
+def trade_plan_update(plan_id: str, payload: RulePlanUpdateRequest, http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
+    fields = payload.model_dump(exclude_unset=True, exclude_none=True)
+    if not fields:
+        raise HTTPException(status_code=400, detail="请提供 status 或 note。")
+    try:
+        plan = trade_rules.update_plan(user["id"], plan_id, status=fields.get("status"), note=fields.get("note"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not plan:
+        raise HTTPException(status_code=404, detail="规则计划不存在或无权访问。")
+    return JSONResponse({"ok": True, "plan": plan}, headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/api/trade/plans/{plan_id}")
+def trade_plan_delete(plan_id: str, http_request: Request) -> JSONResponse:
+    user = _current_user(http_request)
+    if not trade_rules.delete_plan(user["id"], plan_id):
+        raise HTTPException(status_code=404, detail="规则计划不存在或无权访问。")
+    return JSONResponse({"ok": True, "deleted": plan_id}, headers={"Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------------------

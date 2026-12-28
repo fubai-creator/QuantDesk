@@ -194,4 +194,16 @@ def compute_features(df: pd.DataFrame, flow: pd.DataFrame | None = None, *, with
     h["down_with_inflow"] = (close < prev_close) & (h["main_net"] > 0)
     h["main_inflow_2d"] = (h["main_net"] > 0) & (h["main_net"].shift(1) > 0)
     h["large_inflow"] = (h["main_net"] > 0)
+    # V3.8 research features (point-in-time, signal-day close): flow relative to turnover
+    # amount and price relative to the chip average cost. These power the short-term
+    # research-candidate strategies (v38_flow_mom_*) and are NaN when data is unavailable.
+    amt = pd.to_numeric(h["amount_wan"], errors="coerce") if "amount_wan" in h.columns else pd.Series(np.nan, index=h.index)
+    h["main_net_rate"] = np.where(amt > 0, h["main_net"] / amt * 100.0, np.nan)
+    h["main_net_5d"] = h["main_net"].rolling(5, min_periods=5).sum()
+    amt5 = amt.rolling(5, min_periods=5).sum()
+    h["main_net_5d_rate"] = np.where(amt5 > 0, h["main_net_5d"] / amt5 * 100.0, np.nan)
+    if "chip_avg_cost" in h.columns:
+        h["cost_dev_pct"] = np.where(pd.to_numeric(h["chip_avg_cost"], errors="coerce") > 0, (close / pd.to_numeric(h["chip_avg_cost"], errors="coerce") - 1.0) * 100.0, np.nan)
+    else:
+        h["cost_dev_pct"] = np.nan
     return h

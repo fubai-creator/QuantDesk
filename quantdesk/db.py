@@ -15,7 +15,7 @@ from .config import DB_PATH
 from .market import iso_now
 
 WRITE_LOCK = threading.RLock()
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 def _connect() -> sqlite3.Connection:
@@ -530,6 +530,22 @@ CREATE TABLE IF NOT EXISTS review_snapshots (
     UNIQUE(account_id,trade_date)
 );
 CREATE INDEX IF NOT EXISTS idx_review_account ON review_snapshots(account_id,trade_date);
+-- ------------------------- V3.8 rule-based trade plans (per-user, no broker execution) -------------------------
+CREATE TABLE IF NOT EXISTS rule_trade_plans (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    code TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL DEFAULT '',
+    strategy_id TEXT NOT NULL DEFAULT '',
+    strategy_name TEXT NOT NULL DEFAULT '',
+    plan_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'planned' CHECK(status IN ('planned','armed','triggered','canceled','expired')),
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rule_trade_plans_user ON rule_trade_plans(user_id, created_at DESC);
 """
 
 

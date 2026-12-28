@@ -126,7 +126,7 @@ def fetch_full_snapshot() -> tuple[pd.DataFrame, dict[str, Any]]:
         return chunk
 
     if offsets:
-        with cf.ThreadPoolExecutor(max_workers=8) as pool:
+        with cf.ThreadPoolExecutor(max_workers=16) as pool:
             futures = {pool.submit(fetch_page, off): off for off in offsets}
             for fut in cf.as_completed(futures):
                 rows.extend(fut.result())
