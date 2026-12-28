@@ -64,7 +64,7 @@ MSG_ONLY_SUPER_MANAGE = "只有超级管理员可以管理管理员账号。"
 MSG_ONLY_SUPER_CREATE = "只有超级管理员可以创建或设置管理员账号。"
 MSG_ONLY_SUPER_SETTINGS = "只有超级管理员可以修改系统设置。"
 
-EXPECTED_SCHEMA = 11  # schema at V3.8; the V3.7 behaviours below still apply on top of it
+EXPECTED_SCHEMA = 12  # schema at V3.9; the V3.7 behaviours below still apply on top of it
 DEFAULT_MAX_USERS = 20
 DEFAULT_MAX_SESSIONS = 3
 
@@ -1469,7 +1469,7 @@ def test_auth_status_me_sessions_and_overview_expose_limits_and_super_flags(api_
     assert set(own_body) == {"sessions", "limit"} and own_body["limit"] == 4
     assert len(own_body["sessions"]) == 2
     assert [s["id"] for s in own_body["sessions"] if s["current"]] == [member_sid2]
-    session_item_fields = {"id", "created_at", "last_seen_at", "expires_at", "revoked_at", "ip", "user_agent", "active", "current"}
+    session_item_fields = {"id", "created_at", "last_seen_at", "expires_at", "revoked_at", "ip", "user_agent", "device_id", "active", "current"}
     assert all(set(s) == session_item_fields for s in own_body["sessions"])
 
     # --- /api/admin/users: every public user has is_super ---

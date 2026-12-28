@@ -16,8 +16,25 @@ function Write-Log([string]$m) { try { Add-Content -LiteralPath $log -Value ("{0
 Write-Log "watchdog started (port=$Port, interval=${IntervalSeconds}s)"
 while ($true) {
   Start-Sleep -Seconds $IntervalSeconds
-  $cf = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "cloudflared.exe" -and $_.CommandLine -match ("--url\s+http://127\.0\.0\.1:" + $Port) } | Select-Object -First 1
-  if (-not $cf) { Write-Log "cloudflared not running: public URL unavailable until start-quantdesk-remote.cmd is run"; continue }
+  $namedCfg = Join-Path $pub "cloudflared-named.yml"
+  $namedMode = Test-Path -LiteralPath $namedCfg
+  if ($namedMode) {
+    $cf = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "cloudflared.exe" -and $_.CommandLine -match "cloudflared-named\.yml" } | Select-Object -First 1
+  } else {
+    $cf = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "cloudflared.exe" -and $_.CommandLine -match ("--url\s+http://127\.0\.0\.1:" + $Port) } | Select-Object -First 1
+  }
+  if (-not $cf) {
+    if ($namedMode) {
+      try {
+        $cfexe = Join-Path $pub "cloudflared.exe"
+        $nout = Join-Path $logDir "named-tunnel.out.log"; $nerr = Join-Path $logDir "named-tunnel.err.log"
+        Start-Process -FilePath $cfexe -ArgumentList "tunnel", "--config", $namedCfg, "run", "quantdesk" -WorkingDirectory $pub -RedirectStandardOutput $nout -RedirectStandardError $nerr -WindowStyle Hidden | Out-Null
+        Write-Log "named cloudflared tunnel was down; restarted (fixed URL unchanged)"
+      } catch { Write-Log ("named tunnel restart failed: " + $_.Exception.Message) }
+    } else {
+      Write-Log "cloudflared not running: public URL unavailable until start-quantdesk-remote.cmd is run"; continue
+    }
+  }
   $ok = $false
   try { $h = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 3; if ($h.ok) { $ok = $true } } catch { }
   if ($ok) { continue }

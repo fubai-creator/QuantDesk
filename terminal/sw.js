@@ -1,5 +1,5 @@
 /* QuantDesk V3 PWA app-shell cache. Market data and real broker APIs are NEVER served from cache. */
-const CACHE = "quantdesk-shell-v3.8.0";
+const CACHE = "quantdesk-shell-v3.9.0";
 const SHELL = ["/", "/assets/style.css", "/assets/v3.css", "/assets/v4.css", "/assets/v5.css", "/assets/v6.css", "/assets/v7.css", "/assets/v8.css", "/assets/v9.css", "/assets/v10.css", "/assets/app.js", "/assets/admin.css", "/assets/admin.js", "/assets/manifest.webmanifest", "/assets/favicon.svg", "/assets/icon-192.png", "/assets/icon-512.png"];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()).catch(() => self.skipWaiting()));
@@ -15,12 +15,28 @@ self.addEventListener("fetch", (event) => {
   // Never cache API/market/AI/broker responses: always live, fail closed to network.
   if (url.pathname.startsWith("/api/")) return;
   if (req.mode === "navigate") {
-    event.respondWith(fetch(req).catch(() => caches.match("/")));
+    // V3.9: stale-while-revalidate for the page shell. The cached shell paints instantly while the
+    // fresh HTML is fetched in the background (helps a lot on slow mobile tunnels).
+    event.respondWith(caches.match("/").then((cached) => {
+      const network = fetch(req).then((resp) => {
+        if (resp && resp.ok) { const copy = resp.clone(); caches.open(CACHE).then((cache) => cache.put("/", copy)); }
+        return resp;
+      }).catch(() => cached);
+      return cached || network;
+    }));
     return;
   }
-  // Network-first for app assets so UI/CSS/JS fixes are picked up immediately; cache is offline fallback only.
-  event.respondWith(fetch(req).then((resp) => {
-    if (resp && resp.ok && url.pathname.startsWith("/assets/")) { const copy = resp.clone(); caches.open(CACHE).then((cache) => cache.put(req, copy)); }
-    return resp;
-  }).catch(() => caches.match(req)));
+  // V3.9: assets are stale-while-revalidate too: cached CSS/JS renders immediately and updates in
+  // background. app.js is referenced with ?v=<version> so a UI release always gets a fresh cache key.
+  if (url.pathname.startsWith("/assets/")) {
+    event.respondWith(caches.match(req).then((cached) => {
+      const network = fetch(req).then((resp) => {
+        if (resp && resp.ok) { const copy = resp.clone(); caches.open(CACHE).then((cache) => cache.put(req, copy)); }
+        return resp;
+      }).catch(() => cached);
+      return cached || network;
+    }));
+    return;
+  }
+  event.respondWith(fetch(req).catch(() => caches.match(req)));
 });

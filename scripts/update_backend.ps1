@@ -40,7 +40,7 @@ elseif ($UseToken) { Remove-Item -LiteralPath $flag -ErrorAction SilentlyContinu
 $noToken = Test-Path -LiteralPath $flag
 $url = ""
 if (Test-Path -LiteralPath $urlFile) { $url = (Get-Content -LiteralPath $urlFile -Raw).Trim() }
-$cf = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "cloudflared.exe" -and $_.CommandLine -match ("--url\s+http://127\.0\.0\.1:" + $Port) } | Select-Object -First 1
+$cf = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "cloudflared.exe" -and ($_.CommandLine -match ("--url\s+http://127\.0\.0\.1:" + $Port) -or $_.CommandLine -match "cloudflared-named\.yml") } | Select-Object -First 1
 if (-not $cf) { Write-Host "[WARN] cloudflared 隧道进程不在运行：旧公网地址会失效。更新完成后请运行 start-quantdesk-remote.cmd（会生成新地址）。" -ForegroundColor Yellow }
 else { Write-Host ("[TUNNEL] 保留现有隧道 PID=" + $cf.ProcessId + "；URL 不变：" + $url) }
 

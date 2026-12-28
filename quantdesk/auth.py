@@ -587,6 +587,7 @@ def _session_public(row: Any, *, current_session_id: str | None = None, with_use
         "revoked_at": d.get("revoked_at"),
         "ip": d.get("ip") or "",
         "user_agent": d.get("user_agent") or "",
+        "device_id": d.get("device_id") or "",
         "active": active,
         "current": bool(current_session_id and d.get("id") == current_session_id),
     }
@@ -603,13 +604,31 @@ def _session_public(row: Any, *, current_session_id: str | None = None, with_use
     return out
 
 
-def create_session(user_id: str, *, user_agent: str = "", ip: str = "") -> tuple[str, dict[str, Any]]:
+def create_session(user_id: str, *, user_agent: str = "", ip: str = "", device_id: str = "") -> tuple[str, dict[str, Any]]:
     token = secrets.token_urlsafe(32)
     sid = "sess_" + uuid.uuid4().hex[:16]
     now = iso_now()
     expires = _now_plus(days=SESSION_DAYS)
+    device_id = str(device_id or "").strip()[:80]
+    ua = str(user_agent or "")[:400]
     with db_module.write_conn() as conn:
         conn.execute("DELETE FROM user_sessions WHERE user_id=? AND (revoked_at IS NOT NULL OR expires_at<=?)", (user_id, now))
+        # V3.9: a browser tab / APK install has a stable device_id. Re-login on the same device
+        # replaces that device's previous session instead of consuming another device slot.
+        if device_id:
+            replaced = conn.execute(
+                "UPDATE user_sessions SET revoked_at=? WHERE user_id=? AND device_id=? AND revoked_at IS NULL AND expires_at>?",
+                (now, user_id, device_id, now),
+            ).rowcount
+            if not replaced and ua:
+                # Upgrade path: the previous login from this browser/APK predates device_id, so
+                # replace one legacy active session with the same user-agent. Other devices are untouched.
+                legacy = conn.execute(
+                    "SELECT id FROM user_sessions WHERE user_id=? AND revoked_at IS NULL AND expires_at>? AND device_id='' AND user_agent=? ORDER BY created_at ASC LIMIT 1",
+                    (user_id, now, ua),
+                ).fetchone()
+                if legacy:
+                    conn.execute("UPDATE user_sessions SET revoked_at=? WHERE id=?", (now, legacy["id"]))
         limit = _get_int_setting_in(conn, "max_sessions_per_user", DEFAULT_MAX_SESSIONS_PER_USER, *MAX_SESSIONS_RANGE)
         active = int(
             conn.execute(
@@ -622,8 +641,8 @@ def create_session(user_id: str, *, user_agent: str = "", ip: str = "") -> tuple
                 f"该账号最多同时在 {limit} 台设备登录，当前已达上限。请先在“我的 → 登录设备”中退出其他设备，或联系管理员在管理后台撤销会话。"
             )
         conn.execute(
-            "INSERT INTO user_sessions(id,user_id,token_hash,created_at,last_seen_at,expires_at,ip,user_agent) VALUES (?,?,?,?,?,?,?,?)",
-            (sid, user_id, _token_hash(token), now, now, expires, str(ip or "")[:120], str(user_agent or "")[:400]),
+            "INSERT INTO user_sessions(id,user_id,token_hash,created_at,last_seen_at,expires_at,ip,user_agent,device_id) VALUES (?,?,?,?,?,?,?,?,?)",
+            (sid, user_id, _token_hash(token), now, now, expires, str(ip or "")[:120], ua, device_id),
         )
         row = conn.execute("SELECT * FROM user_sessions WHERE id=?", (sid,)).fetchone()
     return token, _session_public(row, current_session_id=sid)

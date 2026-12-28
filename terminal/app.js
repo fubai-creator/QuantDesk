@@ -179,6 +179,56 @@
     if (ACCESS_TOKEN) h["X-QuantDesk-Token"] = ACCESS_TOKEN;
     return h;
   }
+  // V3.9: stable per-browser / per-APK-install device id. The server replaces this device's old
+  // session on re-login, so opening another tab or updating the APK does not consume a new slot.
+  function getDeviceId() {
+    try {
+      let id = window.localStorage.getItem("quantdesk_device_id") || "";
+      if (!/^[A-Za-z0-9_-]{8,80}$/.test(id)) {
+        id = (window.crypto && window.crypto.randomUUID ? window.crypto.randomUUID() : ("dev-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12)));
+        window.localStorage.setItem("quantdesk_device_id", id);
+      }
+      return id;
+    } catch (_) { return ""; }
+  }
+  // V3.9 cache-first first paint: keep the light market payload (no 5MB universe, no AI data) in
+  // IndexedDB for this user so reopening the app renders instantly, then refreshes in background.
+  const MARKET_CACHE_DB = "quantdesk_market_cache_v1";
+  function marketCacheKey() { return "market_lite:" + (CURRENT_USER?.id || CURRENT_USER?.username || "anon"); }
+  function idbOpenMarketCache() {
+    return new Promise((resolve, reject) => {
+      try {
+        const req = indexedDB.open(MARKET_CACHE_DB, 1);
+        req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains("kv")) req.result.createObjectStore("kv"); };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      } catch (e) { reject(e); }
+    });
+  }
+  async function marketCacheGet(key) {
+    try {
+      const db = await idbOpenMarketCache();
+      return await new Promise((resolve) => {
+        const tx = db.transaction("kv", "readonly");
+        const rq = tx.objectStore("kv").get(key);
+        rq.onsuccess = () => resolve(rq.result || null);
+        rq.onerror = () => resolve(null);
+      });
+    } catch (_) { return null; }
+  }
+  async function marketCachePut(key, data) {
+    try {
+      const db = await idbOpenMarketCache();
+      const lite = { ...data, universe: [], ai: null, meta: { ...(data.meta || {}), universe_omitted: true } };
+      await new Promise((resolve) => {
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").put({ ts: Date.now(), data: lite }, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch (_) { /* private mode / quota: cache is best-effort only */ }
+  }
+  function cacheMarketLite() { try { if (S.data && S.data.meta) marketCachePut(marketCacheKey(), S.data); } catch (_) { /* ignore */ } }
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
@@ -562,6 +612,13 @@
   function renderScreener() {
     const d = S.data;
     const tab = S.screenerTab;
+    if (d?.meta?.universe_omitted && !(d.universe || []).length && ["universe", "flow", "gainers"].includes(tab)) {
+      $("tabUniverseCount").textContent = "…";
+      $("screenerSub").textContent = "正在后台载入全市场股票池（约5MB，仅首次打开需要）…";
+      if ($("screenerBody")) $("screenerBody").innerHTML = `<tr class="table-empty-row"><td colspan="12">正在后台载入全市场股票池，请稍候…</td></tr>`;
+      if ($("screenerCards")) $("screenerCards").innerHTML = `<div class="sc-empty">正在后台载入全市场股票池…</div>`;
+      return;
+    }
     const baseRows = screenerRows(tab);
     const origin = tab === "picks" || tab === "top60" ? "advanced" : tab === "funds" ? "fund" : "universe";
     const mobile = isMobileScreener();
@@ -1579,6 +1636,11 @@
   }
   function renderMarketView() {
     const d = S.data;
+    if (d?.meta?.universe_omitted && !(d.universe || []).length && ["all", "eligible"].includes(S.marketMode)) {
+      $("marketTableBody").innerHTML = `<tr class="table-empty-row"><td colspan="12">正在后台载入全市场股票池，请稍候…</td></tr>`;
+      $("marketFoot").textContent = "正在后台载入全市场股票池（约5MB，仅首次打开需要）…";
+      return;
+    }
     let rows, origin;
     if (S.marketMode === "all") { rows = d.universe.slice(); origin = "universe"; }
     else if (S.marketMode === "eligible") { rows = d.universe.filter((x) => x.eligible); origin = "universe"; }
@@ -3512,7 +3574,7 @@
       return;
     }
     if (action === "about") {
-      toast("量策 QuantDesk V3.8.0 · 五项导航（决策/选股/AI策略/交易/我的）· 短线强势观察 · 规则交易工作台（同花顺口令+风控+回测+我的计划）· 执行分/过热扣分 · K线一年数据/缩放/全屏 · SQLite schema 11", "info", 6600);
+      toast("量策 QuantDesk V3.9.0 · 五项导航（决策/选股/AI策略/交易/我的）· 短线强势观察 · 规则交易工作台（同花顺口令+风控+回测+我的计划）· 执行分/过热扣分 · K线一年数据/缩放/全屏 · SQLite schema 11", "info", 6600);
       return;
     }
   }
@@ -4037,21 +4099,40 @@
     if (S.polling || S.refreshing || document.hidden || !S.data) return;
     S.polling = true;
     try {
-      const fresh = await api("/api/market");
-      if (fresh.meta.fetched_at !== S.data.meta.fetched_at) {
+      // V3.9: poll only the tiny freshness probe (a few hundred bytes) instead of downloading the
+      // multi-megabyte market JSON every 20 seconds. Full payload is fetched only when data changed.
+      const head = await api("/api/market/meta");
+      const hm = head.meta || {};
+      const changed = Boolean(hm.fetched_at && hm.fetched_at !== S.data.meta.fetched_at);
+      const stateChanged = Boolean(head.market_status && S.data.market_status && (head.market_status.state !== S.data.market_status.state || head.market_status.label !== S.data.market_status.label));
+      if (changed || stateChanged) {
+        const fresh = await api("/api/market");
         const previousAi = S.data.ai;
         S.data = fresh;
         if (previousAi && fresh.ai && previousAi.id === fresh.ai.id) S.data.ai = fresh.ai;
+        cacheMarketLite();
         if (!document.querySelector("dialog[open]")) renderAll();
         if (isAdmin() && isPaperView() && !$("autoForm").contains(document.activeElement)) await loadAccounts(S.selectedAccountId);
-        toast("实时行情已更新。", "info", 1800);
-      } else if (fresh.market_status.state !== S.data.market_status.state || fresh.summary.selected_count !== S.data.summary.selected_count) {
-        S.data = fresh;
-        if (!document.querySelector("dialog[open]")) renderAll();
-        if (isAdmin() && isPaperView() && !$("autoForm").contains(document.activeElement)) await loadAccounts(S.selectedAccountId);
+        if (changed) toast("实时行情已更新。", "info", 1800);
       }
     } catch (_) { /* silent on a transient poll failure; manual refresh reports errors */ }
     finally { S.polling = false; }
+  }
+  async function loadFullMarket(initialFetchedAt) {
+    // V3.9: first paint uses /api/market?lite=1 (no 5MB universe); this background request fills the
+    // full universe/screener data and re-renders without blocking the initial loading overlay.
+    try {
+      const full = await api("/api/market");
+      if (!full || !S.data) return;
+      if ((full.meta?.fetched_at || "") < (S.data.meta?.fetched_at || "")) return; // a newer snapshot already arrived
+      const previousAi = S.data.ai;
+      const wasOmitted = Boolean(S.data.meta?.universe_omitted);
+      S.data = full;
+      if (previousAi && full.ai && previousAi.id === full.ai.id) S.data.ai = full.ai;
+      cacheMarketLite();
+      if (!document.querySelector("dialog[open]")) renderAll();
+      if (wasOmitted && initialFetchedAt && full.meta?.fetched_at === initialFetchedAt) { /* silent */ }
+    } catch (_) { /* keep lite snapshot; the next poll / manual refresh retries */ }
   }
 
   function bindEvents() {
@@ -4392,7 +4473,7 @@
     });
     bindAuthEvents();
     window.setInterval(updateClock, 1000);
-    window.setInterval(pollMarket, 20000);
+    window.setInterval(pollMarket, 10000);
   }
 
   async function fetchServerHealth(base, token = "") {
@@ -4776,7 +4857,7 @@
     if (btn) { btn.disabled = true; btn.classList.add("is-busy"); btn.textContent = copy.pending; btn.setAttribute("aria-busy", "true"); }
     try {
       const path = mode === "login" ? "/api/auth/login" : "/api/auth/register";
-      const payload = mode === "login" ? { username, password } : { username, password, ...(displayName ? { display_name: displayName } : {}) };
+      const payload = mode === "login" ? { username, password, device_id: getDeviceId() } : { username, password, device_id: getDeviceId(), ...(displayName ? { display_name: displayName } : {}) };
       const res = await fetch(apiUrl(path), { method: "POST", cache: "no-store", headers: authPublicHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload) });
       let body = null; try { body = await res.json(); } catch (_) { /* ignore */ }
       if (!res.ok) {
@@ -4795,7 +4876,11 @@
       if (!body?.token || !body?.user) { setAuthGateMessage("error", "服务器响应异常：未返回会话信息，请稍后重试。"); return; }
       storeAuthSession(body);
       if (btn) btn.textContent = mode === "login" ? "登录成功，正在进入…" : (mode === "setup" ? "管理员已创建，正在进入…" : "注册成功，正在进入…");
-      window.location.reload();
+      // V3.9: boot in place instead of a full page reload; avoids re-fetching the whole shell/assets
+      // over a slow mobile tunnel after every login. bootAuth() shows the loading overlay and hides it.
+      AUTH_PENDING = false;
+      await bootAuth();
+      return;
     } catch (error) {
       const msg = String(error?.message || error || "");
       if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) {
@@ -4865,6 +4950,8 @@
       await openServerDialog().catch(() => {});
       return;
     }
+    // V3.9: issue /api/auth/me in parallel with /api/auth/status to save a full tunnel round-trip.
+    const mePromise = SESSION_TOKEN ? fetchAuthMeRaw().catch((err) => ({ __error: err })) : null;
     let status = null;
     try {
       const res = await fetch(apiUrl("/api/auth/status"), { cache: "no-store", headers: authPublicHeaders() });
@@ -4900,7 +4987,7 @@
     if (AUTH_STATUS.needs_setup) { showAuthGate("setup"); return; }
     if (!SESSION_TOKEN) { clearAuthSession(); showAuthGate("login"); return; }
     let me = null;
-    try { me = await fetchAuthMeRaw(); }
+    try { me = await mePromise; if (me && me.__error) throw me.__error; }
     catch (error) {
       hideLoading();
       AUTH_BOOTING = false;
@@ -4977,11 +5064,23 @@
   }
   async function loadInitialData() {
     const admin = isAdmin();
-    showLoading("正在接入沪深A股与场内基金行情…", "沪深A股快照 + 场内基金列表 → 六因子初筛 → 订单流/大单成本获利/热力/情绪深研 → 基金独立模型");
+    const cacheKey = marketCacheKey();
+    let cached = null;
+    try { cached = await marketCacheGet(cacheKey); } catch (_) { cached = null; }
+    const cachedOk = Boolean(cached && cached.data && cached.data.meta && cached.data.meta.fetched_at && (Date.now() - Number(cached.ts || 0)) < 3 * 86400 * 1000);
+    if (cachedOk) {
+      // Instant paint from last session (light payload only; stripped of AI/universe data).
+      S.data = cached.data;
+      S.accounts = []; S.brokers = []; S.qmtRuntime = null; S.dbMeta = null; S.auditChain = null; S.auditLogs = [];
+      S.selectedAccountId = null; S.execMode = "conditional";
+      renderAll(); hideLoading();
+    } else {
+      showLoading("正在接入沪深A股与场内基金行情…", "沪深A股快照 + 场内基金列表 → 六因子初筛 → 订单流/大单成本获利/热力/情绪深研 → 基金独立模型");
+    }
     let market;
     if (admin) {
       // Admins keep the full V3.5 boot: market + real broker accounts in parallel.
-      const [m, accountPayload] = await Promise.all([api("/api/market"), api("/api/accounts")]);
+      const [m, accountPayload] = await Promise.all([api("/api/market?lite=1"), api("/api/accounts")]);
       market = m;
       S.accounts = accountPayload.accounts || []; S.brokers = accountPayload.brokers || []; S.qmtRuntime = accountPayload.qmt_runtime || S.brokers.find((b) => b.id === "qmt_real")?.runtime || null; S.dbMeta = accountPayload.db || null; S.auditChain = accountPayload.audit_chain || null;
       let remembered = null; try { remembered = window.localStorage.getItem("quantdesk_account"); } catch (_) { /* ignore */ }
@@ -4990,11 +5089,12 @@
       S.execMode = savedMode === "accounts" ? "accounts" : "conditional";
     } else {
       // Regular members: NEVER call admin-only endpoints here (/api/accounts, /api/audit, /api/conditional).
-      market = await api("/api/market");
+      market = await api("/api/market?lite=1");
       S.accounts = []; S.brokers = []; S.qmtRuntime = null; S.dbMeta = null; S.auditChain = null; S.auditLogs = [];
       S.selectedAccountId = null; S.execMode = "conditional";
     }
     S.data = market;
+    marketCachePut(cacheKey, market);
     await loadConversations();
     // loadConversation() with no id opens the latest conversation; skip it when there are none so a
     // brand-new member does not get an auto-created blank conversation just by logging in.
@@ -5003,6 +5103,10 @@
     renderExecMode();
     hideLoading();
     AUTH_BOOTING = false;
+    // V3.9: fill the full universe in the background (fast first paint) and poll the freshness probe
+    // soon after boot so an auto/opened refresh is shown within seconds rather than after a manual reload.
+    loadFullMarket(market.meta?.fetched_at);
+    window.setTimeout(pollMarket, 2500);
     if (admin) {
       await loadAudit();
       if (S.execMode === "conditional") loadConditional().catch(() => {});

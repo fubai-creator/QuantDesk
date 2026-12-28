@@ -265,11 +265,13 @@ class RegisterRequest(BaseModel):
     username: str = ""
     password: str = ""
     display_name: str | None = None
+    device_id: str = ""
 
 
 class LoginRequest(BaseModel):
     username: str = ""
     password: str = ""
+    device_id: str = ""
 
 
 class ChangePasswordRequest(BaseModel):
@@ -422,12 +424,12 @@ def _normalize_symbol(raw: str) -> str:
     raise HTTPException(status_code=400, detail="请输入沪深交易所 6 位代码：A股如 000088/603383/688256，场内基金如 510300/159915/161725。北交所、B股、港股通、可转债不在当前范围。")
 
 
-def _payload(http_request: Request | None = None) -> dict[str, Any]:
+def _payload(http_request: Request | None = None, *, lite: bool = False) -> dict[str, Any]:
     try:
         if http_request is None:
-            return get_service().build_market_payload(load_settings())
+            return get_service().build_market_payload(load_settings(), include_universe=not lite)
         settings, user = _settings_for(http_request)
-        return get_service().build_market_payload(settings, user_id=user["id"] if user else None)
+        return get_service().build_market_payload(settings, user_id=user["id"] if user else None, include_universe=not lite)
     except QuantServiceError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -601,7 +603,7 @@ def auth_register(payload: RegisterRequest, http_request: Request) -> JSONRespon
     ip, ua = _client_meta(http_request)
     try:
         user, bootstrap = auth.register_user(payload.username, payload.password, payload.display_name)
-        token, session = auth.create_session(user["id"], user_agent=ua, ip=ip)
+        token, session = auth.create_session(user["id"], user_agent=ua, ip=ip, device_id=payload.device_id)
     except auth.AuthError as exc:
         raise _auth_http(exc) from exc
     if not bootstrap:
@@ -621,7 +623,7 @@ def auth_login(payload: LoginRequest, http_request: Request) -> JSONResponse:
     try:
         user = auth.authenticate(payload.username, payload.password)
         ip, ua = _client_meta(http_request)
-        token, session = auth.create_session(user["id"], user_agent=ua, ip=ip)
+        token, session = auth.create_session(user["id"], user_agent=ua, ip=ip, device_id=payload.device_id)
     except auth.AuthError as exc:
         raise _auth_http(exc) from exc
     return JSONResponse(
@@ -867,8 +869,27 @@ def admin_events(limit: int = 50) -> JSONResponse:
 
 
 @app.get("/api/market")
-def market(http_request: Request) -> JSONResponse:
-    return JSONResponse(_payload(http_request), headers={"Cache-Control": "no-store"})
+def market(http_request: Request, lite: bool = False) -> JSONResponse:
+    # V3.9: opening the app returns the cached snapshot immediately (lite=1 skips the 5MB universe)
+    # and starts a background refresh if the snapshot is stale; clients poll /api/market/meta.
+    service = get_service()
+    try:
+        service.maybe_auto_refresh()
+    except Exception:  # noqa: BLE001
+        pass
+    return JSONResponse(_payload(http_request, lite=lite), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/market/meta")
+def market_meta() -> JSONResponse:
+    """Lightweight freshness probe (~300 bytes) used by the client instead of polling 6MB JSON."""
+
+    service = get_service()
+    try:
+        service.maybe_auto_refresh()
+    except Exception:  # noqa: BLE001
+        pass
+    return JSONResponse(service.market_head(), headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/refresh")

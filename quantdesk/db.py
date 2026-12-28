@@ -15,7 +15,7 @@ from .config import DB_PATH
 from .market import iso_now
 
 WRITE_LOCK = threading.RLock()
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 
 def _connect() -> sqlite3.Connection:
@@ -349,7 +349,8 @@ CREATE TABLE IF NOT EXISTS user_sessions (
     expires_at TEXT NOT NULL,
     revoked_at TEXT,
     ip TEXT NOT NULL DEFAULT '',
-    user_agent TEXT NOT NULL DEFAULT ''
+    user_agent TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, revoked_at, expires_at);
 CREATE TABLE IF NOT EXISTS user_settings (
@@ -593,6 +594,15 @@ def init_db() -> None:
                             conn.execute("UPDATE users SET status='active', super_admin=1 WHERE id=?", (row[0],))
                     else:
                         conn.execute("UPDATE users SET super_admin=1 WHERE id=?", (row[0],))
+            except sqlite3.Error:
+                pass
+            # V3.9: stable device id per browser/APK install so the same device replaces its own
+            # session instead of consuming an extra login slot. Legacy rows keep ''.
+            try:
+                sess_cols = {r[1] for r in conn.execute("PRAGMA table_info(user_sessions)").fetchall()}
+                if "device_id" not in sess_cols:
+                    conn.execute("ALTER TABLE user_sessions ADD COLUMN device_id TEXT NOT NULL DEFAULT ''")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_user_sessions_device ON user_sessions(user_id, device_id, revoked_at, expires_at)")
             except sqlite3.Error:
                 pass
             conn.execute("INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES (?,?)", (SCHEMA_VERSION, _now()))

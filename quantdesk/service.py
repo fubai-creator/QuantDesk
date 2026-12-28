@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
 import threading
 import time
@@ -69,6 +70,36 @@ SCORING_NOTE = (
     "执行纪律：次日高开>5%–7%不追、不重仓追涨。short_term（短线强势/涨停观察）是独立的高风险研究模型，"
     "不混入稳健执行计划，也不构成自动买入推荐。"
 )
+
+
+def _market_stale(meta: dict[str, Any], now: datetime | None = None) -> bool:
+    """Whether a cached market snapshot should be refreshed automatically (V3.9).
+
+    * Trading session (Mon-Fri 09:10-15:10 CN): refresh when older than 90s.
+    * After close (Mon-Fri > 15:10): refresh once if the snapshot predates today's 15:05 close.
+    * Before open / weekends: keep the last close snapshot (refresh when > 3 days old).
+    Manual refresh and explicit force remain available at any time.
+    """
+
+    now = now or now_cn()
+    try:
+        fetched = datetime.fromisoformat(str(meta.get("fetched_at") or ""))
+    except (TypeError, ValueError):
+        return True
+    if fetched.tzinfo is None:
+        fetched = fetched.replace(tzinfo=now.tzinfo)
+    elif fetched.tzinfo != now.tzinfo:
+        fetched = fetched.astimezone(now.tzinfo)
+    age = (now - fetched).total_seconds()
+    if now.weekday() >= 5:
+        return age > 3 * 86400.0
+    minutes = now.hour * 60 + now.minute
+    if 9 * 60 + 10 <= minutes <= 15 * 60 + 10:
+        return age > 90.0
+    if minutes > 15 * 60 + 10:
+        cutoff = now.replace(hour=15, minute=5, second=0, microsecond=0)
+        return fetched < cutoff
+    return age > 3 * 86400.0
 
 
 class QuantServiceError(RuntimeError):
@@ -473,10 +504,13 @@ def _size_plan(
 class QuantService:
     def __init__(self) -> None:
         self.lock = threading.RLock()
+        self._auto_lock = threading.Lock()
         self.cache: dict[str, Any] | None = None
         self.last_error: str | None = None
         self.refresh_count = 0
         self.last_refresh_finished = 0.0
+        self._auto_refresh_last = 0.0
+        self._refreshing = False
         if MARKET_CACHE_PATH.exists():
             cached = _read_json(MARKET_CACHE_PATH)
             if cached and cached.get("schema") == 4:
@@ -499,6 +533,7 @@ class QuantService:
                 LOG.info("refresh skipped: recent snapshot %.1fs ago", time.time() - self.last_refresh_finished)
                 return self.cache
             started = time.time()
+            self._refreshing = True
             try:
                 # A-share snapshot and exchange-fund universe are independent; fetch in parallel.
                 with cf.ThreadPoolExecutor(max_workers=2) as boot_pool:
@@ -754,14 +789,66 @@ class QuantService:
                 if self.cache is not None:
                     return self.cache
                 raise QuantServiceError(f"全市场行情初始化失败：{exc}") from exc
+            finally:
+                self._refreshing = False
 
     def ensure_cache(self) -> dict[str, Any]:
         if self.cache is None:
             return self.refresh(force=True)
         return self.cache
 
+    # ---------------- V3.9: auto refresh + lightweight polling ----------------
+    def is_refreshing(self) -> bool:
+        return bool(self._refreshing)
+
+    def maybe_auto_refresh(self) -> bool:
+        """Kick off a background refresh if the snapshot is stale (never blocks the request)."""
+
+        if os.environ.get("QUANTDESK_AUTO_REFRESH", "1") == "0" or os.environ.get("PYTEST_CURRENT_TEST"):
+            return False
+        cache = self.cache
+        if cache is None:
+            return False
+        if not _market_stale(cache.get("meta") or {}):
+            return False
+        now = time.time()
+        with self._auto_lock:
+            if self._refreshing or (now - self._auto_refresh_last) < 45.0:
+                return False
+            self._auto_refresh_last = now
+            self._refreshing = True
+
+        def _run() -> None:
+            try:
+                self.refresh(force=True)
+            except Exception as exc:  # noqa: BLE001
+                LOG.warning("auto refresh failed: %s", exc)
+            finally:
+                self._refreshing = False
+
+        threading.Thread(target=_run, name="qd-auto-refresh", daemon=True).start()
+        LOG.info("auto refresh scheduled: cached snapshot is stale")
+        return True
+
+    def market_head(self) -> dict[str, Any]:
+        """Tiny payload for polling: lets clients avoid downloading the full market JSON each time."""
+
+        cache = self.ensure_cache()
+        meta = cache.get("meta") or {}
+        keys = (
+            "fetched_at", "updated_at", "elapsed_seconds", "universe_count", "stock_count",
+            "fund_count", "returned_rows", "eligible_count", "technical_shortlist", "next_session", "version",
+        )
+        return {
+            "meta": {k: meta.get(k) for k in keys},
+            "market_status": market_status(),
+            "refreshing": bool(self._refreshing),
+            "refresh_count": self.refresh_count,
+            "last_error": self.last_error,
+        }
+
     # ---------------- Strategy plan over current snapshot ----------------
-    def build_market_payload(self, settings: dict[str, Any] | None = None, user_id: str | None = None) -> dict[str, Any]:
+    def build_market_payload(self, settings: dict[str, Any] | None = None, user_id: str | None = None, *, include_universe: bool = True) -> dict[str, Any]:
         with self.lock:
             cache = self.ensure_cache()
             settings = clean_settings(settings or load_settings())
@@ -834,7 +921,7 @@ class QuantService:
                 {
                     "app": {"name": "量策 QuantDesk", "version": __version__, "server_time": iso_now(), "disclaimer": DISCLAIMER},
                     "market_status": market_status(),
-                    "meta": {**cache["meta"], "scoring_note": SCORING_NOTE, "last_error": self.last_error},
+                    "meta": {**cache["meta"], "scoring_note": SCORING_NOTE, "last_error": self.last_error, "universe_omitted": not include_universe, "refreshing": bool(self._refreshing)},
                     "breadth": breadth,
                     "indices": cache["indices"],
                     "settings": settings,
@@ -877,15 +964,16 @@ class QuantService:
                     "short_term": cache.get("short_term") or {},
                     "fund_advanced": cache.get("fund_advanced") or [],
                     "fund_model": cache.get("fund_model") or {},
-                    "universe": cache["universe"],
+                    "universe": cache["universe"] if include_universe else [],
                     "llm": llm_status(),
                     "ai": self.get_ai_latest_for_user(user_id) if user_id is not None else self.get_ai_latest(),
                 }
             )
-            try:
-                self._maybe_persist_research(result)
-            except Exception as exc:  # noqa: BLE001
-                LOG.warning("factor history persistence skipped: %s", exc)
+            if include_universe:
+                try:
+                    self._maybe_persist_research(result)
+                except Exception as exc:  # noqa: BLE001
+                    LOG.warning("factor history persistence skipped: %s", exc)
             return result
 
     def _maybe_persist_research(self, payload: dict[str, Any]) -> None:

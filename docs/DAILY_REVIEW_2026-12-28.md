@@ -246,3 +246,42 @@ TypeError: unsupported format string passed to NoneType.__format__
   本机无法凭空获得静态公网 IP；若有域名/Tailscale 账号，可继续配置上述方案。
 - **热更新实测（2026-12-28 13:48–13:51）**：`update_backend.ps1 -NoToken` 部署后公网同 URL 健康 200（3.8.0/schema 11）；无痕浏览器无口令打开→登录页（新文案提示“已关闭可留空”）→管理员登录成功→5 项导航、无 JS 错误；`/api/strategies` 返回 14 条（含 `v38_aggressive_chase`）；`/api/trade/rule-plan` 对梅雁吉祥+追高策略生成口令（含名称/买入/卖出/风控）与“高开>9%不追/开盘涨停无法买入则放弃”；**看门狗实测**：13:50:38 手动结束后端进程，13:50:52 自动拉起（约14s），13:50:56 本地/公网健康恢复，cloudflared 未重启、URL 不变；watchdog.log 记录 `backend was down; restarted QuantDesk.exe`。管理员原有手机端会话保留；本次核验用的临时会话已撤销。
 - **GitHub 侧边栏 `gh` 提醒**：已安装 GitHub CLI（v2.108）并用本机 git 凭据配置登录（`gh pr list` 正常；token 缺 `read:org` 仅影响组织功能）。此提醒与 QuantDesk 无关，不影响公网/服务/推送；如侧边栏仍显示旧提示，重启对应编辑器/客户端。
+
+## 9. 2026-12-28 晚 V3.9：打开秒开、自动刷新、设备级登录去重、固定域名准备
+
+> 用户晚间反馈：每次打开都要等“接入获取信息”；每次打开是上次行情；同一设备不同网页/不同 APK 版本被算成多台设备，登着登着就满；要求固定公网地址（已找到免费二级域名 `quantai.dpdns.org`，正在 DigitalPlat 填 NS）。另：临时隧道于 16:56 重启，当前地址变为 `（当前临时 Quick Tunnel 地址见电脑端 `remote_url.txt`/远程窗口；每次隧道重启会变，不写入仓库）`（旧地址失效）。
+
+### 9.1 打开慢、旧数据：根因与处理
+
+- **根因**：① `/api/market` 整包 6.6MB（其中 universe 5.36MB），外部经免费隧道传输+解析耗时数秒；② 前端每 20 秒轮询也下载整份 6.6MB；③ 打开时只读缓存，没有任何自动刷新（只有管理员手动点“刷新全市场”）；④ 每次加载重新走 HTML/CSS/JS 网络优先。公网隧道实测冷加载波动大（本机 `/api/market` 约 0.5s；公网同一时刻 3.6–7s 不等；18:20 登录→首屏曾达 9.6s）。
+- **处理**：
+  - 两段加载：`/api/market?lite=1`（无 universe，解码约 1.63MB）先渲染；后台 `/api/market` 补 universe/选股。
+  - IndexedDB 按用户缓存轻量快照（去 universe/AI）；再次打开**缓存优先秒开**（本地/阻断行情 API 实测 **0.13s** 仍显示数据），后台再拉最新并重绘。
+  - Service Worker 改 stale-while-revalidate（HTML/CSS/JS 秒开并后台更新；`app.js?v=3.9.0` 版本化；API 永不缓存）；auth/status 与 auth/me 并行少一次往返；登录/注册成功后原地进入终端（不再整页 reload 重下外壳）。
+  - 服务端自动刷新：交易日 09:10–15:10 快照 >90s 自动后台刷新；>15:10 若快照早于当日 15:05 收盘补刷一次；`/api/market` 或 `/api/market/meta` 发现过期也非阻塞触发（普通成员打开即会触发）；`QUANTDESK_AUTO_REFRESH=0` 可关；pytest 自动禁用。
+  - 轻量轮询：前端每 10 秒请求 `/api/market/meta`（数百字节），仅 fetched_at/市场状态变化才拉完整行情；打开 2.5 秒额外探测一次；后台刷新完成后页面自动重绘。
+- **实测**：本地登录→首屏 0.74s、缓存重载 0.13s；生产无口令、无 JS 错误、设备 id 已生成；`/api/market/meta`、`?lite=1`、完整包与 server 自动刷新逻辑通过 133 项 pytest（含自动刷新线程/阈值测试）。公网首次加载仍受免费隧道链路影响（可能数秒），切换到 Named Tunnel 后固定域名；如仍慢再考虑更优线路/VPS。
+- **最终版公网实测（18:26–18:27，免费 Quick Tunnel 当下明显偏慢且波动大）**：冷启动登录→首屏 **7.0s**、全市场 universe 补全 15.3s；缓存优先重载（阻断行情 API）**6.9s** 仍渲染；同一时段单次 `/api/market/meta` 约 2.5s、`?lite=1` 约 7s（链路延迟所致，服务器本机 `/api/market` 约 0.5s）。本机/局域网登录→首屏 0.66s、缓存重载 0.13s。结论：慢的主因是免费隧道链路；切换 Named Tunnel（更好边缘线路）后再实测，必要时考虑 VPS/更优线路。
+- 备注：生产 18:15 曾手动/程序刷新到 17:13 收盘快照；`data/quant` 缓存曾被 pytest 期间触发的自动刷新写入（已通过 pytest 下禁用自动刷新+恢复 17:13 快照修正）。
+
+### 9.2 同一设备被算成多台设备：device_id（schema 12）
+
+- 浏览器同源多标签页/新版 APK 更新后旧会话仍存在；每次登录新增一行会话→很快撞到 `max_sessions_per_user`。
+- V3.9：前端生成持久化 `quantdesk_device_id`（localStorage；APK 升级保留），登录/注册提交；`user_sessions` 新增 `device_id`（schema 12 迁移）；同 `user_id+device_id` 再登录先撤销该设备旧会话再计数；旧会话（device_id=''）首次以同 UA 登录时替换一条；不同 UA/设备仍独立计数。
+- 生产 `max_sessions_per_user` 3→**5**（后台可调 1–10）。旧 APK 仍能登录（无 device_id，不去重），建议更新 3.9.0 APK。
+- 实测：同 device_id 连续登录两次均 200、旧 token 立即 401、active 仅 1 个；原手机 Android 会话保留；测试用临时会话已撤销。pytest 覆盖同设备替换/旧 UA 替换/不同设备上限/迁移。
+
+### 9.3 固定地址（Named Tunnel）：DigitalPlat 现在该填什么
+
+- **不要用默认 `ns1.digitalplat.net` / `ns2.digitalplat.net`**。先到 Cloudflare（dash.cloudflare.com）→ Add a domain → 输入 `quantai.dpdns.org` → Free 套餐 → 记下 Cloudflare 分配的两个 nameserver（形如 `xxxx.ns.cloudflare.com` / `yyyy.ns.cloudflare.com`）。
+- 回到 DigitalPlat 弹窗：委派模式保持“外部名称服务器”，NS1/NS2 改为上述两个 Cloudflare NS；免费域名名额已选中 → 注册（若要求验证账户按提示完成）。
+- 等 Cloudflare 显示 **Active**（`nslookup -type=NS quantai.dpdns.org` 应返回 Cloudflare NS；可能几分钟到数小时）。
+- 之后在这台电脑浏览器登录 Cloudflare 账号，运行 `scripts\setup_named_tunnel.ps1 -Hostname quantai.dpdns.org`（会运行 `cloudflared tunnel login`，浏览器选 `quantai.dpdns.org` → Authorize 一次；随后自动创建隧道、绑定 DNS、启动、验证、写 remote_url、重启看门狗）。
+- 完成后固定网址 `https://quantai.dpdns.org`，手机服务器地址改成它（口令留空）；以后改版只用 `scripts\update_backend.ps1 -NoToken`，不再换地址。完整步骤见 `docs/NAMED_TUNNEL_SETUP.md`。
+- 当前临时地址 `（当前临时 Quick Tunnel 地址见电脑端 `remote_url.txt`/远程窗口；每次隧道重启会变，不写入仓库）`（16:56 重启后）；在切换前手机先用这个地址。Named Tunnel 脚本已写好并做语法/参数校验；因 Cloudflare 账号授权与 NS 生效需用户操作，尚未实际创建隧道。
+
+### 9.4 版本/测试/部署
+
+- 版本 **3.9.0**、schema **12**、APK **3.9.0(versionCode 40)**、SW `quantdesk-shell-v3.9.0`；pytest **133 passed**、dev verify **31/31 PASS**。
+- 生产经 `update_backend.ps1 -NoToken` 保留 cloudflared（当前临时地址不变）更新到 3.9.0/schema 12，7 用户/14 报告/会话保留；`allow_registration=0`、`max_sessions_per_user=5`、口令层关闭。
+- 尚未完成：① 用户完成 Cloudflare NS/Zone Active 后执行 Named Tunnel 切换（脚本待跑）；② 真机 Android 安装 3.9.0 APK 验证 device_id 持久化/返回键/双指缩放；③ 若免费隧道仍慢，考虑换域名+VPS/更优线路。

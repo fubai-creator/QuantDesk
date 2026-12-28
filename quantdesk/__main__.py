@@ -85,6 +85,23 @@ def _ensure_seed_data() -> None:
         pass
 
 
+def _auto_refresh_loop() -> None:
+    """V3.9 background scheduler: keep the market snapshot fresh during trading hours and
+    refresh once after the close, so opening the app shows current data without a manual wait.
+    Disable with QUANTDESK_AUTO_REFRESH=0 (tests use TestClient, so this loop is not started).
+    """
+
+    time.sleep(12)
+    while True:
+        try:
+            from quantdesk.service import get_service
+
+            get_service().maybe_auto_refresh()
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(20)
+
+
 def _already_running(port: int) -> dict | None:
     try:
         import json
@@ -151,6 +168,8 @@ def main() -> None:
         return
     if not args.no_browser:
         threading.Thread(target=_open_browser_when_ready, args=(local_url, args.port), daemon=True).start()
+    if os.environ.get("QUANTDESK_AUTO_REFRESH", "1") != "0":
+        threading.Thread(target=_auto_refresh_loop, name="qd-scheduler", daemon=True).start()
     uvicorn.run("quantdesk.main:app", host=host, port=args.port, log_level="info")
 
 
