@@ -33,16 +33,29 @@
   to { transform: translateY(0); }
 }
 
-/* Finger-follow preview while swiping (soft motion only; JS decides when to apply). */
+/* V3.9.4+ swipe polish: the outgoing and incoming views follow the finger together on two
+   compositor layers. JS writes each layer's transform directly (no CSS custom-property
+   invalidation of the whole view subtree). The incoming view becomes .active when released,
+   while the old view stays as a short-lived .swipe-leaving overlay for the shared 240ms ease. */
+.main-area.is-swiping, .main-area.is-swipe-releasing { position: relative; }
 .main-area.is-swiping .view.active {
   animation: none !important;
-  transform: translate3d(var(--swipe-x, 0px), 0, 0) !important;
+  will-change: transform;
+  backface-visibility: hidden;
 }
-.main-area.is-settling .view.active {
-  animation: none !important;
-  transform: translate3d(0, 0, 0) !important;
-  transition: transform .2s cubic-bezier(.2, .8, .2, 1) !important;
+.main-area.is-swiping .view.swipe-peer {
+  display: block; position: absolute; margin: 0;
+  animation: none !important; pointer-events: none;
+  will-change: transform; backface-visibility: hidden;
 }
+.main-area.is-swipe-releasing .view.swipe-leaving {
+  display: block !important; position: absolute; margin: 0; z-index: 3;
+  animation: none !important; pointer-events: none;
+  will-change: transform; backface-visibility: hidden;
+}
+/* A cancelled/boundary swipe keeps the current page mounted; suppress a replay of viewSettle
+   after the canvas class is removed. switchView clears this on the next real navigation. */
+.main-area.swipe-settled .view.active { animation: none !important; }
 
 /* Experience preference: 精简 / 关闭. The operating-system reduced-motion rule still wins. */
 html[data-motion="lite"] .view.active,
@@ -234,7 +247,7 @@ html[data-motion="off"] #tradePaneRules:not([hidden]), html[data-motion="off"] #
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .main-area.is-swiping .view.active, .main-area.is-settling .view.active { transition: none !important; }
+  .main-area.is-swiping .view, .main-area.is-swipe-releasing .view { transition: none !important; }
   .swipe-edge-bar, .swipe-edge-label, .swipe-guard-hint { transition: none !important; }
   .swipe-guard-hint .swipe-hint-chevrons { animation: none !important; }
   html[data-motion="off"] .view.active, html[data-motion="off"] .select-pane:not([hidden]), html[data-motion="off"] .trade-pane:not([hidden]) { animation: none !important; }

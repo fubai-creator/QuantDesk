@@ -1710,11 +1710,57 @@
     if (key === "volume") return num(r.turnover_rate ?? x.turnover_rate) ?? -1;
     return num(x.action_score ?? x.final_score ?? x.quant_score) ?? -1;
   }
-  function renderMarketView() {
+  // V3.9.4+ swipe polish: the market table can be 200 rows x 12 cells (~10k DOM nodes).
+  // Rendering/painting all of that synchronously on a page switch caused 140-200ms main-thread
+  // long tasks and was the main reason swipe/tap transitions felt sticky. Render a light first
+  // batch (36 rows mobile / 80 desktop) and append the rest in 48-row batches as the user nears
+  // the bottom of the table. The 200-row cap and all data stay unchanged.
+  const MARKET_RENDER_MAX = 200;
+  const MARKET_BATCH_SIZE = 48;
+  const MARKET_VIEW = { rows: [], origin: "universe", labels: "", shown: 0, mode: "", query: "", sort: "" };
+  let MARKET_MORE_RAF = 0;
+  function marketInitialRows() {
+    return window.matchMedia("(max-width: 800px)").matches ? 18 : 64;
+  }
+  function marketRowsHtml(rows, start, end, origin) {
+    return rows.slice(start, end).map((x, i) => tableRowHtml(x, start + i + 1, origin)).join("");
+  }
+  function updateMarketFoot() {
+    const el = $("marketFoot"); if (!el) return;
+    const total = MARKET_VIEW.rows.length, shown = Math.min(MARKET_VIEW.shown, total);
+    if (!total) { el.textContent = `${MARKET_VIEW.labels}：共 0 只`; return; }
+    const cap = Math.min(MARKET_RENDER_MAX, total);
+    el.textContent = `${MARKET_VIEW.labels}：共 ${total.toLocaleString()} 只，已显示 ${shown} 只${shown < cap ? "（继续下滑加载更多；可用搜索框或顶部全局搜索精确定位）" : "（用搜索框或顶部全局搜索精确定位）"}`;
+  }
+  function scheduleMarketMoreCheck() {
+    if (MARKET_MORE_RAF) return;
+    MARKET_MORE_RAF = requestAnimationFrame(() => {
+      MARKET_MORE_RAF = 0;
+      maybeLoadMoreMarketRows();
+    });
+  }
+  function maybeLoadMoreMarketRows() {
+    if (S.view !== "select" || S.selectTab !== "market") return;
+    const viewEl = $("view-select"), pane = $("view-market");
+    if (!viewEl?.classList.contains("active") || pane?.hidden) return;
+    const rows = MARKET_VIEW.rows, cap = Math.min(MARKET_RENDER_MAX, rows.length);
+    if (!rows.length || MARKET_VIEW.shown >= cap) return;
+    const body = $("marketTableBody"); if (!body) return;
+    const rect = body.getBoundingClientRect();
+    if (rect.bottom > window.innerHeight + 140) return;
+    const start = MARKET_VIEW.shown, end = Math.min(cap, start + MARKET_BATCH_SIZE);
+    const html = marketRowsHtml(rows, start, end, MARKET_VIEW.origin);
+    if (html) body.insertAdjacentHTML("beforeend", html);
+    MARKET_VIEW.shown = end;
+    updateMarketFoot();
+    if (MARKET_VIEW.shown < cap) scheduleMarketMoreCheck();
+  }
+  function renderMarketView(options = {}) {
     const d = S.data;
     if (d?.meta?.universe_omitted && !(d.universe || []).length && ["all", "eligible"].includes(S.marketMode)) {
       $("marketTableBody").innerHTML = `<tr class="table-empty-row"><td colspan="12">正在后台载入全市场股票池，请稍候…</td></tr>`;
       $("marketFoot").textContent = "正在后台载入全市场股票池（约5MB，仅首次打开需要）…";
+      MARKET_VIEW.rows = []; MARKET_VIEW.shown = 0; MARKET_VIEW.labels = "";
       return;
     }
     let rows, origin;
@@ -1729,10 +1775,21 @@
     // “策略入选”默认保留后端 action_plan 的执行分顺序；其它排序/其它榜单照常排序。
     if (!(S.marketMode === "picks" && key === "score")) rows.sort((a, b) => getUniverseSortValue(b, key) - getUniverseSortValue(a, key) || String(a.code).localeCompare(String(b.code)));
     $$("#marketTabs button").forEach((b) => b.classList.toggle("active", b.dataset.marketMode === S.marketMode));
-    const shown = rows.slice(0, 200);
-    $("marketTableBody").innerHTML = shown.length ? shown.map((x, i) => tableRowHtml(x, i + 1, origin)).join("") : `<tr class="table-empty-row"><td colspan="12">没有符合筛选条件的品种。</td></tr>`;
     const labels = { all: "沪深交易所人民币品种（A股 + 场内基金）", eligible: "通过基础流动性/风控过滤的可交易池（含基金池）", advanced: "进入深研的A股前60（按执行分 final_rank 排序）", funds: "场内基金独立模型精选20（ETF/LOF/REITs）", picks: "A股系统已选入的试错候选（按执行分 action_score 排序）" };
-    $("marketFoot").textContent = `${labels[S.marketMode]}：共 ${rows.length.toLocaleString()} 只，显示前 ${shown.length} 只${rows.length > shown.length ? "（用搜索框或顶部全局搜索精确定位）" : ""}`;
+    const cap = Math.min(MARKET_RENDER_MAX, rows.length);
+    let showCount = Math.min(marketInitialRows(), cap);
+    // A background market refresh (renderAll) keeps the rows the user already scrolled through;
+    // explicit filter/sort/tab/view changes start light again.
+    if (options.preserve && MARKET_VIEW.rows.length && MARKET_VIEW.mode === S.marketMode && MARKET_VIEW.query === S.marketQuery && MARKET_VIEW.sort === key) {
+      showCount = Math.min(Math.max(showCount, MARKET_VIEW.shown || showCount), cap);
+    }
+    MARKET_VIEW.rows = rows; MARKET_VIEW.origin = origin; MARKET_VIEW.labels = labels[S.marketMode] || "";
+    MARKET_VIEW.mode = S.marketMode; MARKET_VIEW.query = S.marketQuery; MARKET_VIEW.sort = key;
+    MARKET_VIEW.shown = showCount;
+    const html = marketRowsHtml(rows, 0, showCount, origin);
+    $("marketTableBody").innerHTML = html || `<tr class="table-empty-row"><td colspan="12">没有符合筛选条件的品种。</td></tr>`;
+    updateMarketFoot();
+    scheduleMarketMoreCheck();
   }
 
   // ------------------------- rendering root (V3.8: 5 modules) -------------------------
@@ -1786,7 +1843,7 @@
     renderScreener();
     renderAccounts(false);
     if (S.view === "select") {
-      if (S.selectTab === "market") renderMarketView();
+      if (S.selectTab === "market") renderMarketView({ preserve: true });
       else if (S.selectTab === "factors") renderFactorView();
       else renderShortTerm();
     }
@@ -1870,7 +1927,10 @@
     if (module === "select") S.selectTab = selectTab || "market";
     if (module === "trade") { S.tradeTab = tradeTab || "rules"; if (S.tradeTab === "paper") S.paperListOnly = false; if (S.tradeTab === "sim") S.simListOnly = false; }
     const source = ["tap", "swipe", "boot"].includes(options.source) ? options.source : "tap";
+    const skipContent = Boolean(options.skipContent);
+    const preserveSwipe = Boolean(options.preserveSwipe);
     const main = document.querySelector(".main-area");
+    if (main) main.classList.remove("swipe-settled");
     if (previousView && previousView !== module) {
       const prevIdx = NAV_ORDER.indexOf(previousView), nextIdx = NAV_ORDER.indexOf(module);
       const dir = typeof options.direction === "number" ? options.direction : (nextIdx >= prevIdx ? 1 : -1);
@@ -1878,13 +1938,15 @@
         main.dataset.navDirection = dir >= 0 ? "forward" : "backward";
         main.dataset.navSource = source;
       }
-      resetSwipePreview(true);
-      hideSwipeGuardHint(true);
-      clearSwipeEdgeFlash();
-      SWIPE_ARM = { dir: 0, until: 0 };
+      if (!preserveSwipe) {
+        resetSwipePreview(true);
+        hideSwipeGuardHint(true);
+        clearSwipeEdgeFlash();
+        SWIPE_ARM = { dir: 0, until: 0 };
+      }
     } else if (main) {
       main.dataset.navSource = source;
-      if (source === "tap") {
+      if (source === "tap" && !preserveSwipe) {
         resetSwipePreview(true);
         hideSwipeGuardHint(true);
         SWIPE_ARM = { dir: 0, until: 0 };
@@ -1894,9 +1956,11 @@
     S.view = module;
     renderTabsActive();
     if (module === "select") {
-      if (S.selectTab === "market") renderMarketView();
-      else if (S.selectTab === "factors") renderFactorView();
-      else renderShortTerm();
+      if (!skipContent) {
+        if (S.selectTab === "market") renderMarketView();
+        else if (S.selectTab === "factors") renderFactorView();
+        else renderShortTerm();
+      }
     } else if (module === "ai") {
       // V3.9.3: let the tab transition start on the next paint before rebuilding the (potentially
       // long) AI thread/conversation DOM; the cached AI view is already painted during the switch.
@@ -1905,33 +1969,46 @@
         renderAI();
         loadConversations().then(() => { if (S.view === "ai") renderAI(); }).catch(() => {});
       };
-      if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) refreshAI();
+      // V3.9.4+ swipe polish: a prepared swipe already rendered AI during the drag; refresh the
+      // conversation list after the slide settles so DOM rebuilds never compete with the animation.
+      if (skipContent) window.setTimeout(refreshAI, SWIPE_RELEASE_MS + 40);
+      else if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) refreshAI();
       else requestAnimationFrame(() => requestAnimationFrame(refreshAI));
     } else if (module === "trade") {
-      enterTradeTab(S.tradeTab);
+      if (!skipContent) enterTradeTab(S.tradeTab);
     } else if (module === "profile") {
-      renderProfileView();
+      if (!skipContent) renderProfileView();
     }
     window.scrollTo({ top: 0, behavior: "instant" });
     updateSwipeBoundaryUi();
+    if (module === "select" && S.selectTab === "market") requestAnimationFrame(maybeLoadMoreMarketRows);
   }
 
   // ======================================================================
-  // V3.9.4: horizontal swipe between the five main views (mobile), with
-  //   - a white edge bar marking the first/last page boundary;
-  //   - a guard for horizontally scrollable stock boards: the first swipe at
-  //     their scroll edge only shows a hint, the next swipe within 2.4s switches.
+  // Horizontal swipe between the five main views (mobile).
+  //   - At page top, the outgoing and incoming views follow the finger together
+  //     on two GPU-composited layers, then share one 240ms ease to finish.
+  //   - The first/last page shows a white edge bar and only rubber-bands.
+  //   - Horizontally scrollable boards keep native scrolling; the first swipe at
+  //     their edge only shows a hint, the next within 3s switches.
   // Vertical scrolling and native horizontal scrolling are never blocked.
   // ======================================================================
   const SWIPE_ARM_WINDOW = 3000;
   const SWIPE_MIN_EDGE = 26;
   const SWIPE_SWITCH_PX = 44;
+  const SWIPE_FOLLOW_RATIO = 0.42;
+  const SWIPE_MAX_RATIO = 0.90;
+  const SWIPE_RELEASE_MS = 240;
+  const SWIPE_CANCEL_MS = 220;
+  const SWIPE_EASE = "cubic-bezier(.22, 1, .36, 1)";
   let SWIPE_ARM = { dir: 0, until: 0 };
-  let SWIPE_HINT_TIMER = 0, SWIPE_ARM_TIMER = 0, SWIPE_EDGE_TIMER = 0, SWIPE_PREVIEW_TIMER = 0;
+  let SWIPE_HINT_TIMER = 0, SWIPE_ARM_TIMER = 0, SWIPE_EDGE_TIMER = 0;
   let SWIPE_INITIALIZED = false;
   const SWIPE = {
     active: false, startX: 0, startY: 0, dx: 0, dy: 0, startT: 0,
     mode: "idle", dir: 0, hscroll: null, hintShown: false, armed: false, suppressClickUntil: 0,
+    dual: false, out: null, peer: null, width: 0, target: "", applied: 0, raf: 0,
+    animations: null, leavingEl: null, targetEl: null, animToken: 0,
   };
   const SWIPE_PAGE_LABELS = { terminal: "决策", select: "选股", ai: "AI策略", trade: "交易", profile: "我的" };
   function isSwipeNavEnabled() {
@@ -1941,6 +2018,9 @@
   }
   function swipePreviewAllowed() {
     return UI_PREFS.motion === "soft" && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  }
+  function canDualSwipePreview() {
+    return swipePreviewAllowed() && Math.abs(window.scrollY || 0) <= 6 && !document.querySelector("dialog[open]");
   }
   function nearestHorizontalScroller(target) {
     let node = target instanceof Element ? target : null;
@@ -1962,35 +2042,134 @@
     if (target.closest("#authGate, dialog, .modal, .stock-drawer, .drawer-backdrop, #globalLoading, [data-swipe-ignore], input, textarea, select, button, a, summary, [role='button'], [role='slider'], [contenteditable='true'], canvas, .kline-wrap")) return false;
     return true;
   }
+  // Fallback (scrolled / no peer preview): keep the subtle nudge used before.
   function swipePreviewOffset(dx) {
     return Math.sign(dx) * Math.min(26, Math.pow(Math.abs(dx), 0.82) * 0.9);
+  }
+  function swipePageOffset(dx, dir, width) {
+    if (!width) return 0;
+    const dist = Math.max(0, -dir * dx);
+    const follow = width * SWIPE_FOLLOW_RATIO;
+    let travel = Math.min(dist, follow);
+    if (dist > follow) {
+      // 1:1 with the finger up to ~42% of the page, then gentle resistance to 90%.
+      const extra = dist - follow;
+      travel += (width * SWIPE_MAX_RATIO - follow) * (1 - Math.exp(-extra / (width * 0.42)));
+    }
+    return -dir * Math.min(travel, width * SWIPE_MAX_RATIO);
   }
   function swipeBoundaryOffset(dx) {
     return Math.sign(dx) * Math.min(9, Math.abs(dx) * 0.12);
   }
+  function setSwipeX(el, x) {
+    if (el) el.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
+  }
+  function clearSwipeEl(el) {
+    if (!el) return;
+    el.classList.remove("swipe-peer", "swipe-leaving");
+    for (const prop of ["transform", "will-change", "position", "left", "top", "width", "pointer-events", "z-index", "display"]) {
+      el.style.removeProperty(prop);
+    }
+  }
+  function finalizeSwipeVisuals(cancelAnimations = true) {
+    SWIPE.animToken += 1;
+    if (cancelAnimations && SWIPE.animations) {
+      for (const anim of SWIPE.animations) { try { anim.cancel(); } catch (_) { /* already finished */ } }
+    }
+    SWIPE.animations = null;
+    if (SWIPE.raf) { cancelAnimationFrame(SWIPE.raf); SWIPE.raf = 0; }
+    const leaving = SWIPE.leavingEl, out = SWIPE.out, peer = SWIPE.peer, targetEl = SWIPE.targetEl;
+    SWIPE.leavingEl = null; SWIPE.out = null; SWIPE.peer = null; SWIPE.targetEl = null;
+    for (const el of [leaving, out, peer]) if (el) clearSwipeEl(el);
+    if (targetEl) {
+      clearSwipeEl(targetEl);
+      targetEl.style.removeProperty("--view-enter-x");
+    }
+    const main = document.querySelector(".main-area");
+    if (main) main.classList.remove("is-swiping", "is-swipe-releasing");
+    SWIPE.dual = false; SWIPE.width = 0; SWIPE.target = ""; SWIPE.applied = 0;
+  }
+  // The old helper name is kept as the single cleanup entry for non-gesture callers
+  // (switchView, motion preference changes, resize/visibility cancellation).
+  function resetSwipePreview() {
+    finalizeSwipeVisuals(true);
+  }
+  function beginSwipeLayer() {
+    const main = document.querySelector(".main-area"), out = $("view-" + S.view);
+    if (!main || !out) return false;
+    main.classList.add("is-swiping");
+    SWIPE.out = out;
+    out.style.willChange = "transform";
+    return true;
+  }
+  function prepareSwipeTargetContent(target) {
+    // Render into the still-hidden target view, mirroring switchView's content step without
+    // touching active navigation/tab state. Deliberately no AI rebuild here (it is deferred).
+    if (target === "select") {
+      if (S.selectTab === "market") renderMarketView();
+      else if (S.selectTab === "factors") renderFactorView();
+      else renderShortTerm();
+    } else if (target === "ai") {
+      renderAI();
+    } else if (target === "trade") {
+      enterTradeTab(S.tradeTab);
+    } else if (target === "profile") {
+      renderProfileView();
+    }
+  }
+  function startDualSwipePreview(dir) {
+    if (!canDualSwipePreview()) return false;
+    const idx = NAV_ORDER.indexOf(S.view), target = NAV_ORDER[idx + dir];
+    if (!target) return false;
+    const out = $("view-" + S.view), peer = $("view-" + target), main = document.querySelector(".main-area");
+    if (!out || !peer || !main || typeof out.animate !== "function") return false;
+    try { prepareSwipeTargetContent(target); }
+    catch (error) { console.warn("prepareSwipeTargetContent", error); return false; }
+    main.classList.add("is-swiping");
+    const left = out.offsetLeft, top = out.offsetTop, width = out.offsetWidth;
+    if (!width) { main.classList.remove("is-swiping"); return false; }
+    SWIPE.dual = true; SWIPE.out = out; SWIPE.peer = peer; SWIPE.width = width; SWIPE.target = target;
+    peer.classList.add("swipe-peer");
+    peer.style.position = "absolute";
+    peer.style.left = `${left}px`;
+    peer.style.top = `${top}px`;
+    peer.style.width = `${width}px`;
+    peer.style.pointerEvents = "none";
+    peer.style.willChange = "transform";
+    peer.style.display = "block";
+    out.style.willChange = "transform";
+    applySwipePreview(swipePageOffset(SWIPE.dx, dir, width));
+    return true;
+  }
   function applySwipePreview(offset) {
     if (!swipePreviewAllowed()) return;
-    const main = document.querySelector(".main-area"); if (!main) return;
-    clearTimeout(SWIPE_PREVIEW_TIMER); SWIPE_PREVIEW_TIMER = 0;
-    main.classList.remove("is-settling");
-    main.classList.add("is-swiping");
-    main.style.setProperty("--swipe-x", `${offset.toFixed(1)}px`);
-  }
-  function resetSwipePreview(immediate = false) {
-    const main = document.querySelector(".main-area"); if (!main) return;
-    clearTimeout(SWIPE_PREVIEW_TIMER); SWIPE_PREVIEW_TIMER = 0;
-    const wasPreviewing = main.classList.contains("is-swiping") || main.classList.contains("is-settling");
-    main.style.removeProperty("--swipe-x");
-    if (immediate || !wasPreviewing || !swipePreviewAllowed()) {
-      main.classList.remove("is-swiping", "is-settling");
-      return;
+    const out = SWIPE.out || $("view-" + S.view);
+    if (!out) return;
+    if (SWIPE.dual && SWIPE.peer) {
+      setSwipeX(out, offset);
+      setSwipeX(SWIPE.peer, offset + SWIPE.dir * SWIPE.width);
+    } else {
+      setSwipeX(out, offset);
     }
-    main.classList.remove("is-swiping");
-    main.classList.add("is-settling");
-    SWIPE_PREVIEW_TIMER = window.setTimeout(() => {
-      main.classList.remove("is-settling");
-      SWIPE_PREVIEW_TIMER = 0;
-    }, 230);
+    SWIPE.applied = offset;
+  }
+  function flushSwipePreview() {
+    if (SWIPE.raf) { cancelAnimationFrame(SWIPE.raf); SWIPE.raf = 0; }
+    if (!swipePreviewAllowed()) return;
+    if (SWIPE.mode === "page") {
+      applySwipePreview(SWIPE.dual ? swipePageOffset(SWIPE.dx, SWIPE.dir, SWIPE.width) : swipePreviewOffset(SWIPE.dx));
+    } else if (SWIPE.mode === "boundary") {
+      applySwipePreview(swipeBoundaryOffset(SWIPE.dx));
+    }
+  }
+  function scheduleSwipePreviewFrame() {
+    if (SWIPE.raf) return;
+    SWIPE.raf = requestAnimationFrame(() => {
+      SWIPE.raf = 0;
+      if (!SWIPE.active || !swipePreviewAllowed()) return;
+      if (SWIPE.mode === "page") applySwipePreview(SWIPE.dual ? swipePageOffset(SWIPE.dx, SWIPE.dir, SWIPE.width) : swipePreviewOffset(SWIPE.dx));
+      else if (SWIPE.mode === "boundary") applySwipePreview(swipeBoundaryOffset(SWIPE.dx));
+    });
   }
   function updateSwipeBoundaryUi() {
     const root = document.documentElement;
@@ -2056,18 +2235,115 @@
       hint.hidden = true; SWIPE_HINT_TIMER = 0;
     }, 240);
   }
+  function enterSwipePageMode(armed) {
+    SWIPE.mode = "page"; SWIPE.armed = Boolean(armed);
+    if (!swipePreviewAllowed()) return;
+    if (!SWIPE.dual) startDualSwipePreview(SWIPE.dir);
+    if (SWIPE.dual) {
+      const main = document.querySelector(".main-area");
+      if (main) main.classList.add("is-swiping");
+    } else if (!beginSwipeLayer()) return;
+    applySwipePreview(SWIPE.dual ? swipePageOffset(SWIPE.dx, SWIPE.dir, SWIPE.width) : swipePreviewOffset(SWIPE.dx));
+  }
+  function enterSwipeBoundaryMode(dir) {
+    SWIPE.mode = "boundary";
+    SWIPE_ARM = { dir: 0, until: 0 };
+    hideSwipeGuardHint(true);
+    setSwipeEdgeFlash(dir > 0 ? "right" : "left");
+    if (!swipePreviewAllowed()) return;
+    if (!beginSwipeLayer()) return;
+    applySwipePreview(swipeBoundaryOffset(SWIPE.dx));
+  }
+  function settleSwipeBack() {
+    const main = document.querySelector(".main-area");
+    // Keep the current active view from replaying viewSettle after the canvas is released.
+    if (main) main.classList.add("swipe-settled");
+    const out = SWIPE.out, peer = SWIPE.peer, dual = SWIPE.dual, dir = SWIPE.dir, width = SWIPE.width, off = SWIPE.applied;
+    if (!out || typeof out.animate !== "function" || (!off && !dual)) { finalizeSwipeVisuals(true); return; }
+    const outStart = out.style.transform || "translate3d(0px, 0, 0)";
+    const peerStart = peer?.style.transform || `translate3d(${(dir * width).toFixed(1)}px, 0, 0)`;
+    const animations = [out.animate(
+      [{ transform: outStart }, { transform: "translate3d(0px, 0, 0)" }],
+      { duration: SWIPE_CANCEL_MS, easing: SWIPE_EASE, fill: "both" },
+    )];
+    if (dual && peer) {
+      animations.push(peer.animate(
+        [{ transform: peerStart }, { transform: `translate3d(${(dir * width).toFixed(1)}px, 0, 0)` }],
+        { duration: SWIPE_CANCEL_MS, easing: SWIPE_EASE, fill: "both" },
+      ));
+    }
+    SWIPE.animations = animations;
+    const token = SWIPE.animToken;
+    Promise.all(animations.map((a) => a.finished.catch(() => null))).then(() => {
+      if (token === SWIPE.animToken) finalizeSwipeVisuals(true);
+    });
+  }
+  function commitDualSwipe(target, dir) {
+    const out = SWIPE.out, peer = SWIPE.peer, width = SWIPE.width, off = SWIPE.applied;
+    const main = document.querySelector(".main-area");
+    if (!out || !peer || !main || typeof out.animate !== "function") {
+      finalizeSwipeVisuals(true);
+      hideSwipeGuardHint(true);
+      clearSwipeEdgeFlash();
+      SWIPE_ARM = { dir: 0, until: 0 };
+      switchView(target, { source: "swipe", direction: dir });
+      return;
+    }
+    const token = SWIPE.animToken;
+    const left = out.offsetLeft, top = out.offsetTop, w = out.offsetWidth;
+    const startTarget = off + dir * width, endOut = -dir * width;
+    hideSwipeGuardHint(true); clearSwipeEdgeFlash(); SWIPE_ARM = { dir: 0, until: 0 };
+    // The outgoing page stays visible as an absolutely-positioned overlay while both pages
+    // finish the same 240ms slide; the incoming page gets a matching CSS viewSwipeIn from
+    // its current off-screen offset (inline --view-enter-x overrides the default 13px).
+    main.classList.remove("is-swiping");
+    main.classList.add("is-swipe-releasing");
+    out.classList.add("swipe-leaving");
+    out.style.position = "absolute";
+    out.style.left = `${left}px`;
+    out.style.top = `${top}px`;
+    out.style.width = `${w}px`;
+    out.style.zIndex = "3";
+    out.style.pointerEvents = "none";
+    out.style.willChange = "transform";
+    out.style.transform = `translate3d(${off.toFixed(1)}px, 0, 0)`;
+    clearSwipeEl(peer);
+    peer.style.setProperty("--view-enter-x", `${startTarget.toFixed(1)}px`);
+    SWIPE.out = null; SWIPE.peer = null; SWIPE.leavingEl = out; SWIPE.targetEl = peer; SWIPE.dual = false;
+    const outAnim = out.animate([
+      { transform: `translate3d(${off.toFixed(1)}px, 0, 0)` },
+      { transform: `translate3d(${endOut.toFixed(1)}px, 0, 0)` },
+    ], { duration: SWIPE_RELEASE_MS, easing: SWIPE_EASE, fill: "both" });
+    SWIPE.animations = [outAnim];
+    // Commit navigation state immediately (title, nav glider, tabs) without re-rendering the
+    // prepared content; preserveSwipe tells switchView this is a live two-page transition.
+    switchView(target, { source: "swipe", direction: dir, skipContent: true, preserveSwipe: true });
+    const finish = () => {
+      if (token !== SWIPE.animToken) return;
+      finalizeSwipeVisuals(true);
+    };
+    outAnim.finished.then(() => window.setTimeout(finish, 24)).catch(() => { if (token === SWIPE.animToken) finalizeSwipeVisuals(true); });
+    window.setTimeout(() => { if (token === SWIPE.animToken) finish(); }, SWIPE_RELEASE_MS + 160);
+  }
   function resetSwipeTracking() {
     SWIPE.active = false; SWIPE.mode = "idle"; SWIPE.dir = 0; SWIPE.hscroll = null;
     SWIPE.dx = 0; SWIPE.dy = 0; SWIPE.startX = 0; SWIPE.startY = 0; SWIPE.startT = 0;
     SWIPE.hintShown = false; SWIPE.armed = false;
   }
   function cancelSwipeGesture() {
-    resetSwipePreview(true);
+    if (SWIPE.active) {
+      const main = document.querySelector(".main-area");
+      if (main) main.classList.add("swipe-settled");
+    }
+    finalizeSwipeVisuals(true);
     resetSwipeTracking();
     clearSwipeEdgeFlash();
   }
   function onSwipeTouchStart(event) {
     if (!isSwipeNavEnabled() || SWIPE.active) return;
+    // Re-grabbing during a settle/leave animation cancels that decoration immediately; the
+    // committed target is already active, so the next gesture starts from a clean state.
+    finalizeSwipeVisuals(true);
     if (event.touches?.length !== 1) return;
     if (!swipeTargetAllowed(event.target)) return;
     const t = event.touches[0];
@@ -2099,18 +2375,10 @@
         const outward = dir === 1 ? scroller.scrollLeft >= max - 2 : scroller.scrollLeft <= 2;
         if (!outward) { SWIPE.mode = "free"; return; }
         if (event.cancelable) event.preventDefault();
-        if (atPageBoundary) {
-          SWIPE.mode = "boundary";
-          SWIPE_ARM = { dir: 0, until: 0 };
-          hideSwipeGuardHint(true);
-          setSwipeEdgeFlash(dir > 0 ? "right" : "left");
-          applySwipePreview(swipeBoundaryOffset(dx));
-          return;
-        }
+        if (atPageBoundary) { enterSwipeBoundaryMode(dir); return; }
         if (SWIPE_ARM.dir === dir && performance.now() < SWIPE_ARM.until) {
-          SWIPE.mode = "page"; SWIPE.armed = true;
           hideSwipeGuardHint(true);
-          applySwipePreview(swipePreviewOffset(dx));
+          enterSwipePageMode(true);
           return;
         }
         if (Math.abs(dx) >= SWIPE_MIN_EDGE) {
@@ -2122,17 +2390,12 @@
         return;
       }
       if (atPageBoundary) {
-        SWIPE.mode = "boundary";
-        SWIPE_ARM = { dir: 0, until: 0 };
-        hideSwipeGuardHint(true);
-        setSwipeEdgeFlash(dir > 0 ? "right" : "left");
         if (event.cancelable) event.preventDefault();
-        applySwipePreview(swipeBoundaryOffset(dx));
+        enterSwipeBoundaryMode(dir);
         return;
       }
-      SWIPE.mode = "page"; SWIPE.armed = false;
       if (event.cancelable) event.preventDefault();
-      applySwipePreview(swipePreviewOffset(dx));
+      enterSwipePageMode(false);
       return;
     }
     if (mode === "guard-pending") {
@@ -2146,13 +2409,13 @@
     if (mode === "guard") { if (event.cancelable) event.preventDefault(); return; }
     if (mode === "page") {
       if (event.cancelable) event.preventDefault();
-      applySwipePreview(swipePreviewOffset(dx));
+      scheduleSwipePreviewFrame();
       return;
     }
     if (mode === "boundary") {
       if (event.cancelable) event.preventDefault();
       setSwipeEdgeFlash(SWIPE.dir > 0 ? "right" : "left");
-      applySwipePreview(swipeBoundaryOffset(dx));
+      scheduleSwipePreviewFrame();
     }
   }
   function onSwipeTouchEnd(event) {
@@ -2170,33 +2433,50 @@
     const target = (mode === "page" && dir) ? NAV_ORDER[idx + dir] : null;
     const switchNow = mode === "page" && target && (effective >= SWIPE_SWITCH_PX || (effective >= 24 && velocity >= 0.55));
     if (switchNow) {
-      resetSwipePreview(true);
+      if (SWIPE.dual) {
+        flushSwipePreview();
+        resetSwipeTracking();
+        commitDualSwipe(target, dir);
+        return;
+      }
+      resetSwipePreview();
       hideSwipeGuardHint(true);
       clearSwipeEdgeFlash();
+      SWIPE_ARM = { dir: 0, until: 0 };
       resetSwipeTracking();
       switchView(target, { source: "swipe", direction: dir });
       return;
     }
     if (mode === "guard" || (mode === "guard-pending" && effective >= SWIPE_MIN_EDGE)) {
-      resetSwipePreview(true);
+      resetSwipePreview();
+      resetSwipeTracking();
       armSwipeGuard(dir);
       showSwipeGuardHint(dir);
-    } else if (mode === "boundary") {
-      resetSwipePreview(false);
-      fadeSwipeEdgeFlash(280);
-    } else if (mode === "page") {
-      resetSwipePreview(false);
-      if (armed) { armSwipeGuard(dir); showSwipeGuardHint(dir); }
-    } else {
-      resetSwipePreview(true);
+      return;
     }
+    if (mode === "boundary") {
+      flushSwipePreview();
+      resetSwipeTracking();
+      settleSwipeBack();
+      fadeSwipeEdgeFlash(280);
+      return;
+    }
+    if (mode === "page") {
+      flushSwipePreview();
+      resetSwipeTracking();
+      settleSwipeBack();
+      if (armed) { armSwipeGuard(dir); showSwipeGuardHint(dir); }
+      return;
+    }
+    resetSwipePreview();
     resetSwipeTracking();
   }
   function onSwipeTouchCancel() {
     if (!SWIPE.active) return;
-    resetSwipePreview(false);
-    fadeSwipeEdgeFlash(120);
+    flushSwipePreview();
     resetSwipeTracking();
+    settleSwipeBack();
+    fadeSwipeEdgeFlash(120);
   }
   function initSwipeGestures() {
     if (SWIPE_INITIALIZED) return;
@@ -4675,6 +4955,8 @@
   }
 
   function bindEvents() {
+    window.addEventListener("scroll", scheduleMarketMoreCheck, { passive: true });
+    window.addEventListener("resize", scheduleMarketMoreCheck, { passive: true });
     const labFilterInput = $("labFilterInput");
     if (labFilterInput) {
       labFilterInput.addEventListener("input", () => {
