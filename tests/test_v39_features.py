@@ -127,6 +127,22 @@ def test_market_lite_and_meta_endpoints(tmp_path, monkeypatch):
         assert head["meta"]["fetched_at"] == lite["meta"]["fetched_at"]
         assert "refreshing" in head and "market_status" in head
         assert len(r.content) > 10 * len(head_r.content)  # lite payload is still far larger than the probe
+        # V3.9.6 compact universe: array-encoded, authenticated, much smaller than the legacy full payload.
+        assert client.get("/api/market/universe").status_code == 401
+        uni_r = client.get("/api/market/universe", headers=headers)
+        assert uni_r.status_code == 200
+        uni = uni_r.json()
+        assert uni["schema"] == "v396-universe-array"
+        assert isinstance(uni["rows"], list) and len(uni["rows"]) > 5_000 and isinstance(uni["rows"][0], list)
+        assert "symbol" in uni["fields"] and "final_score" in uni["fields"] and "main_net_rate_pct" in uni["fields"]
+        assert len(uni_r.content) < len(r.content) + 200_000  # compact pool is not a hidden 6MB payload
+        # V3.9.6: new auth-only forward-check endpoint; PWA service worker served at root with scope /.
+        assert client.get("/api/signals/review").status_code == 401
+        sw = client.get("/sw.js")
+        assert sw.status_code == 200
+        assert sw.headers.get("service-worker-allowed") == "/"
+        assert "no-cache" in sw.headers.get("cache-control", "")
+        assert "quantdesk-shell-v3.9.6" in sw.text
         # Full payload (used in background / on data change) fills the universe and clears the flag.
         full = client.get("/api/market", headers=headers).json()
         assert full["meta"]["universe_omitted"] is False

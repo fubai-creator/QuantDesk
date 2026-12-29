@@ -10,6 +10,7 @@ import re
 import socket
 import hmac
 import time
+from datetime import timedelta
 from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Any, Literal
@@ -30,13 +31,14 @@ from . import conditional_orders
 from . import db as db_module
 from . import simulation as sim_engine
 from . import review as review_engine
+from . import signal_review as signal_review_engine
 from . import strategy_lab
 from . import trade_rules
 from .accounts import ORDER_STATUS_LABEL, SIDE_LABEL, SOURCE_LABEL
 from .automation import get_autotrader
-from .config import DATA_DIR, DEFAULT_SETTINGS, DISCLAIMER, DEEP_LABELS, DEEP_WEIGHTS, WEB_DIR
+from .config import DATA_DIR, DEFAULT_SETTINGS, DISCLAIMER, DEEP_LABELS, DEEP_WEIGHTS, MARKET_CACHE_PATH, WEB_DIR
 from .llm import LLMError, llm_status, update_llm_config
-from .market import is_trading_time, iso_now, market_status
+from .market import is_trading_time, iso_now, market_status, now_cn
 from .service import QuantServiceError, clean_settings, get_service, load_settings, save_settings
 
 LOG = logging.getLogger("quantdesk.api")
@@ -79,17 +81,121 @@ def _automation_worker(stop_event: threading.Event) -> None:
             LOG.exception("Background automation cycle failed")
 
 
+def _auto_sim_target_date(now) -> str:
+    """Last completed mainland weekday (holidays are handled by the market-cache check)."""
+
+    d = now.date()
+    if now.weekday() < 5 and (now.hour, now.minute) >= (15, 5):
+        return d.isoformat()
+    d = d - timedelta(days=1)
+    while d.weekday() >= 5:
+        d = d - timedelta(days=1)
+    return d.isoformat()
+
+
+def _auto_sim_market_ready(target_date: str) -> bool:
+    """Only advance the forward record once the close snapshot for target_date is on disk."""
+
+    try:
+        payload = json.loads(MARKET_CACHE_PATH.read_text(encoding="utf-8"))
+        fetched = str((payload.get("meta") or {}).get("fetched_at") or "")
+        return fetched[:10] >= target_date
+    except (OSError, ValueError):
+        return False
+
+
+def _sim_due_accounts(rows: list[dict[str, Any]], target_date: str) -> list[dict[str, Any]]:
+    """Active virtual accounts whose completed-session marker is behind ``target_date``.
+
+    Keyed on ``last_signal_date``/``last_equity_date`` — never ``last_run_at``: a
+    pre-close run still bumps ``last_run_at`` and previously caused the close replay to
+    be skipped until the next day.  ``rows`` is the shape from ``simulation.list_accounts``.
+    """
+
+    active = [
+        row.get("account") or {}
+        for row in rows
+        if (row.get("account") or {}).get("status", "active") == "active"
+    ]
+    return [
+        a for a in active
+        if str(a.get("last_signal_date") or a.get("last_equity_date") or "")[:10] < target_date
+    ]
+
+
+def _sim_review_worker(stop_event: threading.Event) -> None:
+    """V3.9.6: keep the forward paper record alive after the close.
+
+    Until V3.9.5 the simulation/review accounts only advanced when an admin clicked
+    "run"; they silently stopped at 2026-12-27.  This worker replays active **virtual**
+    accounts once per completed trading day and refreshes the persisted review
+    snapshots.  It never touches real broker accounts and never enables AutoTrader.
+    Disable with QUANTDESK_AUTO_SIM=0 or QUANTDESK_AUTO_REFRESH=0.
+    """
+
+    if os.environ.get("QUANTDESK_AUTO_SIM", "1") == "0" or os.environ.get("QUANTDESK_AUTO_REFRESH", "1") == "0":
+        return
+    if not stop_event.wait(25):
+        pass
+    last_attempt_date = ""
+    while not stop_event.is_set():
+        try:
+            now_dt = now_cn()
+            target = _auto_sim_target_date(now_dt)
+            if target != last_attempt_date and _auto_sim_market_ready(target):
+                accounts = sim_engine.list_accounts()
+                # Use the last completed signal/equity session, NOT last_run_at: run_account also
+                # bumps last_run_at when it only generates pre-close signals.  Keying due on
+                # last_run_at made a pre-15:05 run skip the same day's close replay (one day late).
+                due = _sim_due_accounts(accounts, target)
+                active = [row.get("account") or {} for row in accounts if (row.get("account") or {}).get("status", "active") == "active"]
+                ran: list[str] = []
+                errors: list[str] = []
+                for acc in due:
+                    aid = acc.get("id")
+                    if not aid:
+                        continue
+                    try:
+                        sim_engine.run_account(aid)
+                        ran.append(str(acc.get("name") or aid))
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(f"{aid}: {type(exc).__name__}: {exc}")
+                        LOG.warning("Auto simulation replay failed %s: %s", aid, exc)
+                if active:
+                    try:
+                        review_engine.run_review(None, replay=False)
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(f"review: {type(exc).__name__}: {exc}")
+                        LOG.warning("Auto review after simulation failed: %s", exc)
+                # Independent of simulation accounts: refresh the candidate forward check and
+                # cache the heavier high-score snapshot study once per completed session.
+                try:
+                    signal_review_engine.refresh_forward_cache()
+                except Exception as exc:  # noqa: BLE001
+                    errors.append(f"signal_review: {type(exc).__name__}: {exc}")
+                    LOG.warning("Auto signal review refresh failed: %s", exc)
+                last_attempt_date = target
+                LOG.info("Auto forward record target=%s sims=%s errors=%s", target, ran, errors[:3])
+        except Exception:  # noqa: BLE001
+            LOG.exception("Auto simulation/review worker failed")
+        if stop_event.wait(120):
+            break
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     stop_event = threading.Event()
     market_worker = threading.Thread(target=_bg_worker, args=(stop_event,), name="quantdesk-market-poller", daemon=True)
     auto_worker = threading.Thread(target=_automation_worker, args=(stop_event,), name="quantdesk-automation", daemon=True)
+    sim_worker = threading.Thread(target=_sim_review_worker, args=(stop_event,), name="quantdesk-forward-record", daemon=True)
     market_worker.start()
     auto_worker.start()
+    sim_worker.start()
     try:
         yield
     finally:
         stop_event.set()
+        sim_worker.join(timeout=2)
         market_worker.join(timeout=2)
         auto_worker.join(timeout=1)
 
@@ -124,6 +230,8 @@ def _is_admin_only(request: Request) -> bool:
         return True
     if path == "/api/strategies/backtest" or path == "/api/review/run":
         return method != "GET"
+    if path == "/api/signals/review/refresh":
+        return True
     if path.startswith("/api/sim/") and method != "GET":
         return True
     return False
@@ -535,6 +643,27 @@ def _map_action(fn):
 @app.get("/", include_in_schema=False)
 def index() -> FileResponse:
     return FileResponse(WEB_DIR / "index.html", media_type="text/html; charset=utf-8")
+
+
+@app.get("/sw.js", include_in_schema=False)
+def service_worker() -> FileResponse:
+    """Serve the PWA service worker at the origin root so its scope can cover `/`.
+
+    V3.9.5 registered `/assets/sw.js` without a scope, leaving the SW at `/assets/` so
+    navigations were never controlled and the shell cache was effectively unused.
+    """
+
+    path = WEB_DIR / "sw.js"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Service worker 尚未安装。")
+    return FileResponse(
+        path,
+        media_type="application/javascript; charset=utf-8",
+        headers={
+            "Service-Worker-Allowed": "/",
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+        },
+    )
 
 
 @app.get("/admin", include_in_schema=False)
@@ -1215,15 +1344,27 @@ def market_meta() -> JSONResponse:
     return JSONResponse(service.market_head(), headers={"Cache-Control": "no-store"})
 
 
+@app.get("/api/market/universe")
+def market_universe() -> JSONResponse:
+    """Compact array-encoded universe (about 1.6MB JSON / 0.3MB gzip) for select/screener."""
+
+    service = get_service()
+    try:
+        service.maybe_auto_refresh()
+    except Exception:  # noqa: BLE001
+        pass
+    return JSONResponse(service.build_universe_payload(), headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/refresh")
-def refresh_market(http_request: Request) -> JSONResponse:
+def refresh_market(http_request: Request, lite: bool = False) -> JSONResponse:
     service = get_service()
     try:
         service.refresh(force=True)
     except Exception as exc:  # noqa: BLE001
         if service.cache is None:
             raise HTTPException(status_code=503, detail=f"全市场刷新失败：{exc}") from exc
-    payload = _payload(http_request)
+    payload = _payload(http_request, lite=lite)
     if service.last_error:
         payload["warning"] = f"刷新异常，仍展示上次快照：{service.last_error}"
     return JSONResponse(payload, headers={"Cache-Control": "no-store"})
@@ -1661,8 +1802,8 @@ def strategies_get() -> JSONResponse:
         "strategies": _strategy_index(),
         "universe": {"count": len(uni.get("items", [])), "method": uni.get("method", ""), "as_of": uni.get("as_of")},
         "windows": {"full": [strategy_lab.FULL_START, strategy_lab.OOS_END], "train": [strategy_lab.TRAIN_START, strategy_lab.TRAIN_END], "oos": [strategy_lab.OOS_START, strategy_lab.OOS_END]},
-        "conventions": "信号T日收盘生成，T+1开盘成交；最多5只、每只约20%前收权益；100股整数倍；佣金0.03%(最低5元)、卖出印花税0.05%、滑点0.07%；涨跌停开盘不可成交；不含杠杆/做空/盘中择时。基准=同一股票池等权每日再平衡。",
-        "disclaimer": "回测为历史仿真，存在时点选择/幸存者偏差、参数选择与交易成本近似，不预示未来收益；样本外也用于了候选筛选，不构成完全盲测。真实前瞻验证以模拟盘为准。",
+        "conventions": "信号T日收盘生成，T+1开盘成交；默认按10万元资金、最多5只、每只约20%前收权益；100股整数倍；佣金0.03%(最低5元/笔)、卖出印花税0.05%、滑点双边0.07%；涨跌停开盘不可成交；不含杠杆/做空/盘中择时。基准=同一116只流动性池等权每日再平衡（该池为2026-12-26成交额前120筛出、含2025–2026强势区间，存在明显幸存者偏差；它不等于沪深300/中证500，也不代表全市场）。",
+        "disclaimer": "回测为历史仿真，不预示未来收益。报告按10万元资金测算；1万元小账户因最低5元佣金，成本后收益会明显更低（如追高/打板候选120日验证段+43.61%→约+17.27%，按默认仓位估算）。样本外也用于候选筛选，不是完全盲测；短线候选仅约120日、收益集中在少数交易日/少数交易，去掉最好5天后大幅缩水。当前没有足够证据支持自动买入推荐；真实前瞻验证以模拟盘与“系统候选·前瞻核对”为准。",
         "research_doc": "docs/STRATEGY_RESEARCH.md",
     })
 
@@ -1865,6 +2006,43 @@ def review_run(request: ReviewRunRequest | None = None) -> JSONResponse:
     except Exception as exc:  # noqa: BLE001
         LOG.exception("Review run failed")
         raise HTTPException(status_code=500, detail=f"生成复盘失败：{exc}") from exc
+
+
+# ---------------------------------------------------------------------------
+# V3.9.6 Forward check for persisted trial candidates (multi-factor action plan)
+# ---------------------------------------------------------------------------
+@app.get("/api/signals/review")
+def signals_review_get(http_request: Request) -> JSONResponse:
+    """Descriptive forward outcome of persisted trial candidates; not a return forecast."""
+
+    try:
+        user = _current_user(http_request)
+        return JSONResponse(signal_review_engine.build_signal_review(force_fetch=False, user_id=user["id"]))
+    except Exception as exc:  # noqa: BLE001
+        LOG.exception("Signal review failed")
+        raise HTTPException(status_code=500, detail=f"信号核对失败：{exc}") from exc
+
+
+@app.post("/api/signals/review/refresh")
+def signals_review_refresh(http_request: Request) -> JSONResponse:
+    """Admin-only: refresh daily bars and recompute the forward check."""
+
+    try:
+        user = _current_user(http_request)
+        signal_review_engine.refresh_forward_cache(force=True)
+        data = signal_review_engine.build_signal_review(force_fetch=False, user_id=user["id"])
+        cov = data.get("coverage") or {}
+        return JSONResponse({
+            "ok": True,
+            "review": data,
+            "message": (
+                f"已刷新信号核对：{cov.get('evaluated_t1', 0)} 笔已评估、"
+                f"{cov.get('pending', 0)} 笔待下一交易日；仅描述已发生结果，不构成收益预测。"
+            ),
+        })
+    except Exception as exc:  # noqa: BLE001
+        LOG.exception("Signal review refresh failed")
+        raise HTTPException(status_code=500, detail=f"刷新信号核对失败：{exc}") from exc
 
 
 # ---------------------------------------------------------------------------

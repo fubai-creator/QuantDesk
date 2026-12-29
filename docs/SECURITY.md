@@ -1,10 +1,11 @@
-# QuantDesk 安全模型（V3.9.5，2026-12-29）
+# QuantDesk 安全模型（V3.9.6，2026-12-29）
 
 > 面向“正式发布、打开不要求每次输入共享口令”的安全方案说明。
 > 结论先说：**共享访问口令只是部署层的门禁，不是用户身份系统。** 正式软件应使用
 > **HTTPS + 个人账号登录 + 设备级长效会话（可续期/可撤销）+ 登录限流 + 最小权限**；
 > 共享口令仅保留为私有部署的可选附加层。V3.9.2 在此基础上加入 **TOTP 两步验证、恢复码、
 > 两步验证登录审计、管理员重置和签名校验的应用内更新**，并明确列出仍待补齐的能力。
+> **V3.9.6 安全相关改动**：新增 `/api/market/universe`（需登录，仅返回行情紧凑池）、`/api/signals/review`（需登录，只返回当前账号自己的前瞻记录；旧混合记录单列）、`/api/signals/review/refresh`（管理员）。`signals.plan_json._meta` 保存 `user_id/settings/settings_hash` 用于多用户前瞻隔离；不保存密码/令牌；`factor_snapshots.selected` 不再写入用户名单。模拟盘/复盘 worker 仅操作虚拟账户，不触碰券商。schema 仍为 13，账号/会话/TOTP/权限模型未变。
 > **V3.9.5 完成正式 release 签名**：Android APK 由独立 PKCS12/RSA4096 keystore 签名（证书 `CN=QuantDesk, OU=Mobile, O=QuantDesk, L=Shanghai, ST=Shanghai, C=CN`，SHA-256 `acb56644cde76a8c232a06748485fb886f7db2fa4cdb5d9de23c735326fa3b1b`），`build_apk.ps1` 强制 `apksigner` 校验并拒绝 debug 证书；keystore/凭据仅本地保存且未入库。debug 签名旧版（≤44）无法覆盖安装 release 3.9.5，更新接口返回 `migration_required` 而不下发不可安装的包，需卸载后手动安装 3.9.5。**V3.9.5 未改动账号/会话/TOTP/权限/业务数据或更新包哈希校验逻辑**；schema 仍为 13。界面动效/横滑/启动页/自动刷新/缓存清理仍为设备本地偏好（`quantdesk_ui_prefs_v1`）；清除缓存保留会话令牌与偏好；下拉刷新只同步服务器最新快照，不改变权限。
 
 ## 1. 当前部署形态
@@ -20,7 +21,7 @@
 | 设备上限 | 生产 `max_sessions_per_user=5`（后台可调 1–10） |
 | 两步验证 | TOTP（RFC 6238，SHA-1/6 位/30 秒，±1 窗口），可选开启；8 个一次性恢复码；新设备登录需动态码/恢复码 |
 | 应用更新 | Android 3.9.2+ 自动检查/后台下载/哈希校验/系统安装确认（不能静默安装） |
-| 版本 | 3.9.5 / Android versionCode 45 / SQLite schema 13 / 前端 `app.js?v=3.9.5` |
+| 版本 | 3.9.6 / Android versionCode 46 / SQLite schema 13 / 前端 `app.js?v=3.9.6` |
 
 ## 2. 为什么不再要求每次输入访问口令
 

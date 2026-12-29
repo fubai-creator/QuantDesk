@@ -2,13 +2,14 @@
    Loaded after v12.css so these overrides win without changing the V3.9.3 sheet. */
 
 /* ==========================================================================
-   1) Calmer transitions: no opacity/scale flash; short transform-only settle.
-      Tap switches use a tiny vertical settle; swipe switches slide in from the
-      side the finger came from. Full-page content stays opacity:1 throughout.
+   1) V3.9.6: tap/pane switches paint immediately with no full-page transform
+      animation. V3.9.5 used a 0.2s whole-view translate; on software rasterizers
+      that caused 150–211ms frame gaps. The nav glider still slides, swipe keeps
+      its finger-follow + shared release animation, and full-page content stays
+      opacity:1 throughout.
    ========================================================================== */
 .main-area { --view-enter-distance: 10px; }
-.view.active { animation: viewSettle .2s cubic-bezier(.2, .8, .2, 1); }
-.main-area[data-nav-source="boot"] .view.active { animation: none !important; }
+.view.active { animation: none; contain: layout style; }
 .main-area[data-nav-source="swipe"][data-nav-direction="forward"] .view.active {
   animation: viewSwipeIn .24s var(--ui-ease);
   --view-enter-x: var(--view-enter-distance);
@@ -17,20 +18,12 @@
   animation: viewSwipeIn .24s var(--ui-ease);
   --view-enter-x: calc(var(--view-enter-distance) * -1);
 }
-@keyframes viewSettle {
-  from { transform: translate3d(0, 5px, 0); }
-  to { transform: translate3d(0, 0, 0); }
-}
 @keyframes viewSwipeIn {
   from { transform: translate3d(var(--view-enter-x, 0px), 0, 0); }
   to { transform: translate3d(0, 0, 0); }
 }
 .select-pane:not([hidden]), .trade-pane:not([hidden]), #tradePaneRules:not([hidden]), #view-lab:not([hidden]), #view-paper:not([hidden]) {
-  animation: paneSettle .16s cubic-bezier(.2, .8, .2, 1);
-}
-@keyframes paneSettle {
-  from { transform: translateY(3px); }
-  to { transform: translateY(0); }
+  animation: none;
 }
 
 /* V3.9.4+ swipe polish: the outgoing and incoming views follow the finger together on two
@@ -308,4 +301,67 @@ html.auth-locked .pull-refresh { display: none !important; }
   html[data-motion="off"] .view.active, html[data-motion="off"] .select-pane:not([hidden]), html[data-motion="off"] .trade-pane:not([hidden]) { animation: none !important; }
   .pull-refresh { transition: none !important; }
   .pull-refresh.is-loading .pull-refresh-spinner { animation: none !important; }
+}
+
+/* ==========================================================================
+   V3.9.6 Forward check: descriptive realized outcomes for system candidates.
+   Kept light: one compact panel + a collapsible detail table on the decision page.
+   ========================================================================== */
+.signal-review-panel { margin-top: 12px; padding: 14px 16px 12px; }
+.signal-review-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }
+.signal-review-head h3 { margin: 4px 0 4px; font-size: 16px; letter-spacing: -.01em; color: var(--text); }
+.signal-review-head h3 small { margin-left: 6px; font: 500 9.5px var(--mono); color: var(--muted); }
+.signal-review-head p { margin: 0; max-width: 820px; color: var(--muted); font-size: 10.5px; line-height: 1.7; }
+.signal-review-head p b { color: var(--text-2); font-weight: 600; }
+.signal-review-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex-shrink: 0; }
+.signal-review-body { margin-top: 10px; }
+.signal-review-empty { padding: 12px 2px; color: var(--muted); font-size: 11px; line-height: 1.75; }
+.signal-review-empty .btn { margin-left: 8px; vertical-align: middle; }
+.sr-verdict { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; border: 1px solid rgba(242, 189, 97, .3); border-radius: 8px; padding: 8px 10px; background: rgba(242, 189, 97, .055); color: var(--text-2); font-size: 11px; line-height: 1.65; }
+.sr-verdict.accumulating { border-color: rgba(107, 224, 183, .28); background: rgba(107, 224, 183, .045); }
+.sr-verdict strong { color: var(--gold); font-size: 10.5px; white-space: nowrap; }
+.sr-verdict.accumulating strong { color: #6be0b7; }
+.sr-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.sr-kpi { min-width: 0; padding: 9px 10px; border: 1px solid var(--line-soft); border-radius: 8px; background: rgba(9, 18, 30, .5); }
+.sr-kpi small { display: block; overflow: hidden; color: var(--muted); font-size: 9px; white-space: nowrap; text-overflow: ellipsis; }
+.sr-kpi strong { display: block; margin: 4px 0 3px; font: 700 17px/1.25 var(--mono); color: var(--text); }
+.sr-kpi strong em { margin-left: 2px; font: 600 9px var(--font); color: var(--muted); font-style: normal; }
+.sr-kpi span { display: block; color: var(--muted); font-size: 9px; line-height: 1.55; }
+.sr-byday { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.sr-day { border: 1px solid var(--line-soft); border-radius: 6px; padding: 4px 7px; background: rgba(9, 18, 30, .35); color: var(--muted); font-size: 9px; line-height: 1.5; }
+.sr-day b { color: var(--text-2); font-weight: 600; }
+.sr-day i { font-family: var(--mono); font-style: normal; }
+.sr-method { margin: 8px 0 0; color: #6f8aa4; font-size: 9.5px; line-height: 1.7; }
+.sr-method b { color: var(--text-2); font-weight: 600; }
+.sr-disclaimer { margin: 8px 0 0; color: #5f7b95; font-size: 9px; line-height: 1.65; }
+.sr-detail { margin-top: 10px; }
+.sr-table { min-width: 720px; }
+.sr-table td small { display: block; margin-top: 2px; color: var(--muted); font: 500 8.5px var(--mono); }
+.sr-status { display: inline-block; border: 1px solid transparent; border-radius: 5px; padding: 2px 6px; font-size: 8.5px; white-space: nowrap; }
+.sr-status.ok { border-color: rgba(107, 224, 183, .25); background: rgba(107, 224, 183, .08); color: #6be0b7; }
+.sr-status.skip { border-color: rgba(242, 189, 97, .28); background: rgba(242, 189, 97, .08); color: var(--gold); }
+.sr-status.pending { border-color: rgba(143, 165, 190, .22); background: rgba(143, 165, 190, .08); color: #8fa5be; }
+.sr-footnote { margin: 6px 0 0; color: #6f8aa4; font-size: 9px; line-height: 1.65; }
+.sr-highscore { margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--line-soft); }
+.sr-legacy { margin-top: 12px; padding-top: 11px; border-top: 1px dashed rgba(143, 165, 190, .22); opacity: .88; }
+.sr-legacy .sr-kpi strong { font-size: 15px; }
+.sr-subhead { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; margin-bottom: 4px; }
+.sr-subhead h4 { margin: 0; color: var(--text); font-size: 12px; letter-spacing: .01em; }
+.sr-subhead p { margin: 3px 0 0; color: var(--muted); font-size: 9.5px; line-height: 1.55; }
+.sr-submeta { flex: none; color: var(--muted); font: 500 9px var(--mono); white-space: nowrap; }
+.sr-highscore .sr-verdict { margin-top: 8px; }
+.plan-guard { margin-top: 8px; padding: 8px 10px; border: 1px solid rgba(242, 189, 97, .34); border-radius: 8px; background: rgba(242, 189, 97, .07); color: #d9c7a6; font-size: 10px; line-height: 1.7; }
+.plan-guard b { color: var(--gold); font-weight: 700; }
+/* Mobile first-screen deferral for the heavy deep-factor / short-term lists. */
+.lazy-defer { display: none !important; }
+@media (max-width: 800px) {
+  .signal-review-panel { margin-top: 10px; padding: 12px 12px 10px; }
+  .signal-review-head { flex-direction: column; gap: 8px; }
+  .signal-review-head h3 { font-size: 15px; }
+  .signal-review-head h3 small { display: block; margin: 3px 0 0; }
+  .signal-review-actions { justify-content: flex-start; width: 100%; }
+  .sr-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sr-kpi strong { font-size: 15px; }
+  .sr-subhead { flex-direction: column; align-items: flex-start; gap: 3px; }
+  .sr-submeta { white-space: normal; }
 }

@@ -138,6 +138,7 @@ def api_env(auth_env, monkeypatch):
     # Lifespan starts these two threads; both become immediate no-ops so no refresh/automation runs.
     monkeypatch.setattr(main_module, "_bg_worker", _noop_worker)
     monkeypatch.setattr(main_module, "_automation_worker", _noop_worker)
+    monkeypatch.setattr(main_module, "_sim_review_worker", _noop_worker)
 
     def _forbidden_refresh(self, *, force: bool = False):  # noqa: ARG001
         raise AssertionError("QuantService.refresh must not be called by auth/admin tests")
@@ -2127,14 +2128,14 @@ def test_app_update_manifest_download_and_public_access(api_env, monkeypatch):
     assert client.get("/api/app/download").status_code == 404
 
     apk = b"PK\x03\x04 fake quantdesk apk payload for updater contract tests"
-    apk_path = updates / "QuantDesk-3.9.5.apk"
+    apk_path = updates / "QuantDesk-3.9.6.apk"
     apk_path.write_bytes(apk)
     digest = hashlib.sha256(apk).hexdigest()
     manifest = {
         "platform": "android",
-        "version": "3.9.5",
-        "versionCode": 45,
-        "fileName": "QuantDesk-3.9.5.apk",
+        "version": "3.9.6",
+        "versionCode": 46,
+        "fileName": "QuantDesk-3.9.6.apk",
         "size": len(apk),
         "sha256": digest,
         "publishedAt": "2026-12-28T20:45:00+08:00",
@@ -2142,7 +2143,7 @@ def test_app_update_manifest_download_and_public_access(api_env, monkeypatch):
     }
     (updates / "latest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
-    # Debug-signed clients (versionCode <= 44) cannot install the release-signed 3.9.5 over the
+    # Debug-signed clients (versionCode <= 44) cannot install a release-signed APK over the
     # top; the feed must return a migration hint instead of an APK Android would reject.
     old = client.get("/api/app/update?platform=android&version_code=44")
     assert old.status_code == 200
@@ -2151,13 +2152,17 @@ def test_app_update_manifest_download_and_public_access(api_env, monkeypatch):
     assert data["migration_required"] is True and data["reason"] == "signature_migration_required"
     assert "卸载" in data["message"]
     latest = data["latest"]
-    assert latest["version"] == "3.9.5" and latest["versionCode"] == 45
+    assert latest["version"] == "3.9.6" and latest["versionCode"] == 46
     assert latest["sha256"] == digest and latest["size"] == len(apk)
-    assert latest["downloadUrl"] == "/api/app/download?v=3.9.5"
+    assert latest["downloadUrl"] == "/api/app/download?v=3.9.6"
     assert latest["notes"] == "自动更新测试"
     old43 = client.get("/api/app/update?platform=android&version_code=43")
     assert old43.status_code == 200 and old43.json()["migration_required"] is True
-    current = client.get("/api/app/update?platform=android&version_code=45")
+    # release-signed 3.9.5 (versionCode 45) can update in-app to 3.9.6; release 3.9.6 is current.
+    release_old = client.get("/api/app/update?platform=android&version_code=45")
+    assert release_old.status_code == 200 and release_old.json()["update_available"] is True
+    assert not release_old.json().get("migration_required")
+    current = client.get("/api/app/update?platform=android&version_code=46")
     assert current.status_code == 200 and current.json()["update_available"] is False
     assert not current.json().get("migration_required")
 

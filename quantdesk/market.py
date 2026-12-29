@@ -211,7 +211,9 @@ def get_kline(symbol: str, *, days: int = KLINE_DAYS, adjust: str = "qfq", max_a
     if cached and not force and enough:
         try:
             age = (now_cn() - datetime.fromisoformat(cached["fetched_at"])).total_seconds()
-        except (KeyError, ValueError):
+        except (KeyError, ValueError, TypeError):
+            # Legacy/imported caches may store a naive timestamp; treat them as stale
+            # rather than failing the whole detail/signal-review request.
             age = 1e9
         # Outside a session, completed daily bars do not change. Keep disk reuse
         # longer to avoid unnecessary traffic; during trading refresh every ~90s.

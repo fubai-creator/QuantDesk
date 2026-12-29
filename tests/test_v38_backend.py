@@ -133,6 +133,7 @@ def v38_api_env(v38_env, monkeypatch):
     monkeypatch.setattr(main_module, "llm_status", _llm_stub)
     monkeypatch.setattr(main_module, "_bg_worker", _noop_worker)
     monkeypatch.setattr(main_module, "_automation_worker", _noop_worker)
+    monkeypatch.setattr(main_module, "_sim_review_worker", _noop_worker)
 
     def _forbidden_refresh(self, *, force: bool = False):  # noqa: ARG001
         raise AssertionError("QuantService.refresh must not be called by V3.8 API tests")

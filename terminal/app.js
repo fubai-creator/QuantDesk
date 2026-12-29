@@ -5,6 +5,7 @@
   const S = {
     data: null,
     accounts: [],
+    accountsRendered: false,
     brokers: [],
     selectedAccountId: null,
     auditLogs: [],
@@ -28,10 +29,17 @@
     marketFundMode: "fund_all",
     marketSort: "score",
     marketQuery: "",
+    universeLoading: null,
+    universeFetchedAt: "",
+    prewarmSignature: "",
+    factorRenderedKey: "",
+    shortRenderedKey: "",
+    marketRenderedKey: "",
     aiBusy: false,
     aiStreaming: false,
     aiStreamText: "",
     aiStreamController: null,
+    aiHomeBusy: false,
     execMode: "conditional",
     conditional: null,
     condSelectedGroup: null,
@@ -54,6 +62,11 @@
     reviewState: null,
     reviewBusy: false,
     reviewLoaded: false,
+    signalReview: null,
+    signalReviewBusy: false,
+    signalReviewLoaded: false,
+    signalReviewExpanded: false,
+    signalReviewError: "",
     selectTab: "market",
     shortTab: "momentum",
     tradeTab: "rules",
@@ -124,8 +137,8 @@
   // public HTTPS endpoint and only needs an explicit URL for a private/LAN deployment.
   const DEFAULT_REMOTE_BASE = "https://quantai.dpdns.org";
   const LEGACY_QUICK_TUNNEL_RE = /\.trycloudflare\.com$/i;
-  const APP_VERSION = "3.9.5";
-  const APP_VERSION_CODE = 45;
+const APP_VERSION = "3.9.6";
+const APP_VERSION_CODE = 46;
   // ---------------- V3.9.4 device UI preferences (local to this browser / APK install) ----------------
   const UI_PREFS_KEY = "quantdesk_ui_prefs_v1";
   const UI_MOTION_VALUES = ["soft", "lite", "off"];
@@ -307,6 +320,31 @@
     } catch (_) { /* private mode / quota: cache is best-effort only */ }
   }
   function cacheMarketLite() { try { if (S.data && S.data.meta) marketCachePut(marketCacheKey(), S.data); } catch (_) { /* ignore */ } }
+  // V3.9.6: keep the compact universe payload separately so repeated opens render the
+  // full-market list instantly, before the background refresh returns.
+  function universeCacheKey() { return "universe:" + (CURRENT_USER?.id || CURRENT_USER?.username || "anon"); }
+  async function universeCacheGet() {
+    try {
+      const db = await idbOpenMarketCache();
+      return await new Promise((resolve) => {
+        const tx = db.transaction("kv", "readonly");
+        const rq = tx.objectStore("kv").get(universeCacheKey());
+        rq.onsuccess = () => resolve(rq.result || null);
+        rq.onerror = () => resolve(null);
+      });
+    } catch (_) { return null; }
+  }
+  async function universeCachePut(payload) {
+    try {
+      const db = await idbOpenMarketCache();
+      await new Promise((resolve) => {
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").put({ ts: Date.now(), payload }, universeCacheKey());
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch (_) { /* private mode / quota: best effort */ }
+  }
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
@@ -532,13 +570,166 @@
     $("acctRiskBudget").textContent = fmtMoney(sum.effective_risk_budget, 0);
     $("acctMaxPositions").textContent = `${sum.effective_max_positions} 只`;
     $("acctHeadline").textContent = sum.headline;
-    $("formulaText").textContent = d.strategy.final_formula || "综合分 = 基础×50% + 技术×15% + 订单流×15% + 大单成本/获利×10% + 筹码×5% + 情绪×5%";
+    $("formulaText").textContent = `${d.strategy.final_formula || "综合分 = 基础×50% + 技术×15% + 订单流×15% + 大单成本/获利×10% + 筹码×5% + 情绪×5%"} · S/A/B/C 等级只是研究质量分级，不是上涨概率或买入评级`;
 
     const state = $("marketState");
     state.classList.toggle("is-open", d.market_status.state === "open");
     $("marketStateLabel").textContent = d.market_status.label;
     const warning = $("warningBanner");
     if (d.warning) { warning.textContent = d.warning; warning.hidden = false; } else warning.hidden = true;
+  }
+  // ---------------- V3.9.6 honest forward check for persisted trial candidates ----------------
+  function signalReviewStatusLabel(x) {
+    if (x.status === "pending" || x.status === "pending_data") return "待下一交易日";
+    if (x.status === "no_session") return "待交易日历";
+    if (x.status === "done") {
+      if (x.limit_up_open) return "开盘涨停 · 不可买";
+      if (x.gap_too_high) return "高开>5% · 按纪律不追";
+      return "已核对";
+    }
+    return x.status || "—";
+  }
+  function renderSignalReview() {
+    const root = $("signalReviewBody"), meta = $("signalReviewMeta"), toggle = $("signalReviewToggleBtn");
+    if (!root) return;
+    if (toggle) {
+      toggle.textContent = S.signalReviewExpanded ? "收起逐笔明细" : "展开逐笔明细";
+      toggle.setAttribute("aria-expanded", S.signalReviewExpanded ? "true" : "false");
+    }
+    const r = S.signalReview;
+    if (!r) {
+      if (meta) meta.textContent = S.signalReviewBusy ? "正在核对…" : (S.signalReviewError ? "读取失败" : "正在读取已记录信号…");
+      root.innerHTML = S.signalReviewError
+        ? `<div class="signal-review-empty">前瞻核对暂时不可用：${esc(S.signalReviewError)}。这不影响行情与策略库。<button type="button" class="btn btn-outline btn-small" data-signal-review-retry>重试</button></div>`
+        : `<div class="lab-loading">正在核对信号与后续日K…</div>`;
+      return;
+    }
+    const hsEarly = r.high_score || {};
+    const legacyEarly = (r.legacy && r.legacy.available !== false) ? r.legacy : null;
+    if (r.available === false && !hsEarly.available && !legacyEarly) {
+      if (meta) meta.textContent = "暂无已记录信号";
+      root.innerHTML = `<div class="signal-review-empty">${esc(r.reason || "暂无已记录的系统试错候选信号。")}<br><span>下一次收盘/刷新后系统会自动写入信号，并持续核对真实后续表现。</span></div>`;
+      return;
+    }
+    const hasOwn = r.available !== false;
+    const cov = r.coverage || {}, sm = r.summary || {};
+    const t1 = sm.t1 || {}, t2 = sm.t2 || {}, plan = sm.t1_within_plan_range || {};
+    if (toggle) toggle.hidden = !hasOwn;
+    if (meta) meta.textContent = hasOwn
+      ? `当前账号已核对 ${cov.evaluated_t1 ?? 0} 笔 · 待下一交易日 ${cov.pending ?? 0} 笔 · 数据截至 ${r.as_of || "—"}`
+      : `当前账号专属记录 0 笔 · 高分池已核对 ${hsEarly.coverage?.evaluated_t1 ?? 0} 只 · 数据截至 ${r.as_of || hsEarly.as_of || "—"}`;
+    const pct = (v) => (num(v) === null ? "—" : fmtSignedPct(v, 2));
+    const toneCls = (v) => (num(v) === null || num(v) === 0 ? "" : (num(v) > 0 ? "up-text" : "down-text"));
+    const insufficient = !hasOwn || sm.tone === "insufficient_sample";
+    const byDay = (r.by_entry_date || []).map((d) => `<span class="sr-day"><b>入场 ${esc(d.entry_date || "—")}</b> · ${d.n || 0} 笔 · T+1 <i class="${toneCls(d.avg_pct)}">${pct(d.avg_pct)}</i> · 胜率 ${d.win_rate_pct == null ? "—" : fmtNum(d.win_rate_pct, 1) + "%"} · 最差 ${pct(d.worst_pct)}${d.gap_skipped ? ` · 纪律剔除 ${d.gap_skipped}` : ""}</span>`).join("");
+    const rows = (r.rows || []).slice(0, 48).map((x) => {
+      const status = signalReviewStatusLabel(x);
+      const stCls = x.status === "done" && x.disciplined ? "ok" : (x.status === "done" ? "skip" : "pending");
+      const rangeTxt = x.in_plan_range === true ? "区间内" : (x.in_plan_range === false ? "区间外" : "—");
+      return `<tr>
+        <td>${esc(x.entry_date || "—")}<small>${esc(String(x.signal_at || "").slice(5, 16).replace("T", " "))} 信号</small></td>
+        <td class="name">${esc(x.name || "—")}<small>${esc(x.code || x.symbol || "")}</small></td>
+        <td class="num">${fmtNum(x.score, 1)}</td>
+        <td class="num ${toneCls(x.gap_pct)}">${x.gap_pct == null ? "—" : pct(x.gap_pct)}</td>
+        <td class="num ${toneCls(x.t1_pct)}">${pct(x.t1_pct)}</td>
+        <td class="num ${toneCls(x.t2_pct)}">${pct(x.t2_pct)}</td>
+        <td>${rangeTxt}</td>
+        <td><span class="sr-status ${stCls}">${esc(status)}</span></td>
+      </tr>`;
+    }).join("");
+    const detail = S.signalReviewExpanded ? `<div class="sr-detail">
+        <div class="lab-table-wrap"><table class="lab-table sr-table">
+          <thead><tr><th>入场日 / 信号时间</th><th>股票</th><th class="num">综合分</th><th class="num">开盘缺口</th><th class="num">T+1 开→收</th><th class="num">2日 开→次日收</th><th>计划区间</th><th>核对状态</th></tr></thead>
+          <tbody>${rows || `<tr><td colspan="8" class="lab-empty">暂无信号明细。</td></tr>`}</tbody>
+        </table></div>
+        <p class="sr-footnote">“计划区间”仅对照该信号保存的入场区间；主统计按 T+1 开盘可买、高开≤5% 且非涨停开盘计算，不要求开盘落在区间内。待核对信号会随每日收盘自动补上结果。最多展示最近 48 笔，完整数据可在 API 查看。</p>
+      </div>` : "";
+    const hs = r.high_score || {};
+    let highScoreHtml = "";
+    if (hs.available) {
+      const hcov = hs.coverage || {}, hsm = hs.summary || {};
+      const ht1 = hsm.t1 || {}, htop5 = hsm.top5_score || {}, htop5r = hsm.top5 || {};
+      const hsDay = (hs.by_entry_date || []).filter((d) => d.n > 0).map((d) => `<span class="sr-day"><b>入场 ${esc(d.entry_date || "—")}</b> · ${d.n} 只 · T+1 <i class="${toneCls(d.avg_pct)}">${pct(d.avg_pct)}</i> · 胜率 ${d.win_rate_pct == null ? "—" : fmtNum(d.win_rate_pct, 1) + "%"} · 综合分Top5 <i class="${toneCls(d.top5_score_avg_pct)}">${pct(d.top5_score_avg_pct)}</i> · 最差 ${pct(d.worst_pct)}</span>`).join("");
+      const ics = Object.entries(hsm.rank_ic_by_day || {}).map(([d, v]) => `${String(d).slice(5)} ${num(v) == null ? "—" : (num(v) >= 0 ? "+" : "") + fmtNum(v, 3)}`).join(" · ");
+      highScoreHtml = `<div class="sr-highscore">
+        <div class="sr-subhead"><div><h4>高分池 · 每日前60（最后快照）</h4><p>这栏专门回答“高分股是否更会涨”：高分池是研究质量排名，不是涨幅保证。</p></div><span class="sr-submeta">已评估 ${hcov.evaluated_t1 ?? 0} 只 · ${hcov.entry_days ?? 0} 个入场日 · 待下一交易日 ${hcov.pending ?? 0} 只</span></div>
+        <div class="sr-kpis">
+          <div class="sr-kpi"><small>高分池 T+1 全体</small><strong class="${toneCls(ht1.avg_pct)}">${pct(ht1.avg_pct)}</strong><span>胜率 ${ht1.win_rate_pct == null ? "—" : fmtNum(ht1.win_rate_pct, 1) + "%"} · n=${ht1.n ?? 0} · 最差 ${pct(ht1.worst_pct)}</span></div>
+          <div class="sr-kpi"><small>综合分 Top5</small><strong class="${toneCls(htop5.avg_pct)}">${pct(htop5.avg_pct)}</strong><span>胜率 ${htop5.win_rate_pct == null ? "—" : fmtNum(htop5.win_rate_pct, 1) + "%"} · n=${htop5.n ?? 0} · 最差 ${pct(htop5.worst_pct)}</span></div>
+          <div class="sr-kpi"><small>最终排名 Top5</small><strong class="${toneCls(htop5r.avg_pct)}">${pct(htop5r.avg_pct)}</strong><span>执行分排名（含过热扣分）· 胜率 ${htop5r.win_rate_pct == null ? "—" : fmtNum(htop5r.win_rate_pct, 1) + "%"} · n=${htop5r.n ?? 0}</span></div>
+          <div class="sr-kpi"><small>Rank IC（综合分 vs T+1）</small><strong>${hsm.rank_ic_mean == null ? "—" : (hsm.rank_ic_mean >= 0 ? "+" : "") + fmtNum(hsm.rank_ic_mean, 3)}</strong><span>${esc(ics || "样本不足")}</span></div>
+        </div>
+        ${hsDay ? `<div class="sr-byday">${hsDay}</div>` : ""}
+        <div class="sr-verdict ${hsm.tone === "accumulating" ? "accumulating" : "insufficient"}"><strong>高分 ≠ 必涨</strong><span>${esc(hsm.verdict || "")}</span></div>
+        <p class="sr-footnote">${esc(hs.method || "")} ${esc(hs.disclaimer || "")}</p>
+      </div>`;
+    } else if (hs.reason) {
+      highScoreHtml = `<div class="sr-highscore"><div class="sr-subhead"><div><h4>高分池 · 每日前60</h4></div></div><div class="signal-review-empty">${esc(hs.reason)}</div></div>`;
+    }
+    let legacyHtml = "";
+    if (legacyEarly) {
+      const lsm = legacyEarly.summary || {}, lcov = legacyEarly.coverage || {}, lt1 = lsm.t1 || {}, lt2 = lsm.t2 || {};
+      legacyHtml = `<div class="sr-legacy">
+        <div class="sr-subhead"><div><h4>旧版历史记录 · 多用户混合口径</h4><p>修复前 signals 没有保存用户/资金信息；以下数字混有不同本金账户的名单，<b>不计入你的专属统计</b>，仅作历史参考。</p></div><span class="sr-submeta">${lcov.evaluated_t1 ?? 0} 笔 · ${lcov.evaluable_entry_days ?? 0} 个入场日</span></div>
+        <div class="sr-kpis">
+          <div class="sr-kpi"><small>旧记录 T+1 开→收</small><strong class="${toneCls(lt1.avg_pct)}">${pct(lt1.avg_pct)}</strong><span>胜率 ${lt1.win_rate_pct == null ? "—" : fmtNum(lt1.win_rate_pct, 1) + "%"} · n=${lt1.n ?? 0} · 最差 ${pct(lt1.worst_pct)}</span></div>
+          <div class="sr-kpi"><small>旧记录 2日</small><strong class="${toneCls(lt2.avg_pct)}">${pct(lt2.avg_pct)}</strong><span>胜率 ${lt2.win_rate_pct == null ? "—" : fmtNum(lt2.win_rate_pct, 1) + "%"} · n=${lt2.n ?? 0} · 最差 ${pct(lt2.worst_pct)}</span></div>
+          <div class="sr-kpi"><small>旧记录待核对</small><strong>${lcov.pending ?? 0} <em>笔</em></strong><span>${lcov.unique_events ?? 0} 笔独立信号</span></div>
+          <div class="sr-kpi"><small>口径</small><strong>混合</strong><span>可能包含10万元账户名单</span></div>
+        </div>
+        <p class="sr-footnote">这些旧记录不用于当前账号的专属统计；例如修复前12-28深夜的最终名单是10万元口径、计划金额合计超过1万元。修复后系统按当前账号的资金/仓位/风险设置写入并核对。</p>
+      </div>`;
+    }
+    const planSection = hasOwn
+      ? `<div class="sr-verdict ${insufficient ? "insufficient" : "accumulating"}"><strong>${insufficient ? "样本不足 · 仅供持续核对" : "样本积累中 · 非有效性结论"}</strong><span>${esc(sm.verdict || "")}</span></div>
+        <div class="sr-kpis">
+          <div class="sr-kpi"><small>T+1 开盘→收盘 · 高开≤5%可买</small><strong class="${toneCls(t1.avg_pct)}">${pct(t1.avg_pct)}</strong><span>胜率 ${t1.win_rate_pct == null ? "—" : fmtNum(t1.win_rate_pct, 1) + "%"} · n=${t1.n ?? 0} · 最差 ${pct(t1.worst_pct)}</span></div>
+          <div class="sr-kpi"><small>2日 · 开→次日收</small><strong class="${toneCls(t2.avg_pct)}">${pct(t2.avg_pct)}</strong><span>胜率 ${t2.win_rate_pct == null ? "—" : fmtNum(t2.win_rate_pct, 1) + "%"} · n=${t2.n ?? 0} · 最差 ${pct(t2.worst_pct)}</span></div>
+          <div class="sr-kpi"><small>计划区间内（参考）</small><strong class="${toneCls(plan.avg_pct)}">${pct(plan.avg_pct)}</strong><span>胜率 ${plan.win_rate_pct == null ? "—" : fmtNum(plan.win_rate_pct, 1) + "%"} · n=${plan.n ?? 0}${sm.gap_skipped ? ` · 纪律剔除 ${sm.gap_skipped}` : ""}</span></div>
+          <div class="sr-kpi"><small>待核对 / 样本覆盖</small><strong>${cov.pending ?? 0} <em>笔</em></strong><span>${cov.evaluable_entry_days ?? 0} 个可评估入场日 · ${cov.unique_events ?? 0} 笔独立信号</span></div>
+        </div>
+        ${byDay ? `<div class="sr-byday">${byDay}</div>` : ""}
+        <p class="sr-method"><b>口径：</b>${esc(r.method || "")} <b>成本：</b>${esc(r.cost_note || "")}</p>`
+      : `<div class="sr-verdict insufficient"><strong>当前账号 · 暂无专属记录</strong><span>${esc(r.reason || "下一次收盘/刷新后系统会按当前账号的资金与仓位设置写入候选，并在下一交易日核对。")}</span></div>`;
+    root.innerHTML = `${planSection}
+      ${highScoreHtml}
+      ${legacyHtml}
+      ${hasOwn ? detail : ""}
+      <p class="sr-disclaimer">${esc(r.disclaimer || "")}</p>`;
+  }
+  async function loadSignalReview(force = false) {
+    if (S.signalReviewBusy) return;
+    if (S.signalReviewLoaded && !force) return;
+    S.signalReviewBusy = true;
+    S.signalReviewError = "";
+    if (!S.signalReview) renderSignalReview();
+    try {
+      const r = await api("/api/signals/review");
+      S.signalReview = r;
+      S.signalReviewLoaded = true;
+    } catch (error) {
+      S.signalReviewError = error.message || String(error);
+    } finally {
+      S.signalReviewBusy = false;
+      renderSignalReview();
+    }
+  }
+  async function refreshSignalReview() {
+    if (!isAdmin()) { toast("需要管理员权限：刷新日K核对仅供管理员操作。", "error", 4200); return; }
+    if (S.signalReviewBusy) return;
+    S.signalReviewBusy = true;
+    S.signalReviewError = "";
+    renderSignalReview();
+    try {
+      const res = await api("/api/signals/review/refresh", { method: "POST", body: "{}" });
+      if (res.review) { S.signalReview = res.review; S.signalReviewLoaded = true; }
+      toast(res.message || "信号核对已刷新。", "success", 4600);
+    } catch (error) {
+      toast(`刷新信号核对失败：${error.message}`, "error", 5200);
+    } finally {
+      S.signalReviewBusy = false;
+      renderSignalReview();
+    }
   }
   function updateClock() {
     const now = new Date();
@@ -633,7 +824,7 @@
     if (tab === "top60") return d.advanced;
     if (tab === "funds") return d.fund_advanced || [];
     if (tab === "universe") return d.universe;
-    if (tab === "flow") return d.universe.filter((x) => x.eligible).sort((a, b) => (b.raw?.main_net_wan ?? -1e20) - (a.raw?.main_net_wan ?? -1e20));
+    if (tab === "flow") return d.universe.filter((x) => x.eligible).sort((a, b) => (b.raw?.main_net_wan ?? b.main_net_wan ?? -1e20) - (a.raw?.main_net_wan ?? a.main_net_wan ?? -1e20));
     if (tab === "gainers") return d.universe.filter((x) => x.eligible).sort((a, b) => (b.change_pct || -99) - (a.change_pct || -99));
     return [];
   }
@@ -699,8 +890,9 @@
     const d = S.data;
     const tab = S.screenerTab;
     if (d?.meta?.universe_omitted && !(d.universe || []).length && ["universe", "flow", "gainers"].includes(tab)) {
+      if (!S.universeLoading) loadUniverse();
       $("tabUniverseCount").textContent = "…";
-      $("screenerSub").textContent = "正在后台载入全市场股票池（约5MB，仅首次打开需要）…";
+      $("screenerSub").textContent = "正在后台载入全市场股票池（精简包约1.6MB，仅首次打开需要）…";
       if ($("screenerBody")) $("screenerBody").innerHTML = `<tr class="table-empty-row"><td colspan="12">正在后台载入全市场股票池，请稍候…</td></tr>`;
       if ($("screenerCards")) $("screenerCards").innerHTML = `<div class="sc-empty">正在后台载入全市场股票池…</div>`;
       return;
@@ -879,11 +1071,18 @@
       if (res.latest_report && S.data && !S.data.ai) S.data.ai = res.latest_report;
       S.conversationLoaded = true;
       if (!S.conversationsLoaded || !S.conversations.some((c) => c.id === S.conversationId)) await loadConversations();
-      if (S.data) renderAI();
+      if (S.data && S.view === "ai") renderAI();
     } catch (error) {
       console.warn("loadConversation", error);
       if (id) toast(`对话加载失败：${error.message}`, "error", 4200);
     }
+  }
+  // V3.9.6: load AI history only when the AI view is opened (never during first paint).
+  // Reuses already-loaded state on later visits; keeps the no-blank-conversation rule by
+  // only calling /api/ai/conversation when the list is non-empty.
+  async function loadAiHome() {
+    if (!S.conversationsLoaded) await loadConversations();
+    if (S.conversations.length && !S.conversationLoaded) await loadConversation();
   }
   async function selectConversation(id) {
     if (!id) return;
@@ -1186,9 +1385,45 @@
     news: ["新闻 / 公告 / 研报情绪榜", "东方财富公告、财经媒体搜索与券商研报评级的规则词典情绪；重大问题公告近14日直接拦截"],
   };
   function flowCls(v) { return pctClass(v); }
+  // V3.9.6 render caches: a tab switch should reuse already-built DOM when neither the
+  // data signature nor the selected sub-tab changed. This removes the 65–84ms first-render
+  // cost on re-entry to 深研因子 / 短线强势 and lets the existing batch rows survive.
+  function marketDataSignature() {
+    const d = S.data || {};
+    const meta = d.meta || {};
+    const picks = (d.action_plan || []).map((x) => x.symbol).join(",");
+    return [meta.fetched_at || "", meta.updated_at || "", d.updated_at || "", d.summary?.selected_count ?? "", d.summary?.planned_amount ?? "", picks].join("|");
+  }
+  // V3.9.6: on phones, paint only the first visible screen of a heavy list and reveal the
+  // rest in idle chunks.  Hidden rows stay in the DOM (counts/search unchanged), so the
+  // initial layout/paint no longer scales with all 60 rows / 54 cards at once.
+  function deferSelectRows(container, selector, firstVisible, chunkSize) {
+    if (!container || !window.matchMedia("(max-width: 800px)").matches) return;
+    const items = Array.from(container.querySelectorAll(selector)).slice(firstVisible);
+    if (!items.length) return;
+    items.forEach((el) => el.classList.add("lazy-defer"));
+    let i = 0;
+    const reveal = () => {
+      if (!items[0]?.isConnected) return;
+      const next = items.slice(i, i + chunkSize);
+      i += chunkSize;
+      next.forEach((el) => el.classList.remove("lazy-defer"));
+      if (i < items.length) schedule();
+    };
+    const schedule = () => {
+      try {
+        if (window.requestIdleCallback) window.requestIdleCallback(reveal, { timeout: 220 });
+        else window.setTimeout(reveal, 40);
+      } catch (_) { window.setTimeout(reveal, 40); }
+    };
+    schedule();
+  }
   function renderFactorView() {
     const d = S.data;
     if (!d || !d.advanced?.length) return;
+    const factorKey = `${marketDataSignature()}|${S.factorTab}`;
+    if (S.factorRenderedKey === factorKey && $("factorTableBody")?.children.length) return;
+    S.factorRenderedKey = factorKey;
     const adv = d.advanced;
     const ds = d.deep_stats || {};
     $("deepHeroMeta").textContent = `深研池 ${ds.enriched ?? adv.length}/${d.meta.technical_shortlist} · 多档资金 ${ds.multi_tier_flow ?? 0} · 大单成本盈亏 ${ds.smart_money_available ?? 0} · 分钟热力 ${ds.minute_heatmap ?? 0} · 重大风险 ${ds.news_risk_alerts ?? 0}`;
@@ -1247,6 +1482,7 @@
     }
     $("factorTableHead").innerHTML = `<tr>${cols.map((c, i) => `<th class="${i >= 2 && i < cols.length - 2 && c !== "最新媒体/公告标题" && c !== "风险提示关键词" && c !== "最新研报评级" && c !== "行业" && c !== "净流入持续性" && c !== "资金加速度 / 价量关系" && c !== "分钟成交密集峰 / 70%价值区" ? "align-r" : ""}">${esc(c)}</th>`).join("")}</tr>`;
     $("factorTableBody").innerHTML = rows.join("");
+    deferSelectRows($("factorTableBody"), "tr", 20, 20);
     const tbl = $("factorTableBody")?.closest("table"); if (tbl) tbl.classList.toggle("smart-table", tab === "smartmoney");
     $("factorTableFoot").textContent = `${FACTOR_META[tab][0]}：展示深研池 ${rows.length} 只 · 更新 ${fmtDateTime(d.meta.fetched_at)} · 核心来源：${tab === "orderflow" ? "腾讯五档/主动买卖 + 新浪四档资金流" : tab === "smartmoney" ? "新浪四档日净额 + 腾讯前复权日K VWAP（20日正净流入加权，估算未计卖出）" : tab === "chip" ? "腾讯前复权日K换手率/成交额 + 近5日分钟行情" : "东方财富公告 API + 财经媒体搜索 + 券商研报"}`;
   }
@@ -1337,6 +1573,7 @@
     }).join("");
   }
   function renderAccounts(forceForm = false) {
+    S.accountsRendered = true;
     const acc = currentAccount();
     const mainEl = document.querySelector(".account-main");
     $("accountOnboarding").hidden = Boolean(acc);
@@ -1715,7 +1952,7 @@
   function getUniverseSortValue(x, key) {
     const r = x.raw || {};
     if (key === "change") return num(x.change_pct) ?? -999;
-    if (key === "flow") return num(r.main_net_wan ?? x.main_net_wan) ?? ((num(r.active_buy_ratio) ?? 0) * 1e6 - 2e6);
+    if (key === "flow") return num(r.main_net_wan ?? x.main_net_wan) ?? ((num(r.active_buy_ratio ?? x.active_buy_ratio) ?? 0) * 1e6 - 2e6);
     if (key === "turnover") return num(r.turnover_yi ?? x.turnover_yi) ?? -1;
     if (key === "volume") return num(r.turnover_rate ?? x.turnover_rate) ?? -1;
     return num(x.action_score ?? x.final_score ?? x.quant_score) ?? -1;
@@ -1738,6 +1975,100 @@
     funds: "场内基金 · 独立模型精选20（ETF/LOF/REITs）",
   };
   const MARKET_VIEW = { rows: [], origin: "universe", labels: "", shown: 0, mode: "", query: "", sort: "" };
+  // V3.9.6 compact universe: array rows (~1.6MB JSON / ~0.3MB gzip) replace the old
+  // 5.3MB object universe inside /api/market, so the select page no longer waits for a
+  // 6.5MB payload. Normalization restores the exact row shape used by the existing UI.
+  const UNIVERSE_FIELDS = ["symbol", "code", "name", "board", "asset_class", "price", "change_pct", "quant_score", "final_score", "technical_score", "order_flow_score", "chip_score", "eligible", "reason", "execution_ok", "fund_type", "is_t0_possible", "main_net_wan", "main_net_rate_pct", "turnover_yi", "turnover_rate", "volume_ratio", "pe_ttm", "active_buy_ratio", "queue_imbalance", "size_yi"];
+  const UNIVERSE_FACTOR_FIELDS = ["momentum", "trend", "volume", "flow", "volatility", "valuation"];
+  function normalizeUniversePayload(payload) {
+    const fields = Array.isArray(payload?.fields) ? payload.fields : UNIVERSE_FIELDS;
+    const factorFields = Array.isArray(payload?.factor_fields) ? payload.factor_fields : UNIVERSE_FACTOR_FIELDS;
+    const out = [];
+    for (const row of (payload?.rows || [])) {
+      const obj = {};
+      for (let i = 0; i < fields.length; i++) obj[fields[i]] = row[i];
+      const fac = row[fields.length] || [];
+      const factors = {};
+      for (let i = 0; i < factorFields.length; i++) factors[factorFields[i]] = fac[i];
+      obj.factors = factors;
+      out.push(obj);
+    }
+    return out;
+  }
+  function applyUniversePayload(payload) {
+    if (!payload || !Array.isArray(payload.rows) || !S.data) return false;
+    if (payload.as_of && S.data.meta?.universe_as_of && payload.as_of < S.data.meta.universe_as_of) return false;
+    S.data.universe = normalizeUniversePayload(payload);
+    S.data.meta = { ...(S.data.meta || {}), universe_omitted: false, universe_as_of: payload.as_of || S.data.meta?.fetched_at || "" };
+    S.universeFetchedAt = S.data.meta.universe_as_of || "";
+    try { universeCachePut(payload); } catch (_) { /* best effort */ }
+    return true;
+  }
+  function universeNeededNow() {
+    return S.view === "select" || (S.view === "terminal" && ["universe", "flow", "gainers"].includes(S.screenerTab));
+  }
+  async function loadUniverse(force = false) {
+    if (!S.data) return null;
+    if (S.universeLoading) return S.universeLoading;
+    const wantAt = S.data.meta?.fetched_at || "";
+    if (!force && (S.data.universe || []).length && S.universeFetchedAt === wantAt) return null;
+    S.universeLoading = (async () => {
+      try {
+        const payload = await api("/api/market/universe");
+        if (!S.data) return;
+        if (applyUniversePayload(payload)) {
+          if (S.view === "select") {
+            if (S.selectTab === "market") renderMarketView({ preserve: true });
+            // factors/short-term do not depend on the full universe; do not rebuild them here.
+          } else if (S.view === "terminal" && ["universe", "flow", "gainers"].includes(S.screenerTab)) {
+            renderScreener();
+          }
+          if ($("globalSearch")?.value) { try { updateSearchResults(); } catch (_) { /* ignore */ } }
+          if (S.view === "select" && S.selectTab === "market") requestAnimationFrame(maybeLoadMoreMarketRows);
+        }
+      } catch (_) { /* keep lite snapshot; next poll / manual refresh retries */ }
+      finally { S.universeLoading = null; }
+    })();
+    return S.universeLoading;
+  }
+  // V3.9.6: build the two heavy select sub-panes during idle time while the user is still
+  // on the decision page. Their DOM is hidden (display:none), so this avoids paying a
+  // 50–80ms render when the user later taps 深研因子 / 短线强势.
+  function scheduleSelectPrewarm() {
+    if (!S.data?.advanced?.length || S.view !== "terminal") return;
+    if (document.querySelector("dialog[open]")) return;
+    // V3.9.6: prewarm only on desktop-class devices.  On phones the hidden build itself
+    // showed up as boot-window long tasks under 4× CPU throttling; mobile instead gets
+    // deferred first-screen rows plus the DOM render cache on re-entry.
+    if (window.matchMedia("(max-width: 800px)").matches) return;
+    if ((navigator.hardwareConcurrency || 8) < 6) return;
+    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (conn && (conn.saveData || /(^|-)2g$/.test(String(conn.effectiveType || "")))) return;
+    const sig = marketDataSignature();
+    if (S.prewarmSignature === sig) return;
+    S.prewarmSignature = sig;
+    const tasks = [
+      () => { if (S.view === "terminal") renderFactorView(); },
+      () => { if (S.view === "terminal") renderShortTerm(); },
+    ];
+    let i = 0;
+    const run = () => {
+      if (i >= tasks.length || S.view !== "terminal" || document.querySelector("dialog[open]")) {
+        if (S.view !== "terminal") S.prewarmSignature = "";
+        return;
+      }
+      try { tasks[i++](); } catch (_) { /* non-fatal prewarm */ }
+      schedule();
+    };
+    const schedule = () => {
+      if (i >= tasks.length || S.view !== "terminal") { if (S.view !== "terminal") S.prewarmSignature = ""; return; }
+      try {
+        if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 2500 });
+        else window.setTimeout(run, 350);
+      } catch (_) { window.setTimeout(run, 350); }
+    };
+    schedule();
+  }
   let MARKET_MORE_RAF = 0;
   function isFundMarketMode(mode = S.marketMode) {
     return FUND_MARKET_MODES.includes(mode);
@@ -1822,10 +2153,14 @@
   function renderMarketView(options = {}) {
     const d = S.data || {};
     syncMarketChrome();
+    const marketKey = `${marketDataSignature()}|${S.marketMode}|${S.marketQuery}|${S.marketSort}|${(d.universe || []).length}|${d?.meta?.universe_omitted ? 1 : 0}`;
+    if (!options.force && S.marketRenderedKey === marketKey && $("marketTableBody")?.children.length) return;
+    S.marketRenderedKey = marketKey;
     const fundView = isFundMarketMode();
     if (d?.meta?.universe_omitted && !(d.universe || []).length && ["all", "eligible", "fund_all"].includes(S.marketMode)) {
+      if (!S.universeLoading) loadUniverse();
       $("marketTableBody").innerHTML = `<tr class="table-empty-row"><td colspan="12">正在后台载入${fundView ? "场内基金池" : "全市场A股"}，请稍候…</td></tr>`;
-      $("marketFoot").textContent = `正在后台载入${fundView ? "场内基金池" : "全市场A股股票池"}（约5MB，仅首次打开需要）…`;
+      $("marketFoot").textContent = `正在后台载入${fundView ? "场内基金池" : "全市场A股股票池"}（精简包约1.6MB，仅首次打开需要）…`;
       MARKET_VIEW.rows = []; MARKET_VIEW.shown = 0; MARKET_VIEW.labels = "";
       return;
     }
@@ -1902,17 +2237,26 @@
   }
   function isPaperView() { return S.view === "trade" && S.tradeTab === "paper"; }
   function renderAll() {
-    renderTicker();
-    renderMarketCards();
-    renderAI();
-    renderScreener();
-    renderAccounts(false);
-    if (S.view === "select") {
+    // V3.9.6: refresh only the visible module. Building hidden AI threads, screener
+    // cards, account forms and select panes was the main source of periodic 170–377ms
+    // long tasks when a background snapshot arrived. Hidden views render on entry.
+    const view = S.view;
+    if (!S.accountsRendered) {
+      renderAccounts(false);
+      S.accountsRendered = true;
+    }
+    if (view === "terminal") {
+      renderTicker();
+      renderMarketCards();
+      renderScreener();
+    } else if (view === "ai") {
+      renderAI();
+    } else if (view === "select") {
       if (S.selectTab === "market") renderMarketView({ preserve: true });
       else if (S.selectTab === "factors") renderFactorView();
       else renderShortTerm();
-    }
-    if (S.view === "trade") {
+    } else if (view === "trade") {
+      renderAccounts(false);
       if (S.tradeTab === "rules") renderRuleTrade();
       else if (S.tradeTab === "strategies" || S.tradeTab === "sim" || S.tradeTab === "review") renderLab();
     }
@@ -1952,10 +2296,10 @@
     S.selectTab = tab;
     if (S.view !== "select") S.view = "select";
     renderTabsActive();
-    if (tab === "market") renderMarketView();
+    if (tab === "market") { loadUniverse(); renderMarketView(); }
     else if (tab === "factors") renderFactorView();
     else renderShortTerm();
-    window.scrollTo({ top: 0, behavior: "instant" });
+    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
   }
   function enterTradeTab(tab) {
     if (tab === "rules") {
@@ -1979,7 +2323,7 @@
     if (S.view !== "trade") S.view = "trade";
     renderTabsActive();
     enterTradeTab(tab);
-    window.scrollTo({ top: 0, behavior: "instant" });
+    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
   }
   function switchView(view, options = {}) {
     const previousView = VIEW_META[S.view] ? S.view : null;
@@ -1989,8 +2333,16 @@
       if (module === "select") selectTab = VIEW_ALIASES[view][1]; else tradeTab = VIEW_ALIASES[view][1];
     }
     if (!VIEW_META[module]) return;
-    if (module === "select") S.selectTab = selectTab || "market";
-    if (module === "trade") { S.tradeTab = tradeTab || "rules"; if (S.tradeTab === "paper") S.paperListOnly = false; if (S.tradeTab === "sim") S.simListOnly = false; }
+    // V3.9.6: re-entering a module keeps the user's last select/trade sub-tab
+    // instead of forcing 全市场选股 / 规则交易 every time (avoids re-paying the
+    // heavy 深研因子 / 短线强势 first render and loses fewer scroll positions).
+    if (module === "select" && selectTab && ["market", "factors", "short"].includes(selectTab)) S.selectTab = selectTab;
+    if (module === "trade") {
+      if (tradeTab && ["rules", "strategies", "sim", "review", "paper"].includes(tradeTab)) S.tradeTab = tradeTab;
+      if (!["rules", "strategies", "sim", "review", "paper"].includes(S.tradeTab)) S.tradeTab = "rules";
+      if (S.tradeTab === "paper") S.paperListOnly = false;
+      if (S.tradeTab === "sim") S.simListOnly = false;
+    }
     const source = ["tap", "swipe", "boot"].includes(options.source) ? options.source : "tap";
     const skipContent = Boolean(options.skipContent);
     const preserveSwipe = Boolean(options.preserveSwipe);
@@ -2020,19 +2372,33 @@
     if (UI_PREFS.lastView !== module) saveUiPrefs({ lastView: module });
     S.view = module;
     renderTabsActive();
-    if (module === "select") {
+    if (module === "terminal") {
+      if (!skipContent) {
+        renderTicker();
+        renderMarketCards();
+        renderScreener();
+      }
+      window.setTimeout(scheduleSelectPrewarm, 350);
+    } else if (module === "select") {
       if (!skipContent) {
         if (S.selectTab === "market") renderMarketView();
         else if (S.selectTab === "factors") renderFactorView();
         else renderShortTerm();
       }
     } else if (module === "ai") {
-      // V3.9.3: let the tab transition start on the next paint before rebuilding the (potentially
-      // long) AI thread/conversation DOM; the cached AI view is already painted during the switch.
+      // V3.9.6: render cached AI immediately; only fetch history on the first (or unloaded)
+      // visit. This removes the boot-path /api/ai/conversations → /api/ai/conversation
+      // round-trips and avoids rebuilding the same conversation twice on every entry.
       const refreshAI = () => {
         if (S.view !== "ai") return;
         renderAI();
-        loadConversations().then(() => { if (S.view === "ai") renderAI(); }).catch(() => {});
+        if (S.aiHomeBusy) return;
+        if (S.conversationsLoaded && S.conversationLoaded) return;
+        S.aiHomeBusy = true;
+        loadAiHome().catch(() => {}).finally(() => {
+          S.aiHomeBusy = false;
+          if (S.view === "ai") renderAI();
+        });
       };
       // V3.9.4+ swipe polish: a prepared swipe already rendered AI during the drag; refresh the
       // conversation list after the slide settles so DOM rebuilds never compete with the animation.
@@ -2044,7 +2410,9 @@
     } else if (module === "profile") {
       if (!skipContent) renderProfileView();
     }
-    window.scrollTo({ top: 0, behavior: "instant" });
+    if (module === "terminal" && !S.signalReviewLoaded && !S.signalReviewBusy) loadSignalReview();
+    if (module === "select") loadUniverse();
+    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
     updateSwipeBoundaryUi();
     if (module === "select" && S.selectTab === "market") requestAnimationFrame(maybeLoadMoreMarketRows);
   }
@@ -2170,7 +2538,13 @@
   function prepareSwipeTargetContent(target) {
     // Render into the still-hidden target view, mirroring switchView's content step without
     // touching active navigation/tab state. Deliberately no AI rebuild here (it is deferred).
-    if (target === "select") {
+    if (target === "terminal") {
+      // Terminal is the leftmost page (only reachable by swiping back), and its content
+      // is no longer rebuilt while hidden by renderAll.
+      renderTicker();
+      renderMarketCards();
+      renderScreener();
+    } else if (target === "select") {
       if (S.selectTab === "market") renderMarketView();
       else if (S.selectTab === "factors") renderFactorView();
       else renderShortTerm();
@@ -2628,12 +3002,18 @@
     const changed = Boolean(hm.fetched_at && hm.fetched_at !== S.data?.meta?.fetched_at);
     const stateChanged = Boolean(head.market_status && S.data?.market_status && (head.market_status.state !== S.data.market_status.state || head.market_status.label !== S.data.market_status.label));
     if (!changed && !stateChanged) return "latest";
-    const fresh = await api("/api/market");
+    const fresh = await api("/api/market?lite=1");
+    const previousUniverse = S.data?.universe || [];
     const previousAi = S.data?.ai;
     S.data = fresh;
+    if (previousUniverse.length) {
+      S.data.universe = previousUniverse;
+      S.data.meta = { ...(S.data.meta || {}), universe_omitted: false };
+    }
     if (previousAi && fresh.ai && previousAi.id === fresh.ai.id) S.data.ai = previousAi;
     cacheMarketLite();
     if (!document.querySelector("dialog[open]")) renderAll();
+    if (universeNeededNow() && S.universeFetchedAt !== (S.data.meta?.fetched_at || "")) loadUniverse();
     return "updated";
   }
   async function triggerPullRefresh() {
@@ -2788,6 +3168,9 @@
       </div>`;
       return;
     }
+    const shortKey = `${marketDataSignature()}|${S.shortTab}|${st.meta?.generated_at || ""}|${st.meta?.trade_date || ""}|${(st.momentum || []).length}|${(st.limit_up || []).length}`;
+    if (S.shortRenderedKey === shortKey && root.children.length) return;
+    S.shortRenderedKey = shortKey;
     const meta = st.meta || {}, zt = meta.zt_stats || {}, bt = meta.first_board_backtest || {};
     const momentum = (Array.isArray(st.momentum) ? st.momentum : []).slice().sort((a, b) => (num(b.short_score) ?? -1) - (num(a.short_score) ?? -1));
     const limitUp = shortLimitUpSorted(st.limit_up);
@@ -2841,7 +3224,7 @@
     let pane = "";
     if (S.shortTab === "limit-up") {
       const both = `近13日全市场首板：均值 ${fb.avg_oc_pct == null ? "—" : fmtSignedPct(fb.avg_oc_pct, 2)} / 胜率 ${fb.win_rate_pct == null ? "—" : fmtPct(fb.win_rate_pct, 1)}%（n=${fb.n ?? "—"}）；116只流动性池2年：均值 ${liqFb.avg_oc_pct == null ? "—" : fmtSignedPct(liqFb.avg_oc_pct, 2)} / 胜率 ${liqFb.win_rate_pct == null ? "—" : fmtPct(liqFb.win_rate_pct, 1)}%（n=${liqFb.n ?? "—"}）——方向相反，结论高度依赖股票池/区间（幸存者偏差+强势区间）。`;
-      const warn = `<div class="short-warn-banner" role="note"><strong>观察 / 复盘，不是自动买入推荐。</strong><span>${esc(both)}涨停/连板次日波动极大，可能单日大幅回撤；本页不构成买入信号，也不进入系统自动买入计划。首板优先展示，供复盘连板结构与封板质量。</span></div>`;
+      const warn = `<div class="short-warn-banner" role="note"><strong>观察 / 复盘，不是自动买入推荐。</strong><span>${esc(both)}涨停/连板次日波动极大，可能单日大幅回撤；本页不构成买入信号，也不进入系统自动买入计划。首板优先展示，供复盘连板结构与封板质量。即使后续参考，次日高开 >5%–7% 也不追，开盘涨停不买。</span></div>`;
       const cards = limitUp.map((x, i) => {
         const flags = Array.isArray(x.risk_flags) ? x.risk_flags : [];
         const sym = x.symbol || "";
@@ -2866,7 +3249,7 @@
       }).join("");
       pane = `${warn}${cards ? `<div class="short-cards">${cards}</div>` : `<div class="short-empty-inline">今日暂无涨停池数据（可能尚未刷新或数据源暂不可用）。</div>`}`;
     } else {
-      const note = `<div class="short-pane-note"><b>池子口径：</b>非涨停、非ST/新股、可交易；成交额≥1.5亿、价格≥2元、流通市值≥20亿；明显过热/极端者剔除或降权。<b>short_score</b> 仅用于观察排序，不是预期收益；短线 1–3 日高风险。</div>`;
+      const note = `<div class="short-pane-note"><b>池子口径：</b>非涨停、非ST/新股、可交易；成交额≥1.5亿、价格≥2元、流通市值≥20亿；明显过热/极端者剔除或降权。<b>short_score</b> 仅用于观察排序，不是预期收益；短线 1–3 日高风险。历史样本显示高开 >5%–7% 追进为负期望，次日若大幅高开不应追。</div>`;
       const cards = momentum.map((x, i) => {
         const m = x.metrics || {};
         const flags = Array.isArray(x.risk_flags) ? x.risk_flags : [];
@@ -2902,6 +3285,7 @@
       ${btBlock}
       ${subTabs}
       <div class="short-pane">${pane}</div>`;
+    deferSelectRows(root.querySelector(".short-cards"), ".short-card", 8, 8);
   }
 
   // ======================================================================
@@ -2916,7 +3300,7 @@
     expired: ["已过期", "rp-expired"],
   };
   const RULE_STATUS_KEYS = ["planned", "armed", "triggered", "canceled", "expired"];
-  const RULE_GROUP_LABEL = { improved: "验证候选", user_example: "同花顺示例", short_term: "研究候选 · 短线高风险", short: "研究候选 · 短线高风险" };
+  const RULE_GROUP_LABEL = { improved: "池内检验候选", user_example: "同花顺示例", short_term: "研究候选 · 短线高风险", short: "研究候选 · 短线高风险" };
   function ruleGroupLabel(group) { return RULE_GROUP_LABEL[String(group || "")] || (group ? String(group) : "策略"); }
   function ruleStatusMeta(status, label) {
     const key = RULE_STATUS_META[status] ? status : "planned";
@@ -3148,7 +3532,7 @@
     const isShort = (s) => s.group === "short_term" || s.group === "short" || /short/i.test(String(s.id || ""));
     const groups = [
       ["研究候选 · 短线（高风险 · 仅120日样本 · 仅小仓）", list.filter(isShort)],
-      ["验证候选（训练/样本外）", list.filter((s) => s.group === "improved")],
+      ["池内检验候选（训练/样本外）", list.filter((s) => s.group === "improved")],
       ["同花顺示例 / 其他", list.filter((s) => !["improved", "short_term", "short"].includes(s.group) && !isShort(s))],
     ];
     const valid = new Set(list.map((s) => s.id));
@@ -4133,11 +4517,12 @@
           <div class="plan-metric"><span>参考价</span><strong>${fmtNum(p.reference_price, 2)}</strong><small>最新快照</small></div>
           <div class="plan-metric"><span>可执行区间</span><strong class="gold">${fmtNum(p.entry_low, 2)}–${fmtNum(p.entry_high, 2)}</strong><small>高于上限不追</small></div>
           <div class="plan-metric"><span>ATR 止损</span><strong class="down-text">${fmtNum(p.stop_loss, 2)}</strong><small>−${fmtNum(p.stop_distance_pct, 2)}%</small></div>
-          <div class="plan-metric"><span>目标价</span><strong class="up-text">${fmtNum(p.target_price, 2)}</strong><small>+${fmtNum(p.target_return_pct, 2)}% · RR ${fmtNum(p.reward_risk_ratio, 1)}</small></div>
+          <div class="plan-metric"><span>技术止盈参考</span><strong class="up-text">${fmtNum(p.target_price, 2)}</strong><small>+${fmtNum(p.target_return_pct, 2)}% 技术测算 · 非涨幅预测 · RR ${fmtNum(p.reward_risk_ratio, 1)}</small></div>
           <div class="plan-metric"><span>计划股数</span><strong>${p.shares.toLocaleString()} 股</strong><small>约 ${fmtMoney(p.estimated_amount, 0)}</small></div>
           <div class="plan-metric"><span>最大亏损</span><strong class="down-text">−${fmtMoney(p.max_loss, 0)}</strong><small>本金 ${fmtNum(p.max_loss_pct_of_capital, 2)}%</small></div>
         </div>
         <p class="plan-note">${esc(p.execution_note)}</p>
+        <div class="plan-guard"><b>执行护栏（比评分更重要）：</b>次日开盘高于区间上沿 ¥${fmtNum(p.entry_high, 2)}（约 +${fmtNum(p.max_chase_pct, 1)}%）→ 本计划作废、不追；历史样本显示高开 >5%–7% 的追高为负期望，开盘涨停同样不买。综合分/等级只是研究质量分，不是上涨预测。</div>
         <div class="plan-actions"><button class="btn btn-gold btn-small" type="button" data-copy-plan="${esc(s.symbol)}">复制研究参考单票</button><small>研究参考、不是委托；真实下单请在实盘下单区核对真实账户：QMT发往券商，人工账本仅生成待办。</small></div>
       </div>`;
     }
@@ -4157,7 +4542,8 @@
       `可执行区间：${fmtMoney(p.entry_low)} – ${fmtMoney(p.entry_high)}；高于 ${fmtMoney(p.entry_high)} 不追`,
       `参考价：${fmtMoney(p.reference_price)}；综合分 ${fmtNum(s.final_score, 1)}（${s.signal_grade || "—"}级）；基础 ${fmtNum(s.quant_score, 1)} / 技术 ${fmtNum(s.technical_score, 1)} / 订单流 ${fmtNum(s.order_flow_score, 1)} / 大单平均成本获利 ${fmtNum(s.smart_money_score, 1)} / 筹码 ${fmtNum(s.chip_score, 1)} / 事件情绪 ${fmtNum(s.news_score, 1)}`,
       `计划数量：${p.shares} 股，预计金额约 ${fmtMoney(p.estimated_amount)}（本金 ${fmtNum(p.position_weight_pct, 2)}%）`,
-      `ATR 止损：${fmtMoney(p.stop_loss)}（−${fmtNum(p.stop_distance_pct, 2)}%）；目标：${fmtMoney(p.target_price)}（+${fmtNum(p.target_return_pct, 2)}%）；盈亏比 ${fmtNum(p.reward_risk_ratio, 1)}`,
+      `ATR 止损：${fmtMoney(p.stop_loss)}（−${fmtNum(p.stop_distance_pct, 2)}%）；技术止盈参考：${fmtMoney(p.target_price)}（+${fmtNum(p.target_return_pct, 2)}%，非涨幅预测）；盈亏比 ${fmtNum(p.reward_risk_ratio, 1)}`,
+      `执行护栏：次日开盘高于 ${fmtMoney(p.entry_high)}（约+${fmtNum(p.max_chase_pct, 1)}%）计划作废不追；高开>5%–7%历史负期望；开盘涨停不买。`,
       `最大亏损估算：${fmtMoney(p.max_loss)}（本金 ${fmtNum(p.max_loss_pct_of_capital, 3)}%）`,
       `执行口径：${p.execution_note}`,
       `复核规则：${(p.exit_rules || []).join(" ")}`,
@@ -4631,9 +5017,16 @@
     const btn = $("refreshBtn");
     btn.classList.add("loading"); btn.disabled = true; btn.querySelector("span").textContent = "刷新全市场中…";
     try {
-      const res = await api("/api/refresh", { method: "POST", body: "{}" });
+      const previousUniverse = S.data?.universe || [];
+      const res = await api("/api/refresh?lite=1", { method: "POST", body: "{}" });
+      if (previousUniverse.length) {
+        res.universe = previousUniverse;
+        res.meta = { ...(res.meta || {}), universe_omitted: false };
+      }
       S.data = res; S.aiDirty = Boolean(res.ai && res.ai.market_fetched_at !== res.meta.fetched_at);
       renderAll();
+      loadUniverse(true);
+      loadSignalReview(true);
       if (isAdmin() && isPaperView() && !$("autoForm").contains(document.activeElement)) await loadAccounts(S.selectedAccountId);
       toast(`全市场快照已更新 · ${res.meta.returned_rows} 行 · ${fmtNum(res.meta.elapsed_seconds, 1)} 秒`);
     } catch (error) { toast(`刷新失败：${error.message}（仍展示上次快照）`, "error", 6000); }
@@ -4663,7 +5056,7 @@
       if (s.flow_required) return `<span class="lab-verdict flow">资金流仅近120日</span>`;
       return `<span class="lab-verdict fail">单票示例 · 未达广泛验证</span>`;
     }
-    return `<span class="lab-verdict pass">训练+样本外均超基准</span>`;
+    return `<span class="lab-verdict pass">训练+样本外均超池内基准</span>`;
   }
   async function loadStrategyDetail(id, render = true) {
     if (!id) return;
@@ -4830,7 +5223,7 @@
   // V3.9.3: searchable / filterable research index, inspired by the video's strategy-pool workflow
   // (find by name/source/method, then inspect assumptions and risk). It filters our existing reports;
   // it does not import the video's 758-entry dataset or present a return leaderboard.
-  const LAB_GROUP_LABEL = { improved: "已验证候选", short: "短线研究", examples: "截图复刻" };
+  const LAB_GROUP_LABEL = { improved: "池内检验候选", short: "短线研究", examples: "截图复刻" };
   function labStrategyGroup(s) {
     if (s.group === "improved") return "improved";
     if (s.group === "short_term" || s.group === "short") return "short";
@@ -4900,7 +5293,7 @@
     const cards = improved.map((s) => {
       const f = s.windows?.full || {}, o = s.windows?.oos || {};
       return `<button type="button" class="lab-strat-card ${s.id === S.labSelectedId ? "selected" : ""}" data-lab-strategy="${esc(s.id)}">
-        <div class="lab-strat-top"><h4>${esc(s.name)}</h4><span class="lab-badge gold">已验证候选</span></div>
+        <div class="lab-strat-top"><h4>${esc(s.name)}</h4><span class="lab-badge gold">池内检验 · 非实盘保证</span></div>
         <div class="lab-strat-rule"><b>买</b><span>${esc(s.ths_buy || s.buy_cn)}</span><b class="sell">卖</b><span>${esc(s.ths_sell || s.sell_cn)}</span></div>
         ${labSummaryHtml(f)}
         <div class="lab-strat-foot"><span>基准全期 <b>${labSigned(f.benchmark_return_pct)}</b></span><span>训练期 <b class="${labCls(s.windows?.train?.total_return_pct)}">${labSigned(s.windows?.train?.total_return_pct)}</b></span><span>样本外 <b class="${labCls(o.total_return_pct)}">${labSigned(o.total_return_pct)}</b></span></div>
@@ -4933,7 +5326,7 @@
     }).join("");
     const bench = allItems.find((x) => x.id === "v2_ma_trend");
     list.innerHTML = `
-      ${improved.length ? `<div class="lab-section-title"><h3>已验证的改进候选 <em>${improved.length} SELECTED</em></h3><p>用当前高流动性股票池做训练期/样本外双检验；${improved.length}个候选在两个区间都跑赢等权基准。点击查看规则、净值与交易明细。</p></div>
+      ${improved.length ? `<div class="lab-section-title"><h3>池内检验候选 <em>${improved.length} POOL-TESTED</em></h3><p>用同一116只流动性池做训练期/样本外双检验；${improved.length}个候选在两个区间都跑赢池内等权基准。但该池存在幸存者偏差、报告按10万元资金测算，1万元小账户成本后收益更低；<b>不等于全市场alpha，也不保证未来盈利</b>。点击查看规则、净值与交易明细。</p></div>
       <div class="lab-cards">${cards}</div>` : ""}
       ${shorts.length ? `<div class="lab-section-title"><h3>短线研究候选（仅约120日样本 · 高风险 · 仅小仓） <em>${shorts.length} RESEARCH ONLY</em></h3><p>依赖资金流历史（约最近120个交易日、部分个股缺失），无独立长期训练期；window_note 中的 train 为 7–9月校准段、oos 为 10–12月验证段（不是独立长期样本外），阈值也在全样本上参考过。仅研究候选、不保证收益、不构成买入推荐；可在“交易 → 规则交易”中选中后生成同花顺口令与风控，务必小仓+止损。</p></div><div class="lab-cards">${shortCards}</div>` : ""}
       ${examples.length ? `<div class="lab-section-title"><h3>你发来的同花顺截图 · ${examples.length} 个策略复刻 <em>${examples.length} USER EXAMPLES</em></h3><p>截图是单票近两年回测，不能直接当作广泛有效；下面把它们放到同一116只股票池、同一成本与T+1口径下复核。含资金流的策略历史覆盖不足，仅作模板/前瞻观察。短线策略单独列在上方；验证候选与短线策略在“规则交易”中可直接生成同花顺口令。</p></div>
@@ -4954,8 +5347,8 @@
         return `<div class="lab-window"><small>${labWinLabelFor(d, k)} · ${range}</small><strong class="${num(m.total_return_pct) < 0 ? "neg" : ""}">${labSigned(m.total_return_pct)}</strong><span>基准 ${labSigned(m.benchmark_return_pct)} · 超额 <em>${labSigned(m.excess_return_pct)}</em><br>回撤 ${labNum(m.max_drawdown_pct)}% · 夏普 ${labNum(m.sharpe, 2)} · 平仓 ${m.trades_closed ?? 0} 笔 · 胜率 ${labNum(m.win_rate_pct)}%</span></div>`;
       };
       detail.innerHTML = `<div class="lab-detail-head">
-          <div><span class="panel-eyebrow">STRATEGY DOSSIER · ${esc(d.group === "improved" ? "VALIDATED CANDIDATE" : ((d.group === "short_term" || d.group === "short") ? "SHORT-TERM STRATEGY · HIGH RISK" : (d.flow_required ? "USER EXAMPLE · FLOW DATA LIMITED" : "USER EXAMPLE · REPLICATED")))}</span>
-            <h3>${esc(d.name)}</h3><div class="lab-detail-sub">${esc(d.source || "")} · ${d.group === "improved" ? "训练/样本外均超等权基准；仍不保证未来盈利" : ((d.group === "short_term" || d.group === "short") ? "研究候选 · 高风险 · 仅小仓（约120日样本：7–9月校准段 / 10–12月验证段，非独立长期样本外）；历史统计 ≠ 未来收益，不构成买入推荐" : "截图规则复刻，仅用于比较，不构成推荐")}</div></div>
+          <div><span class="panel-eyebrow">STRATEGY DOSSIER · ${esc(d.group === "improved" ? "POOL-TESTED CANDIDATE" : ((d.group === "short_term" || d.group === "short") ? "SHORT-TERM STRATEGY · HIGH RISK" : (d.flow_required ? "USER EXAMPLE · FLOW DATA LIMITED" : "USER EXAMPLE · REPLICATED")))}</span>
+            <h3>${esc(d.name)}</h3><div class="lab-detail-sub">${esc(d.source || "")} · ${d.group === "improved" ? "训练/样本外均超池内等权基准；基准有幸存者偏差、10万资金口径，不等于全市场alpha，仍不保证未来盈利" : ((d.group === "short_term" || d.group === "short") ? "研究候选 · 高风险 · 仅小仓（约120日样本：7–9月校准段 / 10–12月验证段，非独立长期样本外）；历史统计 ≠ 未来收益，不构成买入推荐" : "截图规则复刻，仅用于比较，不构成推荐")}</div></div>
           <div class="lab-detail-actions"><button type="button" class="btn btn-outline" data-lab-copy="ths">复制同花顺策略口令</button><button type="button" class="btn btn-quiet" data-lab-copy="definition">复制量化定义</button></div>
         </div>
         ${(d.group === "short_term" || d.group === "short") ? `<div class="lab-warn-line"><strong>研究候选 · 高风险 · 仅小仓：</strong>${esc(d.window_note || "仅约120日样本；无独立长期训练期；不保证未来收益。")}${d.flow_required ? " 资金流历史短、部分个股缺失。" : ""} 校准段/验证段不是独立长期样本外，阈值也在全样本上参考过。</div>` : (d.flow_required ? `<div class="lab-warn-line"><strong>数据限制：</strong>该策略依赖新浪四档资金流历史；当前仅约最近120个交易日、部分股票有数据。训练期(2025)无资金流记录、交易数为0；全期/样本外数字只反映近端区间，不能与完整2年策略直接比较，不能称为“已验证有效”。</div>` : "")}
@@ -5117,12 +5510,18 @@
       const changed = Boolean(hm.fetched_at && hm.fetched_at !== S.data.meta.fetched_at);
       const stateChanged = Boolean(head.market_status && S.data.market_status && (head.market_status.state !== S.data.market_status.state || head.market_status.label !== S.data.market_status.label));
       if (changed || stateChanged) {
-        const fresh = await api("/api/market");
+        const fresh = await api("/api/market?lite=1");
+        const previousUniverse = S.data.universe || [];
         const previousAi = S.data.ai;
         S.data = fresh;
+        if (previousUniverse.length) {
+          S.data.universe = previousUniverse;
+          S.data.meta = { ...(S.data.meta || {}), universe_omitted: false };
+        }
         if (previousAi && fresh.ai && previousAi.id === fresh.ai.id) S.data.ai = fresh.ai;
         cacheMarketLite();
         if (!document.querySelector("dialog[open]")) renderAll();
+        if (universeNeededNow() && S.universeFetchedAt !== (S.data.meta?.fetched_at || "")) loadUniverse();
         if (isAdmin() && isPaperView() && !$("autoForm").contains(document.activeElement)) await loadAccounts(S.selectedAccountId);
         if (changed) toast("实时行情已更新。", "info", 1800);
       }
@@ -5130,20 +5529,9 @@
     finally { S.polling = false; }
   }
   async function loadFullMarket(initialFetchedAt) {
-    // V3.9: first paint uses /api/market?lite=1 (no 5MB universe); this background request fills the
-    // full universe/screener data and re-renders without blocking the initial loading overlay.
-    try {
-      const full = await api("/api/market");
-      if (!full || !S.data) return;
-      if ((full.meta?.fetched_at || "") < (S.data.meta?.fetched_at || "")) return; // a newer snapshot already arrived
-      const previousAi = S.data.ai;
-      const wasOmitted = Boolean(S.data.meta?.universe_omitted);
-      S.data = full;
-      if (previousAi && full.ai && previousAi.id === full.ai.id) S.data.ai = full.ai;
-      cacheMarketLite();
-      if (!document.querySelector("dialog[open]")) renderAll();
-      if (wasOmitted && initialFetchedAt && full.meta?.fetched_at === initialFetchedAt) { /* silent */ }
-    } catch (_) { /* keep lite snapshot; the next poll / manual refresh retries */ }
+    // V3.9.6: kept as a tiny compatibility wrapper; boot now fetches the compact universe
+    // separately via /api/market/universe (about 1.6MB JSON instead of a 6.5MB full payload).
+    return loadUniverse();
   }
 
   function bindEvents() {
@@ -5200,6 +5588,13 @@
         switchView(targetView);
         return;
       }
+      if (event.target.closest("#signalReviewToggleBtn")) {
+        S.signalReviewExpanded = !S.signalReviewExpanded;
+        renderSignalReview();
+        return;
+      }
+      if (event.target.closest("#signalReviewRefreshBtn")) { refreshSignalReview(); return; }
+      if (event.target.closest("[data-signal-review-retry]")) { loadSignalReview(true); return; }
       // ---- V3.8: module sub-tabs, short-term panel, rule-trade workbench, plans ----
       const selectTabBtn = event.target.closest("[data-select-tab]");
       if (selectTabBtn) { setSelectTab(selectTabBtn.dataset.selectTab); return; }
@@ -5266,7 +5661,7 @@
       if (row) { openDetail(row.dataset.symbol); return; }
       if (event.target.closest("[data-close-drawer]") || event.target === $("drawerBackdrop")) { closeDrawer(); return; }
       const tab = event.target.closest("#screenerTabs button[data-tab]");
-      if (tab) { S.screenerTab = tab.dataset.tab; S.screenerLimit = SCREENER_DEFAULT_LIMIT; S.screenerPage = 1; renderScreener(); return; }
+      if (tab) { S.screenerTab = tab.dataset.tab; S.screenerLimit = SCREENER_DEFAULT_LIMIT; S.screenerPage = 1; if (["universe", "flow", "gainers"].includes(S.screenerTab)) loadUniverse(); renderScreener(); return; }
       const assetTab = event.target.closest("#marketAssetTabs button[data-market-asset]");
       if (assetTab) {
         const wantFund = assetTab.dataset.marketAsset === "fund";
@@ -6324,6 +6719,10 @@
     if (cachedOk) {
       // Instant paint from last session (light payload only; stripped of AI/universe data).
       S.data = cached.data;
+      try {
+        const cu = await universeCacheGet();
+        if (cu?.payload?.rows?.length && (Date.now() - Number(cu.ts || 0)) < 3 * 86400 * 1000) applyUniversePayload(cu.payload);
+      } catch (_) { /* best effort */ }
       S.accounts = []; S.brokers = []; S.qmtRuntime = null; S.dbMeta = null; S.auditChain = null; S.auditLogs = [];
       S.selectedAccountId = null; S.execMode = "conditional";
       renderAll(); hideLoading(); APP_DATA_READY = true;
@@ -6346,26 +6745,44 @@
       S.accounts = []; S.brokers = []; S.qmtRuntime = null; S.dbMeta = null; S.auditChain = null; S.auditLogs = [];
       S.selectedAccountId = null; S.execMode = "conditional";
     }
+    const previousUniverse = S.data?.universe || [];
     S.data = market;
+    if (previousUniverse.length) {
+      S.data.universe = previousUniverse;
+      S.data.meta = { ...(S.data.meta || {}), universe_omitted: false, universe_as_of: S.universeFetchedAt || "" };
+    }
     marketCachePut(cacheKey, market);
-    await loadConversations();
-    // loadConversation() with no id opens the latest conversation; skip it when there are none so a
-    // brand-new member does not get an auto-created blank conversation just by logging in.
-    if (S.conversations.length) await loadConversation();
+    // V3.9.6: first paint no longer waits for AI history. /api/ai/conversations and
+    // /api/ai/conversation are loaded lazily when the AI view is opened (see switchView).
     renderAll();
     renderExecMode();
     hideLoading();
     APP_DATA_READY = true;
     AUTH_BOOTING = false;
-    // V3.9: fill the full universe in the background (fast first paint) and poll the freshness probe
-    // soon after boot so an auto/opened refresh is shown within seconds rather than after a manual reload.
-    loadFullMarket(market.meta?.fetched_at);
+    // V3.9.6: first paint uses the lite snapshot; the compact universe (≈1.6MB JSON) is fetched
+    // separately in the background, so select/screener no longer wait for a 6.5MB full payload.
+    loadUniverse();
     window.setTimeout(pollMarket, 2500);
+    // V3.9.6: load the honest forward check after first paint so it never delays the market view.
+    window.setTimeout(() => { if (!S.signalReviewLoaded && !S.signalReviewBusy) loadSignalReview(); }, 1100);
+    window.setTimeout(scheduleSelectPrewarm, 1600);
     if (admin) {
-      await loadAudit();
+      // Audit/conditional data are not needed for first paint or for the startup view switch.
+      loadAudit().catch(() => {});
       if (S.execMode === "conditional") loadConditional().catch(() => {});
     }
-    if (!isNativeShell() && "serviceWorker" in navigator) { try { navigator.serviceWorker.register("/assets/sw.js").catch(() => {}); } catch (_) { /* PWA optional */ } }
+    if (!isNativeShell() && "serviceWorker" in navigator) {
+      try {
+        // V3.9.6: root-scoped SW (was /assets/sw.js with scope /assets/ so navigations were
+        // never controlled). Remove the legacy scope first to avoid stale /assets caches.
+        navigator.serviceWorker.getRegistrations().then((regs) => {
+          for (const reg of regs || []) {
+            try { if (reg.scope && new URL(reg.scope).pathname === "/assets/") reg.unregister(); } catch (_) { /* ignore */ }
+          }
+        }).catch(() => {});
+        navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+      } catch (_) { /* PWA optional */ }
+    }
   }
   async function bootApp() {
     applyRoleUi();

@@ -969,54 +969,132 @@ class QuantService:
                     "ai": self.get_ai_latest_for_user(user_id) if user_id is not None else self.get_ai_latest(),
                 }
             )
-            if include_universe:
-                try:
-                    self._maybe_persist_research(result)
-                except Exception as exc:  # noqa: BLE001
-                    LOG.warning("factor history persistence skipped: %s", exc)
+            # Persist research history for both lite and full payloads: the frontend now
+            # uses lite + compact-universe, and forward records must not depend on a 6MB
+            # full-universe request. The writer is idempotent and throttled for snapshots.
+            try:
+                self._maybe_persist_research(result, user_id=user_id, settings=settings)
+            except Exception as exc:  # noqa: BLE001
+                LOG.warning("factor history persistence skipped: %s", exc)
             return result
 
-    def _maybe_persist_research(self, payload: dict[str, Any]) -> None:
-        """Persist compact factor history/signals to SQLite, throttled to once per 5 minutes per snapshot."""
+    def build_universe_payload(self) -> dict[str, Any]:
+        """Compact array-encoded universe for the select/screener pages.
+
+        Object rows with repeated keys (raw/factors/reasons) were ~5.3MB JSON. This
+        flat schema is ~1.6MB JSON / ~0.3MB gzip and normalizes back to the same row
+        shape in the browser, so the select page no longer waits for a 6.5MB payload.
+        """
+
+        fields = [
+            "symbol", "code", "name", "board", "asset_class", "price", "change_pct",
+            "quant_score", "final_score", "technical_score", "order_flow_score", "chip_score",
+            "eligible", "reason", "execution_ok", "fund_type", "is_t0_possible",
+            "main_net_wan", "main_net_rate_pct", "turnover_yi", "turnover_rate", "volume_ratio",
+            "pe_ttm", "active_buy_ratio", "queue_imbalance", "size_yi",
+        ]
+        factor_fields = ["momentum", "trend", "volume", "flow", "volatility", "valuation"]
+        with self.lock:
+            cache = self.ensure_cache()
+            out: list[list[Any]] = []
+            for item in cache.get("universe", []):
+                raw = item.get("raw") or {}
+                factors = item.get("factors") or {}
+                row: list[Any] = []
+                for key in fields:
+                    value = item.get(key)
+                    if value is None and key in {"main_net_rate_pct", "active_buy_ratio", "queue_imbalance", "size_yi"}:
+                        value = raw.get(key)
+                    row.append(value)
+                row.append([factors.get(k) for k in factor_fields])
+                out.append(row)
+            meta = cache.get("meta") or {}
+            return _json_safe({
+                "available": True,
+                "as_of": meta.get("fetched_at"),
+                "count": len(out),
+                "schema": "v396-universe-array",
+                "fields": fields,
+                "factor_fields": factor_fields,
+                "rows": out,
+            })
+
+    def _maybe_persist_research(self, payload: dict[str, Any], *, user_id: str | None = None, settings: dict[str, Any] | None = None) -> None:
+        """Persist settings-independent snapshots and per-user trial signals.
+
+        V3.9.6 fixes a multi-user data-integrity bug: previously the global
+        ``signals``/``factor_snapshots`` rows stored whatever user's request happened
+        to arrive first, mixing 10k and 100k accounts' ``selected`` lists. Now:
+
+        * factor snapshots contain only settings-independent scores/ranks and
+          ``selected`` is written as 0 (never claim a user's selection as global);
+        * each user's action-plan signals are stored with a deterministic id plus
+          ``_meta`` (user_id, settings, settings_hash) embedded in ``plan_json``;
+          repeated page loads are idempotent and different accounts cannot overwrite
+          each other.
+
+        The old rows written without ``_meta`` are treated as legacy mixed records by
+        ``signal_review`` and are not counted in a user's own forward record.
+        """
 
         snapshot_at = payload["meta"]["fetched_at"]
         with db_module.read_conn() as conn:
             last = conn.execute("SELECT MAX(snapshot_at) AS t FROM factor_snapshots").fetchone()["t"]
-        if last == snapshot_at:
-            return
-        try:
-            age = abs((now_cn() - datetime.fromisoformat(last)).total_seconds()) if last else 1e9
-        except ValueError:
-            age = 1e9
-        if age < 300 and last is not None:
-            return
-        rows = []
-        for item in payload.get("advanced", []):
-            deep = item.get("deep") or {}
-            flow = deep.get("order_flow") or {}
-            chip = deep.get("chip") or {}
-            news = deep.get("news") or {}
-            compact_deep = {
-                "order_flow": {k: flow.get(k) for k in ["score", "bias", "components", "active_buy_ratio", "queue_imbalance", "multi_tier_available", "main_inflow_streak", "flow_divergence", "window5", "latest"]},
-                "chip": {k: chip.get(k) for k in ["chip_score", "smart_money_score", "smart_money_components", "components", "main_cost_estimate", "main_cost_premium_pct", "main_cost_method", "super_avg_cost", "super_avg_profit_pct", "super_avg_pnl_per_share", "super_float_pnl_wan", "large_avg_cost", "large_avg_profit_pct", "large_avg_pnl_per_share", "large_float_pnl_wan", "main_avg_inflow_wan", "main_avg_outflow_wan", "main_inflow_outflow_ratio", "chip_avg_cost", "profit_ratio_pct", "concentration90_width_pct", "chip_poc_price"]},
-                "news": {k: news.get(k) for k in ["score", "bias", "risk_level", "positive_count", "negative_count", "risk_count", "analyst_rating", "analyst_institution", "analyst_bias", "severe_recent_count"]},
-            }
-            rows.append(
-                (
-                    snapshot_at, item["symbol"], item.get("final_rank"), item["name"], item.get("quant_score"), item.get("technical_score"), item.get("order_flow_score"), item.get("chip_score"), item.get("news_score"), item.get("final_score"),
-                    int(bool(item.get("execution_ok"))), int(bool(item.get("selected_for_action"))),
-                    json.dumps(item.get("factors") or {}, ensure_ascii=False), json.dumps(compact_deep, ensure_ascii=False, default=str), json.dumps(item.get("block_reasons") or [], ensure_ascii=False),
-                )
-            )
+        write_factors = last != snapshot_at
+        if write_factors and last is not None:
+            try:
+                age = abs((now_cn() - datetime.fromisoformat(last)).total_seconds())
+            except (ValueError, TypeError):
+                age = 1e9
+            if age < 300:
+                write_factors = False
         now = iso_now()
+        rows = []
+        if write_factors:
+            for item in payload.get("advanced", []):
+                deep = item.get("deep") or {}
+                flow = deep.get("order_flow") or {}
+                chip = deep.get("chip") or {}
+                news = deep.get("news") or {}
+                compact_deep = {
+                    "order_flow": {k: flow.get(k) for k in ["score", "bias", "components", "active_buy_ratio", "queue_imbalance", "multi_tier_available", "main_inflow_streak", "flow_divergence", "window5", "latest"]},
+                    "chip": {k: chip.get(k) for k in ["chip_score", "smart_money_score", "smart_money_components", "components", "main_cost_estimate", "main_cost_premium_pct", "main_cost_method", "super_avg_cost", "super_avg_profit_pct", "super_avg_pnl_per_share", "super_float_pnl_wan", "large_avg_cost", "large_avg_profit_pct", "large_avg_pnl_per_share", "large_float_pnl_wan", "main_avg_inflow_wan", "main_avg_outflow_wan", "main_inflow_outflow_ratio", "chip_avg_cost", "profit_ratio_pct", "concentration90_width_pct", "chip_poc_price"]},
+                    "news": {k: news.get(k) for k in ["score", "bias", "risk_level", "positive_count", "negative_count", "risk_count", "analyst_rating", "analyst_institution", "analyst_bias", "severe_recent_count"]},
+                }
+                rows.append(
+                    (
+                        snapshot_at, item["symbol"], item.get("final_rank"), item["name"], item.get("quant_score"), item.get("technical_score"), item.get("order_flow_score"), item.get("chip_score"), item.get("news_score"), item.get("final_score"),
+                        int(bool(item.get("execution_ok"))), 0,
+                        json.dumps(item.get("factors") or {}, ensure_ascii=False), json.dumps(compact_deep, ensure_ascii=False, default=str), json.dumps(item.get("block_reasons") or [], ensure_ascii=False),
+                    )
+                )
+        user_key = str(user_id or "anonymous")
+        settings_clean = settings or {}
+        try:
+            settings_hash = hashlib.sha1(json.dumps(settings_clean, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
+        except (TypeError, ValueError):
+            settings_hash = "invalid"
         with db_module.write_conn() as conn:
-            conn.executemany(
-                "INSERT OR REPLACE INTO factor_snapshots(snapshot_at,symbol,final_rank,name,quant_score,technical_score,order_flow_score,chip_score,news_score,final_score,execution_ok,selected,factors_json,deep_json,block_reasons_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                rows,
-            )
+            if rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO factor_snapshots(snapshot_at,symbol,final_rank,name,quant_score,technical_score,order_flow_score,chip_score,news_score,final_score,execution_ok,selected,factors_json,deep_json,block_reasons_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    rows,
+                )
             for item in payload.get("action_plan", []):
-                sig_id = hashlib.sha1(f"{snapshot_at}|{item['symbol']}|{item.get('final_score')}".encode()).hexdigest()[:16]
-                conn.execute("INSERT OR REPLACE INTO signals(id,created_at,market_fetched_at,symbol,name,action,final_score,plan_json,status) VALUES (?,?,?,?,?,?,?,?,?)", ("sig_" + sig_id, now, snapshot_at, item["symbol"], item["name"], "trial_candidate", item.get("final_score"), json.dumps(item.get("plan") or {}, ensure_ascii=False), "active"))
+                plan = dict(item.get("plan") or {})
+                plan["_meta"] = {
+                    "schema": "v396",
+                    "user_id": str(user_id or ""),
+                    "user_key": user_key,
+                    "settings": settings_clean,
+                    "settings_hash": settings_hash,
+                    "persisted_at": now,
+                }
+                sig_id = "sig_" + hashlib.sha1(f"{snapshot_at}|{user_key}|{settings_hash}|{item['symbol']}|{item.get('final_score')}".encode()).hexdigest()[:20]
+                conn.execute(
+                    "INSERT OR IGNORE INTO signals(id,created_at,market_fetched_at,symbol,name,action,final_score,plan_json,status) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (sig_id, now, snapshot_at, item["symbol"], item["name"], "trial_candidate", item.get("final_score"), json.dumps(plan, ensure_ascii=False), "active"),
+                )
 
     # ---------------- Stock detail / history ----------------
     def get_stock_detail(self, symbol: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
