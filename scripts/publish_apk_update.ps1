@@ -51,5 +51,11 @@ Write-Host "[OK] APK 已发布到：$dest"
 Write-Host "[OK] 更新清单：$manifestPath"
 Write-Host ("     版本 {0} (versionCode {1}) · {2:N2} MB · SHA-256 {3}" -f $Version, $VersionCode, ($apk.Length / 1MB), $sha256)
 Write-Host "[NEXT] 用脚本/文档里的 update_backend.ps1 -NoToken 部署新后端（若尚未部署），随后检查："
-Write-Host "       GET https://<固定域名>/api/app/update?version_code=$($VersionCode - 1) 应返回 update_available=true"
-Write-Host "       3.9.2+ 旧客户端下次打开或在“我的→应用更新”中检查时会自动下载并提示安装。"
+if ($VersionCode -ge 45) {
+  Write-Host "       GET https://<固定域名>/api/app/update?version_code=44 应返回 migration_required=true / update_available=false（debug 签名旧版无法覆盖安装）"
+  Write-Host "       GET https://<固定域名>/api/app/update?version_code=$VersionCode 应返回 update_available=false；后续 release 签名版本可正常应用内更新。"
+  Write-Host "       旧 debug 客户端需卸载旧 APK 后手动安装本版；服务端账号/数据不受影响，本地偏好与登录需重建。"
+} else {
+  Write-Host "       GET https://<固定域名>/api/app/update?version_code=$($VersionCode - 1) 应返回 update_available=true"
+  Write-Host "       3.9.2+ 旧客户端下次打开或在“我的→应用更新”中检查时会自动下载并提示安装。"
+}

@@ -646,6 +646,10 @@ def _auth_http(exc: auth.AuthError) -> HTTPException:
 # V3.9.2 Android in-app update manifest / APK download
 # ---------------------------------------------------------------------------
 _UPDATE_FILE_RE = re.compile(r"^[A-Za-z0-9._-]+\.apk$")
+# V3.9.5 is the first release-signed Android build. Debug-signed clients (versionCode <= 44)
+# cannot install it over the top (Android enforces the signing certificate), so /api/app/update
+# must not advertise an auto-update they can never install; they get an explicit migration hint.
+ANDROID_RELEASE_SIGNING_MIN_CODE = 45
 
 
 def _app_update_dir() -> Path:
@@ -711,7 +715,21 @@ def app_update(platform: str = "android", version_code: int = 0) -> JSONResponse
             {"ok": True, "platform": platform or "android", "update_available": False, "latest": latest, "reason": "no_update_published" if latest is None else "unsupported_platform"},
             headers={"Cache-Control": "no-store"},
         )
-    available = latest["versionCode"] > max(0, int(version_code or 0))
+    requested = max(0, int(version_code or 0))
+    if latest["versionCode"] >= ANDROID_RELEASE_SIGNING_MIN_CODE and requested < ANDROID_RELEASE_SIGNING_MIN_CODE:
+        return JSONResponse(
+            {
+                "ok": True,
+                "platform": "android",
+                "update_available": False,
+                "latest": latest,
+                "reason": "signature_migration_required",
+                "migration_required": True,
+                "message": "此版本起改用正式 release 签名。请卸载旧版后手动安装新版 APK；服务端账号与数据不受影响，应用内本地偏好和登录状态需重新建立。",
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+    available = latest["versionCode"] > requested
     return JSONResponse(
         {"ok": True, "platform": "android", "update_available": available, "latest": latest},
         headers={"Cache-Control": "no-store"},

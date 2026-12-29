@@ -24,6 +24,8 @@
     screenerSortKey: "default",
     screenerSortDir: "desc",
     marketMode: "all",
+    marketStockMode: "all",
+    marketFundMode: "fund_all",
     marketSort: "score",
     marketQuery: "",
     aiBusy: false,
@@ -122,8 +124,8 @@
   // public HTTPS endpoint and only needs an explicit URL for a private/LAN deployment.
   const DEFAULT_REMOTE_BASE = "https://quantai.dpdns.org";
   const LEGACY_QUICK_TUNNEL_RE = /\.trycloudflare\.com$/i;
-  const APP_VERSION = "3.9.4";
-  const APP_VERSION_CODE = 44;
+  const APP_VERSION = "3.9.5";
+  const APP_VERSION_CODE = 45;
   // ---------------- V3.9.4 device UI preferences (local to this browser / APK install) ----------------
   const UI_PREFS_KEY = "quantdesk_ui_prefs_v1";
   const UI_MOTION_VALUES = ["soft", "lite", "off"];
@@ -184,6 +186,7 @@
     supported: false, info: null, latest: null, available: false, downloading: false,
     downloaded: null, progress: 0, error: "", checking: false, dismissedCode: 0,
     lastCheckedAt: 0, listenerAttached: false, promptPermission: false,
+    migrationRequired: false, migrationMessage: "",
   };
   const isAdmin = () => CURRENT_USER?.role === "admin";
   const isSuper = () => CURRENT_USER?.role === "admin" && Boolean(CURRENT_USER?.is_super);
@@ -589,28 +592,35 @@
     const fund = item.asset_class === "fund";
     const raw = (adv || fund) ? (item.raw || {}) : (item.raw && Object.keys(item.raw).length ? item.raw : item);
     const factors = item.factors || {};
-    const score = (adv || fund) ? num(item.final_score) : num(item.quant_score);
+    const score = fund ? num(item.final_score ?? item.quant_score) : (adv ? num(item.final_score) : num(item.quant_score));
     const cls = pctClass(item.change_pct);
     const flow = num(raw.main_net_wan ?? item.main_net_wan);
     const flowCls = pctClass(flow);
-    const total = fund ? `<span class="score-main"><strong>${score === null ? "—" : score.toFixed(1)}</strong>${item.signal_grade ? `<span class="mini-grade g-${esc(item.signal_grade)}">${esc(item.signal_grade)}</span>` : ""}</span><span class="score-sub" title="基金五因子 ${fmtNum(item.quant_score, 1)} · 技术 ${fmtNum(item.technical_score, 1)} · 盘口主动买卖 ${fmtNum(item.order_flow_score, 1)} · 成本热力 ${fmtNum(item.chip_score, 1)}；不含PE/PB、个股主力四档与新闻">基${fmtNum(item.quant_score, 1)} 技${fmtNum(item.technical_score, 1)} 盘${fmtNum(item.order_flow_score, 1)} 本${fmtNum(item.chip_score, 1)}</span>` :
-      adv ? `<span class="score-main"><strong>${score === null ? "—" : score.toFixed(1)}</strong>${item.signal_grade ? `<span class="mini-grade g-${esc(item.signal_grade)}">${esc(item.signal_grade)}</span>` : ""}</span>${advScoreExecHtml(item)}<span class="score-sub" title="基础六因子 ${fmtNum(item.quant_score, 1)} · 技术/价格行为 ${fmtNum(item.technical_score, 1)} · 订单流 ${fmtNum(item.order_flow_score, 1)} · 大单平均成本/获利 ${fmtNum(item.smart_money_score, 1)} · 筹码成本 ${fmtNum(item.chip_score, 1)} · 公告情绪 ${fmtNum(item.news_score, 1)}">技${fmtNum(item.technical_score, 1)} 流${fmtNum(item.order_flow_score, 1)} 盈${fmtNum(item.smart_money_score, 1)} 情${fmtNum(item.news_score, 1)}</span>` :
-      `<span class="score-main"><strong style="color:${item.eligible ? "#d8b16e" : "#697b91"}">${score === null ? "—" : score.toFixed(1)}</strong></span><span class="score-sub">${item.eligible ? "六因子量化分" : "基础过滤未入池"}</span>`;
+    let total;
+    if (fund) {
+      const fundModel = num(item.final_score) !== null;
+      total = `<span class="score-main"><strong>${score === null ? "—" : score.toFixed(1)}</strong>${item.signal_grade ? `<span class="mini-grade g-${esc(item.signal_grade)}">${esc(item.signal_grade)}</span>` : ""}</span><span class="score-sub" title="${fundModel ? `基金五因子 ${fmtNum(item.quant_score, 1)} · 技术 ${fmtNum(item.technical_score, 1)} · 盘口主动买卖 ${fmtNum(item.order_flow_score, 1)} · 成本热力 ${fmtNum(item.chip_score, 1)}；不含PE/PB、个股主力四档与新闻` : "基金量化分；尚未进入模型精选20"}">${fundModel ? `基${fmtNum(item.quant_score, 1)} 技${fmtNum(item.technical_score, 1)} 盘${fmtNum(item.order_flow_score, 1)} 本${fmtNum(item.chip_score, 1)}` : `量化分 ${fmtNum(item.quant_score, 1)} · 基金因子`}</span>`;
+    } else if (adv) {
+      total = `<span class="score-main"><strong>${score === null ? "—" : score.toFixed(1)}</strong>${item.signal_grade ? `<span class="mini-grade g-${esc(item.signal_grade)}">${esc(item.signal_grade)}</span>` : ""}</span>${advScoreExecHtml(item)}<span class="score-sub" title="基础六因子 ${fmtNum(item.quant_score, 1)} · 技术/价格行为 ${fmtNum(item.technical_score, 1)} · 订单流 ${fmtNum(item.order_flow_score, 1)} · 大单平均成本/获利 ${fmtNum(item.smart_money_score, 1)} · 筹码成本 ${fmtNum(item.chip_score, 1)} · 公告情绪 ${fmtNum(item.news_score, 1)}">技${fmtNum(item.technical_score, 1)} 流${fmtNum(item.order_flow_score, 1)} 盈${fmtNum(item.smart_money_score, 1)} 情${fmtNum(item.news_score, 1)}</span>`;
+    } else {
+      total = `<span class="score-main"><strong style="color:${item.eligible ? "#d8b16e" : "#697b91"}">${score === null ? "—" : score.toFixed(1)}</strong></span><span class="score-sub">${item.eligible ? "六因子量化分" : "基础过滤未入池"}</span>`;
+    }
     const chip = adv ? statusChipForAdv(item) : statusChipForUniverse(item);
     const rowCls = adv && item.strategy_status === "selected" ? "row-selected" : (adv && !item.execution_ok ? "row-watch" : "");
     const flowCell = fund ? `<div class="flow-cell"><strong class="${(raw.active_buy_ratio ?? 0.5) >= 0.5 ? "up-text" : "down-text"}">${fmtNum((raw.active_buy_ratio ?? 0) * 100, 1)}%</strong><small>主动买盘 · 委比 ${fmtSignedPct((raw.queue_imbalance ?? 0) * 100, 1)}</small></div>` : `<div class="flow-cell"><strong class="${flowCls}">${fmtFlow(flow)}</strong><small>${num(raw.main_net_rate_pct) !== null ? fmtSignedPct(raw.main_net_rate_pct, 2) + " / 额" : "—"}</small></div>`;
+    const peCell = fund ? `<span class="num-muted">${fmtNum(raw.size_yi ?? item.size_yi, 1)}</span>` : `<span class="num-muted ${(num(raw.pe_ttm) ?? 0) <= 0 ? "down-text" : ""}">${fmtNum(raw.pe_ttm ?? item.pe_ttm, 1)}</span>`;
     return `<tr class="${rowCls}" data-symbol="${esc(item.symbol)}" tabindex="0" aria-label="打开 ${esc(item.name)} 详情">
       <td><span class="rank-num ${rank <= 3 ? "rank-top" : ""}">${String(rank).padStart(2, "0")}</span></td>
       <td>${baseNameHtml(item)}</td>
       <td class="align-r"><span class="price-main">${fmtNum(item.price, 2)}</span></td>
       <td class="align-r"><span class="chg-pct ${cls}">${fmtSignedPct(item.change_pct, 2)}</span></td>
       <td class="align-r">${total}</td>
-      <td>${factorStack(item.eligible || adv ? factors : null)}</td>
+      <td>${factorStack(item.eligible || adv || fund ? factors : null)}</td>
       <td class="align-r">${flowCell}</td>
       <td class="align-r"><span class="num-muted">${fmtAmount(raw.turnover_yi ?? item.turnover_yi)}</span></td>
       <td class="align-r"><span class="num-muted">${fmtNum(raw.turnover_rate ?? item.turnover_rate, 2)}%</span></td>
       <td class="align-r"><span class="num-muted">${fmtNum(raw.volume_ratio ?? item.volume_ratio, 2)}</span></td>
-      <td class="align-r"><span class="num-muted ${(num(raw.pe_ttm) ?? 0) <= 0 ? "down-text" : ""}">${fmtNum(raw.pe_ttm ?? item.pe_ttm, 1)}</span></td>
+      <td class="align-r">${peCell}</td>
       <td>${chip}${adv ? advRiskCellHtml(item, 2) : ""}</td>
     </tr>`;
   }
@@ -1717,8 +1727,62 @@
   // the bottom of the table. The 200-row cap and all data stay unchanged.
   const MARKET_RENDER_MAX = 200;
   const MARKET_BATCH_SIZE = 48;
+  const STOCK_MARKET_MODES = ["all", "eligible", "advanced", "picks"];
+  const FUND_MARKET_MODES = ["fund_all", "funds"];
+  const MARKET_LABELS = {
+    all: "A股 · 全部沪深A股（主板/创业板/科创板）",
+    eligible: "A股 · 通过基础流动性/风控过滤的可交易池",
+    advanced: "A股 · 进入深研的前60（按执行分 final_rank 排序）",
+    picks: "A股 · 系统已选入的试错候选（按执行分 action_score 排序）",
+    fund_all: "场内基金 · 全部 ETF / LOF / REITs / 封闭基金",
+    funds: "场内基金 · 独立模型精选20（ETF/LOF/REITs）",
+  };
   const MARKET_VIEW = { rows: [], origin: "universe", labels: "", shown: 0, mode: "", query: "", sort: "" };
   let MARKET_MORE_RAF = 0;
+  function isFundMarketMode(mode = S.marketMode) {
+    return FUND_MARKET_MODES.includes(mode);
+  }
+  function syncMarketChrome() {
+    const fund = isFundMarketMode();
+    const d = S.data || {};
+    const universe = d.universe || [];
+    const stockN = universe.length ? universe.filter((x) => x.asset_class !== "fund").length : Number(d.meta?.stock_count || 0);
+    const fundN = universe.length ? universe.filter((x) => x.asset_class === "fund").length : Number(d.meta?.fund_count || 0);
+    const countText = (n) => n ? n.toLocaleString() : "—";
+    if ($("marketStockCount")) $("marketStockCount").textContent = countText(stockN);
+    if ($("marketFundCount")) $("marketFundCount").textContent = countText(fundN);
+    $$("#marketAssetTabs button[data-market-asset]").forEach((b) => {
+      const on = (b.dataset.marketAsset === "fund") === fund;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    if ($("marketTabs")) $("marketTabs").hidden = fund;
+    if ($("fundMarketTabs")) $("fundMarketTabs").hidden = !fund;
+    $$("#marketTabs button[data-market-mode], #fundMarketTabs button[data-market-mode]").forEach((b) => {
+      const on = b.dataset.marketMode === S.marketMode;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    if ($("marketTitle")) $("marketTitle").textContent = fund ? "场内基金选基器" : "A股选股器";
+    if ($("marketLiveTag")) $("marketLiveTag").textContent = fund ? "ETF · LOF · REITs" : "A-SHARES";
+    if ($("marketSub")) $("marketSub").textContent = fund
+      ? "场内 ETF / LOF / REITs / 封闭基金 · 展示前 200 条；独立基金模型，不混入 A 股计划；顶部全局搜索直达任意品种"
+      : "沪深 A 股（主板 / 创业板 / 科创板）· 展示前 200 条，顶部全局搜索直达任意品种；股票与场内基金已分开展示";
+    if ($("marketNameHead")) $("marketNameHead").textContent = fund ? "基金" : "股票";
+    if ($("marketScoreHead")) $("marketScoreHead").textContent = fund ? "基金模型分" : "综合/执行分";
+    if ($("marketHeatHead")) $("marketHeatHead").textContent = fund ? "基金因子热力" : "六因子热力";
+    if ($("marketFlowHead")) $("marketFlowHead").textContent = fund ? "主动买盘 / 盘口" : "主力净流入 / 盘口主动";
+    if ($("marketPeHead")) $("marketPeHead").textContent = fund ? "规模(亿)" : "PE(TTM)";
+    if ($("marketFootMuted")) $("marketFootMuted").textContent = fund ? "数据源：腾讯证券 · 场内基金独立模型（不混入A股计划）" : "数据源：腾讯证券 · 全A基础过滤后计算六因子";
+    if ($("marketFilterSearch")) $("marketFilterSearch").placeholder = fund ? "在本结果中筛选基金…" : "在本结果中筛选 A 股…";
+    const sortSel = $("marketSort");
+    if (sortSel) {
+      const flowOpt = sortSel.querySelector('option[value="flow"]');
+      if (flowOpt) { flowOpt.hidden = fund; flowOpt.disabled = fund; }
+      if (fund && S.marketSort === "flow") { S.marketSort = "score"; sortSel.value = "score"; }
+      if (sortSel.options[0]) sortSel.options[0].textContent = fund ? "按基金模型分 / 量化分" : "按执行分（综合−过热）/ 量化分";
+    }
+  }
   function marketInitialRows() {
     return window.matchMedia("(max-width: 800px)").matches ? 18 : 64;
   }
@@ -1756,26 +1820,27 @@
     if (MARKET_VIEW.shown < cap) scheduleMarketMoreCheck();
   }
   function renderMarketView(options = {}) {
-    const d = S.data;
-    if (d?.meta?.universe_omitted && !(d.universe || []).length && ["all", "eligible"].includes(S.marketMode)) {
-      $("marketTableBody").innerHTML = `<tr class="table-empty-row"><td colspan="12">正在后台载入全市场股票池，请稍候…</td></tr>`;
-      $("marketFoot").textContent = "正在后台载入全市场股票池（约5MB，仅首次打开需要）…";
+    const d = S.data || {};
+    syncMarketChrome();
+    const fundView = isFundMarketMode();
+    if (d?.meta?.universe_omitted && !(d.universe || []).length && ["all", "eligible", "fund_all"].includes(S.marketMode)) {
+      $("marketTableBody").innerHTML = `<tr class="table-empty-row"><td colspan="12">正在后台载入${fundView ? "场内基金池" : "全市场A股"}，请稍候…</td></tr>`;
+      $("marketFoot").textContent = `正在后台载入${fundView ? "场内基金池" : "全市场A股股票池"}（约5MB，仅首次打开需要）…`;
       MARKET_VIEW.rows = []; MARKET_VIEW.shown = 0; MARKET_VIEW.labels = "";
       return;
     }
     let rows, origin;
-    if (S.marketMode === "all") { rows = d.universe.slice(); origin = "universe"; }
-    else if (S.marketMode === "eligible") { rows = d.universe.filter((x) => x.eligible); origin = "universe"; }
-    else if (S.marketMode === "advanced") { rows = d.advanced.slice(); origin = "advanced"; }
+    if (S.marketMode === "all") { rows = (d.universe || []).filter((x) => x.asset_class !== "fund"); origin = "universe"; }
+    else if (S.marketMode === "eligible") { rows = (d.universe || []).filter((x) => x.asset_class !== "fund" && x.eligible); origin = "universe"; }
+    else if (S.marketMode === "advanced") { rows = (d.advanced || []).slice(); origin = "advanced"; }
     else if (S.marketMode === "funds") { rows = (d.fund_advanced || []).slice(); origin = "fund"; }
-    else { rows = d.action_plan.slice(); origin = "advanced"; }
+    else if (S.marketMode === "fund_all") { rows = (d.universe || []).filter((x) => x.asset_class === "fund"); origin = "fund"; }
+    else { rows = (d.action_plan || []).slice(); origin = "advanced"; }
     const q = S.marketQuery.trim().toLowerCase();
     if (q) rows = rows.filter((x) => [x.name, x.code, x.symbol, x.board, x.reason].some((v) => String(v || "").toLowerCase().includes(q)));
     const key = S.marketSort;
     // “策略入选”默认保留后端 action_plan 的执行分顺序；其它排序/其它榜单照常排序。
     if (!(S.marketMode === "picks" && key === "score")) rows.sort((a, b) => getUniverseSortValue(b, key) - getUniverseSortValue(a, key) || String(a.code).localeCompare(String(b.code)));
-    $$("#marketTabs button").forEach((b) => b.classList.toggle("active", b.dataset.marketMode === S.marketMode));
-    const labels = { all: "沪深交易所人民币品种（A股 + 场内基金）", eligible: "通过基础流动性/风控过滤的可交易池（含基金池）", advanced: "进入深研的A股前60（按执行分 final_rank 排序）", funds: "场内基金独立模型精选20（ETF/LOF/REITs）", picks: "A股系统已选入的试错候选（按执行分 action_score 排序）" };
     const cap = Math.min(MARKET_RENDER_MAX, rows.length);
     let showCount = Math.min(marketInitialRows(), cap);
     // A background market refresh (renderAll) keeps the rows the user already scrolled through;
@@ -1783,7 +1848,7 @@
     if (options.preserve && MARKET_VIEW.rows.length && MARKET_VIEW.mode === S.marketMode && MARKET_VIEW.query === S.marketQuery && MARKET_VIEW.sort === key) {
       showCount = Math.min(Math.max(showCount, MARKET_VIEW.shown || showCount), cap);
     }
-    MARKET_VIEW.rows = rows; MARKET_VIEW.origin = origin; MARKET_VIEW.labels = labels[S.marketMode] || "";
+    MARKET_VIEW.rows = rows; MARKET_VIEW.origin = origin; MARKET_VIEW.labels = MARKET_LABELS[S.marketMode] || "";
     MARKET_VIEW.mode = S.marketMode; MARKET_VIEW.query = S.marketQuery; MARKET_VIEW.sort = key;
     MARKET_VIEW.shown = showCount;
     const html = marketRowsHtml(rows, 0, showCount, origin);
@@ -2508,6 +2573,133 @@
       if (document.hidden) { cancelSwipeGesture(); hideSwipeGuardHint(true); }
     });
     updateSwipeBoundaryUi();
+  }
+
+  // ======================================================================
+  // V3.9.5 native-feel pull-to-refresh. Pulling down at the very top of a main page syncs the
+  // latest published market snapshot from the server (the backend owns the refresh schedule).
+  // It is independent of the horizontal swipe preference and never triggers on controls or
+  // inside horizontally scrollable boards.
+  // ======================================================================
+  const PULL_THRESHOLD = 64;
+  const PULL_STATE = { active: false, pulling: false, startX: 0, startY: 0, raw: 0, busy: false, hideTimer: 0 };
+  function showPullProgress(raw) {
+    const el = $("pullRefresh"), txt = $("pullRefreshText");
+    if (!el || !txt) return;
+    clearTimeout(PULL_STATE.hideTimer); PULL_STATE.hideTimer = 0;
+    el.hidden = false;
+    el.classList.add("is-visible");
+    el.classList.remove("is-loading", "is-done");
+    el.style.setProperty("--pull-y", `${Math.min(56, Math.max(0, raw * 0.42)).toFixed(1)}px`);
+    el.style.setProperty("--pull-progress", `${Math.min(1, raw / PULL_THRESHOLD).toFixed(3)}`);
+    txt.textContent = raw >= PULL_THRESHOLD ? "松手同步最新行情" : "下拉同步最新行情";
+  }
+  function showPullStatus(text, loading, ok) {
+    const el = $("pullRefresh"), txt = $("pullRefreshText");
+    if (!el || !txt) return;
+    clearTimeout(PULL_STATE.hideTimer); PULL_STATE.hideTimer = 0;
+    el.hidden = false;
+    el.classList.add("is-visible");
+    el.classList.toggle("is-loading", loading);
+    el.classList.toggle("is-done", ok);
+    el.style.setProperty("--pull-y", "56px");
+    el.style.setProperty("--pull-progress", "1");
+    txt.textContent = text;
+  }
+  function hidePullIndicator(delay = 0) {
+    clearTimeout(PULL_STATE.hideTimer); PULL_STATE.hideTimer = 0;
+    const el = $("pullRefresh");
+    const hide = () => {
+      if (el) {
+        el.hidden = true;
+        el.classList.remove("is-visible", "is-loading", "is-done");
+        el.style.removeProperty("--pull-y");
+        el.style.removeProperty("--pull-progress");
+      }
+      PULL_STATE.hideTimer = 0;
+      PULL_STATE.busy = false;
+    };
+    if (delay > 0) PULL_STATE.hideTimer = window.setTimeout(hide, delay);
+    else hide();
+  }
+  async function syncLatestMarketForPull() {
+    const head = await api("/api/market/meta");
+    const hm = head.meta || {};
+    const changed = Boolean(hm.fetched_at && hm.fetched_at !== S.data?.meta?.fetched_at);
+    const stateChanged = Boolean(head.market_status && S.data?.market_status && (head.market_status.state !== S.data.market_status.state || head.market_status.label !== S.data.market_status.label));
+    if (!changed && !stateChanged) return "latest";
+    const fresh = await api("/api/market");
+    const previousAi = S.data?.ai;
+    S.data = fresh;
+    if (previousAi && fresh.ai && previousAi.id === fresh.ai.id) S.data.ai = previousAi;
+    cacheMarketLite();
+    if (!document.querySelector("dialog[open]")) renderAll();
+    return "updated";
+  }
+  async function triggerPullRefresh() {
+    if (PULL_STATE.busy) return;
+    PULL_STATE.busy = true;
+    showPullStatus("正在同步最新行情…", true, false);
+    let text = "行情已是最新", ok = true;
+    try {
+      const result = await syncLatestMarketForPull();
+      text = result === "updated" ? "行情已更新" : "行情已是最新";
+    } catch (_) {
+      ok = false;
+      text = "同步失败，请稍后重试";
+    }
+    showPullStatus(text, false, ok);
+    hidePullIndicator(750);
+  }
+  function resetPullTracking() {
+    PULL_STATE.active = false; PULL_STATE.pulling = false; PULL_STATE.raw = 0;
+  }
+  function onPullTouchStart(event) {
+    if (PULL_STATE.active || PULL_STATE.busy || SWIPE.committing) return;
+    if (window.scrollY > 0 || event.touches?.length !== 1) return;
+    if (!swipeTargetAllowed(event.target)) return;
+    if (nearestHorizontalScroller(event.target)) return;
+    const t = event.touches[0];
+    PULL_STATE.active = true; PULL_STATE.pulling = false; PULL_STATE.startX = t.clientX; PULL_STATE.startY = t.clientY; PULL_STATE.raw = 0;
+  }
+  function onPullTouchMove(event) {
+    if (!PULL_STATE.active) return;
+    if (event.touches?.length !== 1) {
+      if (PULL_STATE.pulling) hidePullIndicator();
+      resetPullTracking();
+      return;
+    }
+    const t = event.touches[0];
+    const dx = t.clientX - PULL_STATE.startX, dy = t.clientY - PULL_STATE.startY;
+    if (!PULL_STATE.pulling) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (window.scrollY > 0 || dy <= 0 || Math.abs(dx) >= Math.abs(dy) * 0.9) { PULL_STATE.active = false; return; }
+      PULL_STATE.pulling = true;
+    }
+    if (event.cancelable) event.preventDefault();
+    PULL_STATE.raw = Math.max(0, dy);
+    showPullProgress(PULL_STATE.raw);
+  }
+  function onPullTouchEnd() {
+    if (!PULL_STATE.active) return;
+    const wasPulling = PULL_STATE.pulling, raw = PULL_STATE.raw;
+    resetPullTracking();
+    if (!wasPulling) return;
+    SWIPE.suppressClickUntil = performance.now() + 300;
+    if (raw >= PULL_THRESHOLD && window.scrollY <= 0) triggerPullRefresh();
+    else hidePullIndicator();
+  }
+  function onPullTouchCancel() {
+    if (!PULL_STATE.active) return;
+    resetPullTracking();
+    hidePullIndicator();
+  }
+  function initPullToRefresh() {
+    if (!(("ontouchstart" in window) || (navigator.maxTouchPoints || 0) > 0)) return;
+    document.addEventListener("touchstart", onPullTouchStart, { passive: true });
+    document.addEventListener("touchmove", onPullTouchMove, { passive: false });
+    document.addEventListener("touchend", onPullTouchEnd, { passive: true });
+    document.addEventListener("touchcancel", onPullTouchCancel, { passive: true });
   }
 
   // ======================================================================
@@ -4995,7 +5187,19 @@
     });
     document.addEventListener("click", async (event) => {
       const nav = event.target.closest("[data-view]");
-      if (nav) { switchView(nav.dataset.view); return; }
+      if (nav) {
+        const targetView = nav.dataset.view;
+        if (targetView === S.view && VIEW_META[targetView]) {
+          // Native-app convention: tapping the already-active tab returns to the top.
+          if (window.scrollY > 0) {
+            const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+            window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+          }
+          return;
+        }
+        switchView(targetView);
+        return;
+      }
       // ---- V3.8: module sub-tabs, short-term panel, rule-trade workbench, plans ----
       const selectTabBtn = event.target.closest("[data-select-tab]");
       if (selectTabBtn) { setSelectTab(selectTabBtn.dataset.selectTab); return; }
@@ -5063,8 +5267,28 @@
       if (event.target.closest("[data-close-drawer]") || event.target === $("drawerBackdrop")) { closeDrawer(); return; }
       const tab = event.target.closest("#screenerTabs button[data-tab]");
       if (tab) { S.screenerTab = tab.dataset.tab; S.screenerLimit = SCREENER_DEFAULT_LIMIT; S.screenerPage = 1; renderScreener(); return; }
-      const mtab = event.target.closest("#marketTabs button[data-market-mode]");
-      if (mtab) { S.marketMode = mtab.dataset.marketMode; renderMarketView(); return; }
+      const assetTab = event.target.closest("#marketAssetTabs button[data-market-asset]");
+      if (assetTab) {
+        const wantFund = assetTab.dataset.marketAsset === "fund";
+        if (wantFund !== isFundMarketMode()) {
+          S.marketMode = wantFund ? S.marketFundMode : S.marketStockMode;
+          if (!FUND_MARKET_MODES.includes(S.marketMode) && !STOCK_MARKET_MODES.includes(S.marketMode)) S.marketMode = wantFund ? "fund_all" : "all";
+          S.marketQuery = "";
+          if ($("marketFilterSearch")) $("marketFilterSearch").value = "";
+          renderMarketView();
+        }
+        return;
+      }
+      const mtab = event.target.closest("#marketTabs button[data-market-mode], #fundMarketTabs button[data-market-mode]");
+      if (mtab) {
+        const mode = mtab.dataset.marketMode;
+        if (!FUND_MARKET_MODES.includes(mode) && !STOCK_MARKET_MODES.includes(mode)) return;
+        S.marketMode = mode;
+        if (FUND_MARKET_MODES.includes(mode)) { S.marketFundMode = mode; if (S.marketSort === "flow") S.marketSort = "score"; }
+        else S.marketStockMode = mode;
+        renderMarketView();
+        return;
+      }
       const ftab = event.target.closest("#factorTabs button[data-factor-tab]");
       if (ftab) { S.factorTab = ftab.dataset.factorTab; renderFactorView(); return; }
       const execTab = event.target.closest("#execModeTabs button[data-exec-mode]");
@@ -5294,7 +5518,11 @@
       if (!acc) return;
       f.elements.effectivePreview.value = autoPreviewText(acc, Number(f.elements.max_new_positions.value));
     });
-    $("marketSort").addEventListener("change", (event) => { S.marketSort = event.target.value; renderMarketView(); });
+    $("marketSort").addEventListener("change", (event) => {
+      S.marketSort = (isFundMarketMode() && event.target.value === "flow") ? "score" : event.target.value;
+      event.target.value = S.marketSort;
+      renderMarketView();
+    });
     $("marketFilterSearch").addEventListener("input", (event) => { S.marketQuery = event.target.value; renderMarketView(); });
     document.addEventListener("submit", async (event) => {
       const form = event.target.closest?.("[data-sim-form]");
@@ -6206,6 +6434,7 @@
     }
     if (installBtn) installBtn.hidden = !(supported && downloaded && !UPDATE_STATE.downloading);
     let badgeText = "等待检查", badgeCls = "", text = "启动时自动检查；发现新版本后自动后台下载并校验，完成后提示一次系统安装。";
+    const migration = Boolean(UPDATE_STATE.migrationRequired && latest && Number(latest.versionCode) > Number(info.versionCode));
     if (!supported) {
       badgeText = "仅 App 可用"; badgeCls = "";
       text = "应用内自动更新仅在 Android App 中可用；浏览器端会自动使用服务器最新前端。";
@@ -6224,6 +6453,9 @@
     } else if (UPDATE_STATE.available && latest) {
       badgeText = "发现新版本"; badgeCls = " is-new";
       text = `发现 v${latest.version}，准备在后台下载…`;
+    } else if (migration && latest) {
+      badgeText = "需手动安装"; badgeCls = " is-warn";
+      text = UPDATE_STATE.migrationMessage || `v${latest.version} 起改用正式 release 签名，旧版无法覆盖安装。请卸载旧版后安装新版 APK；服务端账号与数据不受影响，登录一次即可继续使用。`;
     } else if (latest) {
       badgeText = "已是最新"; badgeCls = " is-ok";
       text = `当前已是最新版本（v${latest.version}）。`;
@@ -6288,13 +6520,18 @@
       if (!res.ok) throw new Error(safeApiMessage(body, res.status));
       const latest = body?.latest && Number(body.latest.versionCode) > 0 ? body.latest : null;
       UPDATE_STATE.latest = latest;
-      UPDATE_STATE.available = Boolean(body?.update_available && latest && Number(latest.versionCode) > Number(info.versionCode));
+      UPDATE_STATE.migrationRequired = Boolean(body?.migration_required && latest && Number(latest.versionCode) > Number(info.versionCode));
+      UPDATE_STATE.migrationMessage = String(body?.message || "");
+      UPDATE_STATE.available = Boolean(!UPDATE_STATE.migrationRequired && body?.update_available && latest && Number(latest.versionCode) > Number(info.versionCode));
       UPDATE_STATE.error = "";
       if (UPDATE_STATE.available && latest) {
         startUpdateDownload().catch(() => {});
       } else {
         UPDATE_STATE.available = false;
-        if (!auto) toast(latest ? "当前已是最新版本。" : "服务器尚未发布新的客户端更新。", "success", 3200);
+        if (!auto) {
+          if (UPDATE_STATE.migrationRequired) toast(UPDATE_STATE.migrationMessage || "此版本需要卸载旧版后手动安装正式签名版。", "info", 5600);
+          else toast(latest ? "当前已是最新版本。" : "服务器尚未发布新的客户端更新。", "success", 3200);
+        }
       }
     } catch (error) {
       UPDATE_STATE.error = String(error?.message || error || "检查更新失败");
@@ -6898,7 +7135,7 @@
   window.__handleAndroidBack = handleAndroidBack;
 
   async function init() {
-    bindEvents(); updateClock(); initNavGlider(); initSwipeGestures(); renderUiPrefsUi();
+    bindEvents(); updateClock(); initNavGlider(); initSwipeGestures(); initPullToRefresh(); renderUiPrefsUi();
     window.addEventListener("resize", () => {
       if (S.view !== "trade") return;
       if (S.tradeTab === "strategies" && S.labDetail?.id === S.labSelectedId) drawLabEquityChart("labEquityCanvas", S.labDetail.full?.equity || []);

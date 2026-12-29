@@ -1,5 +1,18 @@
 # Changelog
 
+## V3.9.5 — 2026-12-29 下午 · 股票/基金分区 · 下拉刷新 · 双页跟手横滑 · 正式 release 签名
+
+- **选股页股票/基金分区**：顶部 `股票 / 场内基金` 分段切换（显示数量）；股票：`全部A股 / 可交易池 / 精筛60 / 策略入选`（仅 `asset_class=stock`，可交易池不再混入基金）；基金：`全部基金 / 模型精选20`（仅 `asset_class=fund`）。独立标题/副标题/表头/排序/页脚；基金视图表头为“基金 / 基金模型分 / 主动买盘 / 规模(亿) / 基金因子热力”，隐藏主力净流入排序；基金未入精选20按量化分显示、不伪造模型分。切换资产清空筛选并分别记住上次榜单。
+- **双页跟手横滑（并入上次待发布优化）**：页面顶部拖拽时当前页与目标页相邻跟手（42% 屏宽 1:1、之后阻尼至 90%），松手共享 240ms 收尾并立即更新导航/标题；未达阈值 220ms 回弹；首末页白条、看股两次守卫、向下滚动后兜底路径保持。选股表移动端首屏 18 行/桌面 64 行，距底 140px 按 48 行/批追加至 200 行；切换/搜索/筛选重置，后台刷新保留已加载行数。
+- **原生式下拉刷新**：主页面顶部下拉 ≥64px 出现胶囊指示器并同步最新服务器行情快照（`/api/market/meta`，有新快照才拉 `/api/market`），结果提示“行情已更新/行情已是最新/同步失败”；不误触控件、横向滚动表格、弹窗/抽屉。
+- **点当前底部标签平滑回顶**：再次点击已激活 Tab 不重建页面，平滑滚回顶部。
+- **正式 release 签名**：新增独立 PKCS12/RSA4096 keystore（别名 `quantdesk-release`，证书 `CN=QuantDesk...`，SHA-256 `acb56644cde76a8c232a06748485fb886f7db2fa4cdb5d9de23c735326fa3b1b`）；`build.gradle` 配置 `signingConfigs.release`；`build_apk.ps1` 改 `assembleRelease` 并用 `apksigner` 强制校验/拒绝 debug 证书；keystore、`keystore.properties` 与凭据均不入库（`.gitignore` 覆盖），keystore 与凭据另备于用户目录。
+- **签名切换迁移**：debug（≤44）不能覆盖安装 release 3.9.5，需卸载旧版后手动安装 3.9.5，服务端账号/业务数据保留、本地偏好/登录/离线缓存清除；`/api/app/update` 对 version_code<45 返回 `update_available=false`、`migration_required=true`、`reason=signature_migration_required` 与说明；前端“我的→应用更新”显示“需手动安装”且不下载；release 45→后续 release 版本恢复正常更新。`publish_apk_update.ps1` 提示同步更新。
+- **版本/产物**：3.9.5 / Android versionCode 45 / schema 13 无迁移；APK **3,390,210 字节（3.23MB）**，SHA-256 `eb02f1ac7bb63ba50accd22ae687f2024034e14b2e1152c8ca64041aa8035385`；EXE **86,986,436 字节（82.96MB）**，SHA-256 `fe763cee6750650d94bb069bd183b4e2f5838c5e4b6221c7f12a0bc8ce63b6e3`。APK 内嵌资源与磁盘一致、classes.dex 含 AppUpdaterPlugin、`aapt2` 45/3.9.5、`apksigner` release 证书校验通过。
+- **测试/验证**：新增 `build/v395_features_test.py` **12/12**；`build/v395_polish_test.py` **28/28**；旧 UI 回归 **34/34**；pytest **140 项通过**（更新契约覆盖 debug 44 迁移、release 45→46 正常更新）；公网生产核验 **14/14**（`build/v395_prod_verify.py`）：公网 3.9.5、43/44 迁移提示、APK 下载哈希、旧版迁移 UI 不下载、股票/基金分区、下拉刷新、回顶、双页跟手横滑、基线保持与会话清理。
+- **部署**：`update_backend.ps1 -NoToken` 部署 3.9.5；公网/本机 `/api/health`=3.9.5/schema 13；APK + `latest.json` 发布（`publishedAt=2026-12-29T13:47:05+08:00`）；生产 users 5 / reports 14 / fund_flow 39353 保持，活跃会话 6→6，诊断会话清理。
+- **边界**：本机无真机，`卸载旧 debug → 安装 release APK → 登录 → 后续应用内更新` 需用户手机实测；未做触感反馈与 Tab 滚动位置记忆；keystore 丢失将导致无法继续应用内更新，必须离线备份。详见 `docs/V395_RELEASE.md`。
+
 ## V3.9.4 — 2026-12-29 上午 · 柔和切页 · 横滑切板块与边界白条 · 看股防误触 · 大导航 · 体验与偏好
 
 - **切页不再闪白**：去掉主页面与子页面 opacity/缩放动画及标题/副标题淡入；点击切页改为纯 `translateY(5px)→0` 0.2s 轻落位（`viewSettle`），滑动切页仅从对应侧 13px 进入 0.24s（`viewSwipeIn`）；启动/刷新不播放入场动画（`data-nav-source="boot"`）；全程 `opacity=1`，结束后 `transform:none`。保留导航 glider 0.44s 滑动、AI 内容重建延后两帧。

@@ -1,9 +1,11 @@
-# 量策 QuantDesk V3.9.4 · 柔和切页 · 横滑切板块 · 看股防误触 · 大导航 · 体验与偏好 · 应用内自动更新 · 两步验证 TOTP
+# 量策 QuantDesk V3.9.5 · 股票/基金分区 · 原生下拉刷新 · 双页跟手横滑 · 正式 release 签名 · 应用内自动更新 · 两步验证 TOTP
 > **QuantDesk (量策)** is a local-first A-share & on-exchange fund research terminal: multi-factor screening, deep order-flow/cost analytics, a streaming AI strategy hub with persistent multi-conversation memory, broker-native conditional-order worklists, QMT gateway, strategy backtest lab, virtual shadow portfolios, daily review, and a Capacitor Android app. Built with FastAPI + SQLite + vanilla JS; tested with pytest + Playwright.
 >
 > **GitHub 仓库：[fubai-creator/QuantDesk](https://github.com/fubai-creator/QuantDesk)**　｜　**运行地址：[http://127.0.0.1:8765](http://127.0.0.1:8765)**　｜　Python 3.13 / FastAPI / SQLite WAL / 原生前端 / Capacitor Android / PyInstaller
 > **V3.7 新增（2026-12-27晚，针对本轮 6 项反馈）：** ① **管理后台↔客户端无缝切换**：浏览器端打开同源 `/admin`（不再拼 API 地址导致跨 origin 丢会话），进入后台/返回客户端均免重连免重登；跨标签同步登录/退出/服务器变更。② **超级管理员 + 登录数量限制**：首个账号自动为超级管理员（`is_super=true`），**不可被删除/停用/降级**；普通管理员只能管理普通成员；新增 `max_users`（默认20）与 `max_sessions_per_user`（默认3，第 N+1 台设备登录返回409），管理端“系统设置”可调。③ **K线近一年 + 可缩放**：日K由160根扩到 **300个交易日（约1年以上）**（实测 2025-09-29→2026-12-25），默认近一年，支持 3月/6月/1年/全部、双指捏合/拖动平移/滚轮/按钮缩放、全屏放大、十字光标与高清重绘。④ **Android 返回键逐级返回**：点击弹窗→关闭、抽屉→收起、策略/账户子页→上一级；一级导航模块或登录页按返回才回桌面（原生 `OnBackPressedDispatcher` 已编译进 APK）。⑤ **抽屉排版**：× 移入头部独立列，≥44px 点击区，320–430px/1440px 均不压股价。⑥ **“设置”改“我的”**：个人中心含资料/角色徽章/服务器/设备数、账号与安全/退出、设置（服务器/策略/AI模型/刷新/管理后台）、关于；普通成员隐藏管理员项。
 > **V3.6 新增（2026-12-27晚，账号体系/多用户/管理端）：** ① **SQLite 账号体系（schema v9）**：注册/登录/退出、PBKDF2-SHA256 密码（24万次迭代+随机盐）、30天会话（DB只存token哈希）、登录限流、改密/我的设备/管理员重置密码、本地管理员恢复脚本；首个账号自动为管理员并**认领 V3.5 旧 AI 对话与策略参数**。② **独立用户识别**：AI对话/消息与策略参数按用户隔离（跨用户404、不复制全局AI报告）；每台手机登录都是独立会话，可在账号/管理端逐设备撤销。③ **角色权限**：普通成员可用行情/选股/深研/AI/自己的参数与只读策略库/影子盘/复盘；实盘账户、条件单、审计、模型配置、刷新、回测/模拟写操作、管理端仅管理员（中间件403 + 前端锁定/隐藏）。④ **独立管理后台 `/admin`**：概览统计、用户管理（新增/编辑/重置密码/停用/删除/撤销会话）、在线会话/设备、自助注册开关、操作日志；APK内置 `/admin.html`。⑤ **公网地址/跨网连接**：免费隧道不保证永久固定地址；启动器优先保留 Cloudflare Quick Tunnel（无外网拦截页、跨网络更可靠；本机自检失败也不会丢弃已注册隧道），Cloudflare 不可用时才回退 LocalTunnel（固定子域名优先）/Serveo；重连期间保留原URL并显示新地址；永久固定需 ngrok静态域名/Cloudflare Named Tunnel/Tailscale Funnel/云主机（见[ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)）。⑥ V3.5 的手机安全区/底部7项导航/AI多对话与V3.0–V3.5策略/影子盘/复盘全部保留。
+
+> **V3.9.5 新增（2026-12-29 下午，针对“选股页股票和基金分开、更像原生 App、正式签名、把上次横滑优化一起更新”）：** ① **股票/基金彻底分区**：选股页顶部“股票 / 场内基金”分段切换；股票含 全部A股 / 可交易池 / 精筛60 / 策略入选（不再混入基金）；基金含 全部基金 / 模型精选20，独立标题、表头（基金模型分/主动买盘/规模/基金因子）、排序口径与页脚；切换资产自动清空旧筛选并记住各自榜单。② **原生体验**：V3.9.4 待发布的**双页跟手横滑**并入本版（当前页与目标页同时跟手、240ms 共同收尾、边界白条/看股两次守卫保持）；新增**原生式下拉刷新**（同步最新行情快照）、**再点当前底部标签平滑回顶**；选股表移动端首屏 18 行、桌面 64 行、按批加载至 200 行。③ **正式 release 签名**：APK 由独立 release keystore 签名（`CN=QuantDesk`，证书 SHA-256 `acb56644…fa3b1b`），versionCode **45**；`build_apk.ps1` 改 `assembleRelease` 并强制 `apksigner` 校验、拒绝 debug 证书。④ **签名迁移**：旧 debug 签名（≤44）无法覆盖安装 release 包，需**卸载旧版一次、手动安装 3.9.5**；服务端账号/数据不受影响，本地偏好/登录需重建。后端对旧客户端返回迁移提示而非错误更新包，不会自动下载；装好 3.9.5 后恢复应用内更新。⑤ 验证：新功能 **12/12**、双页横滑 **28/28**、旧 UI **34/34**、pytest **140 项通过**、公网生产核验 **14/14**；APK **3.9.5/45（3.23MB，`eb02f1ac…5385`）**、EXE **82.96MB**。完整说明与迁移步骤见 [V395_RELEASE.md](docs/V395_RELEASE.md)。
 
 > **V3.9.4 新增（2026-12-29 上午，针对“切页闪、要横滑切板块/边界白条、横滑看股别误切、底部导航太小、设置太单薄”反馈）：** ① **切页不闪**：主页面/子页去掉 opacity 与缩放动画，改为纯位移柔和落位；不再让标题淡入；启动不播放入场动画；切页全程 opacity=1。② **横滑切板块**：决策↔选股↔AI策略↔交易↔我的，左滑下一页、右滑上一页；首/末页边缘有小白条，继续外滑时亮起“已是第一页/最后一页”，绝不越界。③ **看股防误触**：股票横滑表格/行情条等横向滚动区先原生滚动；到边缘后第一次只显示“再左滑一次·切到「AI策略」”图形提示，**3 秒内第二次滑动才切页**；不打开抽屉、不误触按钮，纵向滚动不受影响。④ **底部导航放大**：70px 条、56px 项、24px 图标、约 11.8px 加粗文字（320px 仍为 23px/11px），更清晰的非激活色与金色激活胶囊。⑤ **体验与偏好**：界面动效（柔和/精简/关闭）、横滑切换板块、启动默认页、行情自动刷新、本地缓存清理、恢复默认；保存在本机，不影响账号安全。⑥ 实测：UI 回归 **34/34**、pytest **140 passed**、dev verify **31/31**、生产数据本地核验 **23/23**、公网外部核验 **23/23**；APK **3.9.4 / versionCode 44（4.16MB）**、EXE **82.95MB**；公网 `https://quantai.dpdns.org` 已恢复 3.9.4，更新接口 42/43→44 可用。详细说明见 [V394_GESTURES_AND_PREFERENCES.md](docs/V394_GESTURES_AND_PREFERENCES.md)。
 
@@ -25,6 +27,43 @@
 > 示例数据库状态：真实券商账户0（QMT/真实人工账本未连接）；**2个虚拟影子模拟盘**（各¥100,000、仅虚拟资金）；`strategy_reports=14`（9 示例 + 2 验证 + 3 研究候选）、`fund_flow_daily=19800`（165 只/含 116 只×120 日研究资金流）、`sim_pending_orders=6`、`sim_signals=6`、`sim_equity=2`、`review_snapshots=2`；`conditional_rules=6`全部`draft`，`audit_logs=1`，`ai_conversations=1/ai_messages=5`，审计链`ok=true`；**V3.9.3 当前为 SQLite schema v13**（V3.9.2 新增 TOTP/挑战表；V3.9 `user_sessions.device_id`；V3.8 的 `rule_trade_plans`、V3.7 `users.super_admin`/上限设置、V3.6 accounts 全部保留）。本地示例库 `users=0`（首次打开由你初始化超级管理员）；公网库当前 5 个账号/会话/对话/参数（用户此前自行调整；`allow_registration=0`、`max_sessions_per_user=5`、访问口令层临时关闭）。
 
 ---
+
+## V3.9.5 交付（2026-12-29 下午）：股票/基金分区 · 原生下拉刷新 · 双页跟手横滑 · 正式 release 签名
+
+> 针对本轮反馈：① 选股页股票和基金分开；② 体验更像原生 App；③ 正式 release 签名能做就直接做；④ 上次横滑优化并入本次更新。完整规格、签名迁移与验证见 [V395_RELEASE.md](docs/V395_RELEASE.md)。
+
+![V3.9.5 选股页股票视图：顶部“股票 / 场内基金”分段切换，全部A股](screenshots/v3/129-mobile-v395-stock-select.png)
+![V3.9.5 选股页基金视图：全部基金 / 模型精选20，基金模型分与规模列](screenshots/v3/130-mobile-v395-fund-select.png)
+![V3.9.5 原生式下拉刷新提示“松手同步最新行情”](screenshots/v3/131-mobile-v395-pull-refresh.png)
+![V3.9.5 桌面选股页（股票视图）](screenshots/v3/132-desktop-v395-stock-select.png)
+
+### 1. 选股页：股票 / 场内基金分区
+
+- 顶部 `股票 / 场内基金` 分段切换并显示数量；股票含 `全部A股 / 可交易池 / 精筛60 / 策略入选`，基金含 `全部基金 / 模型精选20`；各自记住上次选择的榜单。
+- 股票只从 `asset_class=stock` 取数，可交易池不再混入基金；基金只从 `asset_class=fund` 取数，独立标题“场内基金选基器”、表头（基金模型分 / 主动买盘 / 规模 / 基金因子热力）、排序选项（基金视图隐藏/禁用主力净流入排序）与页脚口径。
+- 基金未进入模型精选20时按量化分展示，不伪造模型分；基金行规模取 `size_yi`；A股行逻辑不变。
+- 选股表**移动端首屏 18 行 / 桌面 64 行**，距表格底部 140px 自动按 48 行/批追加至最多 200 行；切换视图/搜索/筛选/切榜单从轻量首屏重新开始；后台行情刷新保留已加载行数。
+
+### 2. 原生 App 体验增强
+
+- **双页跟手横滑**（上次优化并入）：页面顶部左右滑时当前页与目标页同时跟手、相邻无缝；前 42% 屏宽 1:1 跟手，之后阻尼到 90%；松手同一 240ms 曲线完成两页滑动并立即更新标题/导航，未达阈值 220ms 回弹；首末页白条、看股两次守卫、已滚动时兜底路径保持。
+- **下拉刷新**：主页面顶部向下拉到 64px，顶部胶囊式指示器完成 旋转进度→loading→结果；松手同步服务器最新快照（`/api/market/meta` → 有更新才拉 `/api/market`），显示“行情已更新/行情已是最新/同步失败”；不误触按钮/输入框/横向表格/弹窗/抽屉，不影响纵向滚动。
+- **点当前底部标签平滑回顶**：不重建页面。
+- 保留 V3.9.4 的 70px 底栏、24px 图标、约 11.8px 加粗文字、柔和动效/精简/关闭、体验与偏好。
+
+### 3. 正式 release 签名与迁移（重要）
+
+- 独立 release keystore：PKCS12、RSA 4096、别名 `quantdesk-release`、有效期 10000 天；证书 `CN=QuantDesk, OU=Mobile, O=QuantDesk, L=Shanghai, ST=Shanghai, C=CN`，证书 SHA-256 `acb56644cde76a8c232a06748485fb886f7db2fa4cdb5d9de23c735326fa3b1b`。keystore/密码仅保存本机（仓库忽略目录 + 用户目录备份），未入库、未上传。
+- `build_apk.ps1` 已改 `assembleRelease` 并强制 `apksigner verify`、拒绝 `Android Debug` 签名；`build.gradle` 读取本地 `mobile/android/keystore.properties`（忽略）。
+- **迁移**：debug 签名（≤44）不能覆盖安装 release 3.9.5；需**先卸载旧 QuantDesk，再安装 3.9.5 APK**，重新登录一次。服务端账号/策略/自选/交易/复盘数据不受影响；本地偏好、离线缓存与旧会话随卸载清除。旧客户端在“我的 → 应用更新”会看到“需手动安装/请卸载旧版…”，更新接口返回 `migration_required=true / update_available=false`，**不会下载安装包**；安装 3.9.5 后恢复常规应用内更新。
+- 请离线备份 `quantdesk-release.p12` 与 `SIGNING-CREDENTIALS.txt`；丢失后已安装用户无法再应用内更新，只能再次卸载重装。
+
+### 4. 验证 / 产物 / 部署
+
+- **验证**：新功能回归 **12/12**（`build/v395_features_test.py`）、双页横滑 **28/28**（`build/v395_polish_test.py`）、旧 UI **34/34**、pytest **140 项通过**、公网生产核验 **14/14**（`build/v395_prod_verify.py`，真实 HTTPS/Cloudflare、公网登录、分区/下拉/回顶/横滑、旧版迁移 UI 不下载、APK 下载哈希、数据基线保持）。
+- **产物**：APK **3.9.5 / versionCode 45 / 3,390,210 字节（3.23MB）**，SHA-256 `eb02f1ac7bb63ba50accd22ae687f2024034e14b2e1152c8ca64041aa8035385`，release 签名证书 `acb56644…fa3b1b`；EXE **86,986,436 字节（82.96MB）**，SHA-256 `fe763cee6750650d94bb069bd183b4e2f5838c5e4b6221c7f12a0bc8ce63b6e3`。
+- **发布/部署**：`update_backend.ps1 -NoToken` 部署 3.9.5 到生产；公网与本机 `/api/health`=3.9.5/schema 13；APK + `latest.json` 已发布（`publishedAt=2026-12-29T13:47:05+08:00`），公网 APK 3,390,210 字节且哈希一致；更新接口 44→迁移提示、45→current。生产 users 5 / reports 14 / fund_flow 39353 保持不变，活跃会话 6→6，诊断会话已清理。
+- **真机待验证**：本机无 Android 真机/模拟器；`卸载旧版 → 安装 release APK → 重启登录 → 后续应用内更新` 首次流程需用户在手机上完成。旧版不会自动迁移，这是 Android 签名校验的必然结果；请勿删除 keystore 备份。
 
 ## V3.9.4 交付（2026-12-29 上午）：柔和切页 · 横滑切板块 · 看股防误触 · 大导航 · 体验与偏好
 
@@ -117,7 +156,7 @@
 - **最后手动一次**：3.9.1 及更早 APK 没有更新器代码，无法被推送；请**最后手动安装一次 3.9.2 APK**（同签名覆盖、保留数据）。从 3.9.3 起就可在 App 内自动发现、下载并提示安装，不再需要传 APK。
 - **发布自动化**：新增 `scripts\build_apk.ps1`（同步前端 → Capacitor → Gradle → 复制 dist，支持 `-Publish -Notes`）与 `scripts\publish_apk_update.ps1`（复制 APK、计算 SHA-256/大小、写 `latest.json`）。以后发版只需 bump 版本号、`build_apk.ps1 -Publish -Notes "..."`，旧客户端即可自动更新。完整清单/回滚/校验步骤见 [docs/APP_UPDATES.md](docs/APP_UPDATES.md)。
 - **验证**：本机编译 APK 成功（versionCode 42），已验证 `REQUEST_INSTALL_PACKAGES`、`AppUpdaterPlugin` 编入 DEX、`FileProvider`、同签名与内嵌资源一致；Playwright 模拟原生插件 **11/11**（自动发现 → 后台下载参数 → 登录后自动弹窗 → 稍后 → 我的更新面板 → 安装调用 → 无 JS 错误）；生产更新接口返回 3.9.2(42)，APK 下载字节/大小/SHA-256 与本地完全一致，41→42 available、42→42 已是最新。
-- **未在本机实际点击系统安装器**（当前环境没有 Android 模拟器/真机）：原生插件已编译并静态核对，系统“未知应用授权 → 确认安装 → 覆盖重启”需要你在真机完成第一次验证；若有异常请反馈手机上的提示/日志。当前 APK 仍为 debug 签名，release 签名仍是后续正式发布事项。
+- **未在本机实际点击系统安装器**（当前环境没有 Android 模拟器/真机）：原生插件已编译并静态核对，系统“未知应用授权 → 确认安装 → 覆盖重启”需要你在真机完成第一次验证；若有异常请反馈手机上的提示/日志。历史：V3.9.2–3.9.4 为 debug 签名；V3.9.5 起已切换为正式 release 签名（见顶部 V3.9.5 说明）。
 
 ### 2. “我的”统一为主视图
 
@@ -154,7 +193,7 @@
 
 ## V3.9.1 交付（2026-12-28 晚）：内置固定域名自动连接 · 去掉启动服务器弹窗 · 会话滑动续期 · 登录加固
 
-> 历史版本记录（V3.9.1）；当前最新版本为 V3.9.4。
+> 历史版本记录（V3.9.1）；当前最新版本为 V3.9.5。
 
 > 针对最新反馈：① 地址已经固定，每次打开不应再弹出“服务器连接 / 访问口令”窗口，应该自动填好并直接连接；② 访问口令只是安全手段之一，目前暂时关闭，正式发布如何在不要求每次输入口令的前提下保证安全——有办法直接执行。
 > 完整安全模型、诚实边界与后续路线见 [docs/SECURITY.md](docs/SECURITY.md)。
@@ -194,7 +233,7 @@
 
 ## V3.9 交付（2026-12-28 晚）：打开秒开 · 自动刷新 · 设备级登录去重（schema 12）· 固定域名 Named Tunnel
 
-> 历史版本记录（V3.9.0）；当前最新版本为 V3.9.1。
+> 历史版本记录（V3.9.0）；当前最新版本为 V3.9.5。
 
 > 针对用户本轮 4 项反馈：① 每次打开要等“接入获取信息”；② 每次打开都是上次行情；③ 同一设备不同网页/不同 APK 版本被算成多台设备，登着登着就满了；④ 固定公网地址（自有域名 + Cloudflare Named Tunnel；已在 DigitalPlat 选到 `quantai.dpdns.org`）。临时隧道 16:56 重启后旧地址失效；**已于 18:52 切换到固定地址 `https://quantai.dpdns.org`（Cloudflare Named Tunnel，`quantdesk`）**。
 

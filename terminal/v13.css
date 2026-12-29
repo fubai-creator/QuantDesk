@@ -246,9 +246,66 @@ html[data-motion="off"] #tradePaneRules:not([hidden]), html[data-motion="off"] #
   .pref-select { min-width: 102px; font-size: 10px; }
 }
 
+/* ==========================================================================
+   5) V3.9.5 — native-style stock/fund separation + pull-to-refresh.
+   ========================================================================== */
+html, body { overscroll-behavior-y: contain; }
+.market-asset-tabs {
+  display: inline-flex; align-items: center; gap: 4px;
+  margin: 14px 16px 0; padding: 4px;
+  border: 1px solid rgba(132, 168, 207, .16); border-radius: 13px;
+  background: rgba(7, 15, 27, .72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035);
+}
+.market-asset-tabs button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 36px; padding: 0 15px; border: 0; border-radius: 9px;
+  background: transparent; color: #8ea5be; font-size: 12px; font-weight: 700; letter-spacing: .01em;
+  white-space: nowrap; transition: color .18s ease, background .18s ease, box-shadow .18s ease, transform .15s ease;
+}
+.market-asset-tabs button small { font-family: var(--mono); font-size: 10px; font-weight: 500; color: #7189a2; }
+.market-asset-tabs button.active {
+  color: #1c1305; background: linear-gradient(180deg, #f3c982, #dca952);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .28);
+}
+.market-asset-tabs button.active small { color: #4e3711; }
+.market-asset-tabs button:active { transform: scale(.97); }
+#marketTabs[hidden], #fundMarketTabs[hidden] { display: none !important; }
+.update-badge.is-warn { color: #ffd58f; border-color: rgba(242, 189, 97, .38); background: rgba(242, 189, 97, .1); }
+@media (max-width: 800px) {
+  .market-asset-tabs { display: flex; margin: 10px 11px 0; }
+  .market-asset-tabs button { flex: 1 1 0; min-height: 40px; padding: 0 10px; font-size: 12.5px; }
+}
+
+/* Pull-to-refresh indicator: a native-style floating pill that follows the pull, then spins. */
+.pull-refresh {
+  position: fixed; z-index: 98; left: 50%; top: calc(var(--safe-top, 0px) + 10px);
+  display: inline-flex; align-items: center; gap: 7px; max-width: calc(100vw - 28px);
+  padding: 8px 13px; border-radius: 999px;
+  border: 1px solid rgba(242, 189, 97, .3);
+  background: linear-gradient(180deg, rgba(24, 33, 48, .98), rgba(10, 18, 31, .98));
+  color: #eef5fc; font-size: 11px; font-weight: 600; line-height: 1.3; white-space: nowrap;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .07);
+  pointer-events: none; opacity: 0; transform: translate(-50%, -70px);
+  transition: opacity .16s ease, transform .2s var(--ui-ease);
+}
+.pull-refresh[hidden] { display: none !important; }
+.pull-refresh.is-visible { opacity: 1; transform: translate(-50%, var(--pull-y, 0px)); }
+.pull-refresh-spinner {
+  width: 16px; height: 16px; flex: none; border-radius: 50%;
+  border: 2px solid rgba(242, 189, 97, .25); border-top-color: var(--gold);
+  transform: rotate(calc(var(--pull-progress, 0) * 200deg));
+}
+.pull-refresh.is-loading .pull-refresh-spinner { animation: pullSpin .75s linear infinite; }
+.pull-refresh.is-done .pull-refresh-spinner { border-color: rgba(126, 220, 175, .5); border-top-color: #7edcaf; transform: none; }
+@keyframes pullSpin { to { transform: rotate(360deg); } }
+html.auth-locked .pull-refresh { display: none !important; }
+
 @media (prefers-reduced-motion: reduce) {
   .main-area.is-swiping .view, .main-area.is-swipe-releasing .view { transition: none !important; }
   .swipe-edge-bar, .swipe-edge-label, .swipe-guard-hint { transition: none !important; }
   .swipe-guard-hint .swipe-hint-chevrons { animation: none !important; }
   html[data-motion="off"] .view.active, html[data-motion="off"] .select-pane:not([hidden]), html[data-motion="off"] .trade-pane:not([hidden]) { animation: none !important; }
+  .pull-refresh { transition: none !important; }
+  .pull-refresh.is-loading .pull-refresh-spinner { animation: none !important; }
 }
