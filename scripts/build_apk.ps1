@@ -1,4 +1,4 @@
-﻿# QuantDesk V3.9.2 - build the Android APK and copy it to dist\.
+﻿# QuantDesk - build the Android APK and copy it to dist\.
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_apk.ps1
 #        powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_apk.ps1 -Publish -Notes "更新说明"
 # -Publish also copies the APK + latest.json into the running server's updates directory so existing
@@ -34,11 +34,13 @@ try {
 
 # 2) ensure the Q: drive mapping used by the local Android toolchain (subst does not need admin)
 $qRoot = "Q:\"
-if (-not (Test-Path (Join-Path $qRoot "mobile\android"))) {
-  if (Test-Path $qRoot) { throw "Q: 已存在但不是本项目根目录；请手动 subst Q: `"$root`" 或移除旧映射后重试。" }
+$qProject = "Q:\mobile\android"
+if (-not (Test-Path -LiteralPath $qProject)) {
+  if (Test-Path -LiteralPath $qRoot) { throw "Q: 已存在但不是本项目根目录；请手动 subst Q: `"$root`" 或移除旧映射后重试。" }
   & subst Q: $root
   if ($LASTEXITCODE -ne 0) { throw "subst Q: 失败" }
 }
+if (-not (Test-Path -LiteralPath $qProject)) { throw "subst Q: 后仍未找到 $qProject" }
 
 # 3) gradle build (toolchain follows the project-local setup)
 $env:JAVA_HOME = Join-Path $root ".toolchains\jdk21\jdk-21.0.13.1+2"

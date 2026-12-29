@@ -1,0 +1,241 @@
+/* QuantDesk V3.9.4 — gentler switching, horizontal page swipes, larger bottom nav, experience preferences.
+   Loaded after v12.css so these overrides win without changing the V3.9.3 sheet. */
+
+/* ==========================================================================
+   1) Calmer transitions: no opacity/scale flash; short transform-only settle.
+      Tap switches use a tiny vertical settle; swipe switches slide in from the
+      side the finger came from. Full-page content stays opacity:1 throughout.
+   ========================================================================== */
+.main-area { --view-enter-distance: 10px; }
+.view.active { animation: viewSettle .2s cubic-bezier(.2, .8, .2, 1); }
+.main-area[data-nav-source="boot"] .view.active { animation: none !important; }
+.main-area[data-nav-source="swipe"][data-nav-direction="forward"] .view.active {
+  animation: viewSwipeIn .24s var(--ui-ease);
+  --view-enter-x: var(--view-enter-distance);
+}
+.main-area[data-nav-source="swipe"][data-nav-direction="backward"] .view.active {
+  animation: viewSwipeIn .24s var(--ui-ease);
+  --view-enter-x: calc(var(--view-enter-distance) * -1);
+}
+@keyframes viewSettle {
+  from { transform: translate3d(0, 5px, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+@keyframes viewSwipeIn {
+  from { transform: translate3d(var(--view-enter-x, 0px), 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+.select-pane:not([hidden]), .trade-pane:not([hidden]), #tradePaneRules:not([hidden]), #view-lab:not([hidden]), #view-paper:not([hidden]) {
+  animation: paneSettle .16s cubic-bezier(.2, .8, .2, 1);
+}
+@keyframes paneSettle {
+  from { transform: translateY(3px); }
+  to { transform: translateY(0); }
+}
+
+/* Finger-follow preview while swiping (soft motion only; JS decides when to apply). */
+.main-area.is-swiping .view.active {
+  animation: none !important;
+  transform: translate3d(var(--swipe-x, 0px), 0, 0) !important;
+}
+.main-area.is-settling .view.active {
+  animation: none !important;
+  transform: translate3d(0, 0, 0) !important;
+  transition: transform .2s cubic-bezier(.2, .8, .2, 1) !important;
+}
+
+/* Experience preference: 精简 / 关闭. The operating-system reduced-motion rule still wins. */
+html[data-motion="lite"] .view.active,
+html[data-motion="lite"] .select-pane:not([hidden]), html[data-motion="lite"] .trade-pane:not([hidden]),
+html[data-motion="lite"] #tradePaneRules:not([hidden]), html[data-motion="lite"] #view-lab:not([hidden]), html[data-motion="lite"] #view-paper:not([hidden]) {
+  animation: none !important;
+}
+html[data-motion="lite"] .nav-glider { transition-duration: .2s; }
+html[data-motion="lite"] .lab-strat-card:hover, html[data-motion="lite"] .ai-entry-card:hover,
+html[data-motion="lite"] .btn:hover, html[data-motion="lite"] .icon-btn:hover,
+html[data-motion="lite"] .llm-pill:hover, html[data-motion="lite"] .profile-item:hover,
+html[data-motion="lite"] .lab-filter-chip:hover, html[data-motion="lite"] .module-tab:hover { transform: none !important; }
+html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="off"] *::after {
+  animation-duration: .001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: .001ms !important;
+  scroll-behavior: auto !important;
+}
+html[data-motion="off"] .view.active,
+html[data-motion="off"] .select-pane:not([hidden]), html[data-motion="off"] .trade-pane:not([hidden]),
+html[data-motion="off"] #tradePaneRules:not([hidden]), html[data-motion="off"] #view-lab:not([hidden]), html[data-motion="off"] #view-paper:not([hidden]) {
+  animation: none !important;
+}
+
+/* ==========================================================================
+   2) Bottom navigation: bigger icons & labels, clearer active state.
+   ========================================================================== */
+@media (max-width: 800px) {
+  :root { --mobile-nav-h: 70px; }
+  .sidebar {
+    height: calc(var(--mobile-nav-h) + var(--safe-bottom));
+    padding: 5px 5px calc(4px + var(--safe-bottom));
+    background: linear-gradient(180deg, rgba(12, 23, 38, .985), rgba(5, 10, 18, .995));
+    border-top: 1px solid rgba(144, 180, 220, .16);
+    box-shadow: 0 -14px 36px rgba(0, 0, 0, .42);
+  }
+  .side-nav { height: 100%; padding: 0; border-top: 0; gap: 2px; }
+  .side-nav .nav-item {
+    margin: 2px 0; padding: 5px 0; gap: 4px; border-radius: 15px; color: #8496ae;
+  }
+  .side-nav .nav-item svg { width: clamp(23px, 6.15vw, 26px); height: clamp(23px, 6.15vw, 26px); }
+  .side-nav .nav-item span { font-size: clamp(11px, 3.02vw, 12.5px); font-weight: 600; letter-spacing: .015em; line-height: 1.2; }
+  .side-nav .nav-item[data-view="ai"] { color: #8496ae; }
+  .side-nav .nav-item.active,
+  .side-nav.has-glider .nav-item.active,
+  .side-nav .nav-item[data-view="ai"].active,
+  .side-nav.has-glider .nav-item[data-view="ai"].active { color: var(--gold); }
+  .side-nav .nav-item.active svg { filter: drop-shadow(0 2px 8px rgba(242, 189, 97, .28)); }
+  .side-nav .nav-item.active span { font-weight: 700; letter-spacing: .02em; }
+  .side-nav .nav-glider {
+    border-radius: 15px;
+    background: linear-gradient(180deg, rgba(242, 189, 97, .19), rgba(242, 189, 97, .05));
+    border-color: rgba(242, 189, 97, .2);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 6px 18px rgba(0, 0, 0, .24);
+  }
+  .main-area { --view-enter-distance: 13px; }
+}
+
+/* ==========================================================================
+   3) Swipe gesture UI: page-boundary white bar + horizontal-chart second-swipe hint.
+   ========================================================================== */
+.swipe-edge-bar { display: none; }
+.swipe-guard-hint { display: none; }
+@media (max-width: 800px) {
+  .swipe-edge-bar {
+    position: fixed; z-index: 75; top: 46%; display: flex; align-items: center; gap: 6px;
+    pointer-events: none; opacity: 0; transform: translateY(-50%);
+    transition: opacity .22s ease, transform .3s var(--ui-ease);
+  }
+  .swipe-edge-bar.left { left: 0; flex-direction: row; transform: translate(-9px, -50%); }
+  .swipe-edge-bar.right { right: 0; flex-direction: row-reverse; transform: translate(9px, -50%); }
+  .swipe-edge-bar::before {
+    content: ""; display: block; width: 4px; height: 34px; border-radius: 999px;
+    background: rgba(255, 255, 255, .92); box-shadow: 0 0 10px rgba(255, 255, 255, .3);
+    opacity: .6; transition: height .24s var(--ui-ease), width .24s ease, opacity .22s ease, box-shadow .24s ease;
+  }
+  .swipe-edge-bar.right::before { transform-origin: right center; }
+  .swipe-edge-label {
+    font-size: 10px; font-weight: 600; line-height: 1.2; color: #f4f7fb; white-space: nowrap;
+    padding: 6px 8px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, .16);
+    background: rgba(10, 17, 28, .88); box-shadow: 0 8px 22px rgba(0, 0, 0, .32);
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    opacity: 0; transform: translateX(-5px); transition: opacity .18s ease, transform .26s var(--ui-ease);
+  }
+  .swipe-edge-bar.right .swipe-edge-label { transform: translateX(5px); }
+  html.swipe-at-first .swipe-edge-bar.left,
+  html.swipe-at-last .swipe-edge-bar.right { opacity: 1; transform: translate(0, -50%); }
+  html.swipe-at-first .swipe-edge-bar.left::before,
+  html.swipe-at-last .swipe-edge-bar.right::before { opacity: .55; height: 30px; }
+  html.swipe-edge-left .swipe-edge-bar.left,
+  html.swipe-edge-right .swipe-edge-bar.right { opacity: 1; transform: translate(0, -50%); }
+  html.swipe-edge-left .swipe-edge-bar.left::before,
+  html.swipe-edge-right .swipe-edge-bar.right::before { opacity: 1; width: 5px; height: 54px; box-shadow: 0 0 18px rgba(255, 255, 255, .55); }
+  html.swipe-edge-left .swipe-edge-bar.left .swipe-edge-label,
+  html.swipe-edge-right .swipe-edge-bar.right .swipe-edge-label { opacity: 1; transform: translateX(0); }
+  html.swipe-nav-off .swipe-edge-bar { display: none !important; }
+  html.auth-locked .swipe-edge-bar, html.auth-locked .swipe-guard-hint { display: none !important; }
+
+  .swipe-guard-hint {
+    position: fixed; z-index: 96; left: 50%; bottom: calc(var(--mobile-nav-h) + var(--safe-bottom) + 22px);
+    display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 28px);
+    padding: 9px 14px 9px 11px; border-radius: 999px;
+    border: 1px solid rgba(242, 189, 97, .42);
+    background: linear-gradient(180deg, rgba(24, 33, 48, .97), rgba(10, 18, 31, .97));
+    color: #f3f7fc; font-size: 11.5px; font-weight: 600; line-height: 1.3; white-space: nowrap;
+    box-shadow: 0 16px 38px rgba(0, 0, 0, .44), inset 0 1px 0 rgba(255, 255, 255, .07);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    pointer-events: none; opacity: 0; transform: translate(-50%, 9px) scale(.97);
+    transition: opacity .2s ease, transform .28s var(--ui-ease);
+  }
+  .swipe-guard-hint[hidden] { display: none !important; }
+  .swipe-guard-hint.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  .swipe-guard-hint .swipe-hint-chevrons { display: inline-flex; color: var(--gold); flex: none; animation: swipeHintLeft 1.15s ease-in-out infinite; }
+  .swipe-guard-hint.is-prev .swipe-hint-chevrons { animation-name: swipeHintRight; }
+  .swipe-guard-hint.is-prev .swipe-hint-chevrons svg { transform: scaleX(-1); }
+  @keyframes swipeHintLeft { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-3px); } }
+  @keyframes swipeHintRight { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(3px); } }
+}
+
+/* ==========================================================================
+   4) "体验与偏好" panel inside 我的 → 设置.
+   ========================================================================== */
+.prefs-panel .profile-section-title { align-items: center; }
+.prefs-reset {
+  margin-left: auto; border: 0; background: transparent; color: #c8a56e; padding: 4px 2px;
+  font-size: 10px; font-weight: 600; line-height: 1.4; border-radius: 6px;
+}
+.prefs-reset:hover { color: #ffe0a6; }
+.prefs-reset:focus-visible { outline: 2px solid #f0c176; outline-offset: 2px; }
+.prefs-list { display: grid; gap: 8px; }
+.pref-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px;
+  min-height: 58px; padding: 9px 11px; border: 1px solid rgba(132, 168, 207, .14); border-radius: 11px;
+  background: linear-gradient(160deg, rgba(13, 27, 45, .78), rgba(9, 20, 35, .72));
+}
+.pref-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pref-copy b { color: #e9f2fb; font-size: 12px; font-weight: 600; line-height: 1.35; }
+.pref-copy small { color: #88a2bb; font-size: 10px; line-height: 1.55; }
+.pref-segment {
+  display: inline-flex; align-items: center; gap: 2px; padding: 3px; flex: none;
+  border: 1px solid rgba(132, 168, 207, .16); border-radius: 10px; background: rgba(6, 14, 26, .65);
+}
+.pref-seg {
+  min-height: 32px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent;
+  color: #8ea5be; font-size: 10.5px; font-weight: 600; line-height: 1; white-space: nowrap;
+  transition: color .18s ease, background .18s ease, box-shadow .18s ease;
+}
+.pref-seg:hover { color: #dce9f7; background: rgba(255, 255, 255, .04); }
+.pref-seg[aria-pressed="true"] {
+  color: #f7d796; background: linear-gradient(180deg, rgba(242, 189, 97, .2), rgba(242, 189, 97, .07));
+  box-shadow: inset 0 0 0 1px rgba(242, 189, 97, .32), 0 3px 9px rgba(0, 0, 0, .16);
+}
+.pref-switch { position: relative; display: inline-flex; align-items: center; flex: none; cursor: pointer; }
+.pref-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 2; }
+.pref-switch-track {
+  position: relative; display: block; width: 44px; height: 26px; border-radius: 999px;
+  border: 1px solid rgba(132, 168, 207, .2); background: rgba(110, 130, 155, .28);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .25); transition: background .2s ease, border-color .2s ease;
+}
+.pref-switch-track::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%;
+  background: #e9f0f8; box-shadow: 0 2px 6px rgba(0, 0, 0, .35);
+  transition: transform .22s var(--ui-spring), background .2s ease;
+}
+.pref-switch input:checked + .pref-switch-track { background: linear-gradient(135deg, #f2c476, #d7a14d); border-color: rgba(255, 220, 158, .35); }
+.pref-switch input:checked + .pref-switch-track::after { transform: translateX(18px); background: #1b1305; }
+.pref-switch input:focus-visible + .pref-switch-track { outline: 2px solid #f0c176; outline-offset: 2px; }
+.pref-select {
+  height: 36px; min-width: 118px; max-width: 150px; padding: 0 8px; border-radius: 9px;
+  border: 1px solid rgba(132, 168, 207, .18); background: rgba(7, 16, 28, .86); color: #dbe8f5;
+  font-size: 11px; font-weight: 600; outline: 0; transition: border-color .2s ease, box-shadow .2s ease;
+}
+.pref-select:hover { border-color: rgba(132, 168, 207, .32); }
+.pref-select:focus { border-color: rgba(242, 189, 97, .46); box-shadow: 0 0 0 3px rgba(242, 189, 97, .07); }
+.pref-row .btn-small { flex: none; min-height: 34px; padding: 0 12px; font-size: 10.5px; border-radius: 9px; }
+.prefs-foot { margin: 9px 2px 1px; color: #6f89a3; font-size: 9.5px; line-height: 1.65; }
+
+@media (max-width: 560px) {
+  .pref-row { gap: 7px 10px; padding: 9px 10px; min-height: 56px; }
+  .pref-copy small { font-size: 9.6px; }
+  .pref-seg { min-height: 34px; padding: 0 9px; font-size: 10px; }
+  .pref-select { height: 38px; min-width: 110px; }
+  .pref-row .btn-small { min-height: 36px; }
+}
+@media (max-width: 340px) {
+  .pref-row { gap: 6px 8px; padding: 8px 9px; }
+  .pref-seg { padding: 0 7px; font-size: 9.5px; }
+  .pref-select { min-width: 102px; font-size: 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .main-area.is-swiping .view.active, .main-area.is-settling .view.active { transition: none !important; }
+  .swipe-edge-bar, .swipe-edge-label, .swipe-guard-hint { transition: none !important; }
+  .swipe-guard-hint .swipe-hint-chevrons { animation: none !important; }
+  html[data-motion="off"] .view.active, html[data-motion="off"] .select-pane:not([hidden]), html[data-motion="off"] .trade-pane:not([hidden]) { animation: none !important; }
+}

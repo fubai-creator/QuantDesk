@@ -122,8 +122,43 @@
   // public HTTPS endpoint and only needs an explicit URL for a private/LAN deployment.
   const DEFAULT_REMOTE_BASE = "https://quantai.dpdns.org";
   const LEGACY_QUICK_TUNNEL_RE = /\.trycloudflare\.com$/i;
-  const APP_VERSION = "3.9.3";
-  const APP_VERSION_CODE = 43;
+  const APP_VERSION = "3.9.4";
+  const APP_VERSION_CODE = 44;
+  // ---------------- V3.9.4 device UI preferences (local to this browser / APK install) ----------------
+  const UI_PREFS_KEY = "quantdesk_ui_prefs_v1";
+  const UI_MOTION_VALUES = ["soft", "lite", "off"];
+  const UI_START_VIEWS = ["last", "terminal", "select", "ai", "trade", "profile"];
+  const UI_VIEW_IDS = ["terminal", "select", "ai", "trade", "profile"];
+  const UI_MOTION_LABELS = { soft: "柔和", lite: "精简", off: "关闭" };
+  const UI_START_VIEW_LABELS = { last: "上次停留", terminal: "决策", select: "选股", ai: "AI策略", trade: "交易", profile: "我的" };
+  const UI_PREFS_DEFAULT = { motion: "soft", swipeNav: true, startView: "last", autoRefresh: true, lastView: "terminal" };
+  let STARTUP_VIEW_APPLIED = false;
+  function normalizeUiPrefs(raw) {
+    const src = raw && typeof raw === "object" ? raw : {};
+    return {
+      motion: UI_MOTION_VALUES.includes(src.motion) ? src.motion : UI_PREFS_DEFAULT.motion,
+      swipeNav: src.swipeNav !== false,
+      startView: UI_START_VIEWS.includes(src.startView) ? src.startView : UI_PREFS_DEFAULT.startView,
+      autoRefresh: src.autoRefresh !== false,
+      lastView: UI_VIEW_IDS.includes(src.lastView) ? src.lastView : UI_PREFS_DEFAULT.lastView,
+    };
+  }
+  function loadUiPrefs() {
+    try { return normalizeUiPrefs(JSON.parse(window.localStorage.getItem(UI_PREFS_KEY) || "{}")); }
+    catch (_) { return normalizeUiPrefs({}); }
+  }
+  let UI_PREFS = loadUiPrefs();
+  function saveUiPrefs(patch = {}) {
+    UI_PREFS = normalizeUiPrefs({ ...UI_PREFS, ...patch });
+    try { window.localStorage.setItem(UI_PREFS_KEY, JSON.stringify(UI_PREFS)); } catch (_) { /* ignore */ }
+    return UI_PREFS;
+  }
+  function applyUiPrefsToDocument() {
+    const root = document.documentElement;
+    root.dataset.motion = UI_PREFS.motion;
+    root.classList.toggle("swipe-nav-off", !UI_PREFS.swipeNav);
+  }
+  applyUiPrefsToDocument();
   let API_BASE = "";
   let ACCESS_TOKEN = "";
   // V3.6 two-layer auth: optional server access token (X-QuantDesk-Token) + per-user session (Authorization: Bearer).
@@ -1743,17 +1778,6 @@
     window.setTimeout(() => positionNavGlider(true), 240);
     if (document.fonts?.ready) document.fonts.ready.then(() => positionNavGlider(true)).catch(() => {});
   }
-  function animatePageHeading() {
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    const title = $("pageTitle"), sub = $("pageSubtitle");
-    for (const [el, delay] of [[title, 0], [sub, 28]]) {
-      if (!el || typeof el.animate !== "function") continue;
-      el.animate(
-        [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
-        { duration: 320, delay, easing: "cubic-bezier(.22,1,.36,1)", fill: "backwards" }
-      );
-    }
-  }
   function isPaperView() { return S.view === "trade" && S.tradeTab === "paper"; }
   function renderAll() {
     renderTicker();
@@ -1798,7 +1822,8 @@
     const meta = VIEW_META[view];
     $("pageTitle").textContent = meta[0];
     $("pageSubtitle").textContent = meta[1];
-    requestAnimationFrame(() => positionNavGlider(false));
+    const main = document.querySelector(".main-area");
+    requestAnimationFrame(() => positionNavGlider(main?.dataset.navSource === "boot"));
   }
   function setSelectTab(tab) {
     if (!["market", "factors", "short"].includes(tab)) return;
@@ -1834,7 +1859,7 @@
     enterTradeTab(tab);
     window.scrollTo({ top: 0, behavior: "instant" });
   }
-  function switchView(view) {
+  function switchView(view, options = {}) {
     const previousView = VIEW_META[S.view] ? S.view : null;
     let module = view, selectTab = null, tradeTab = null;
     if (VIEW_ALIASES[view]) {
@@ -1844,11 +1869,28 @@
     if (!VIEW_META[module]) return;
     if (module === "select") S.selectTab = selectTab || "market";
     if (module === "trade") { S.tradeTab = tradeTab || "rules"; if (S.tradeTab === "paper") S.paperListOnly = false; if (S.tradeTab === "sim") S.simListOnly = false; }
+    const source = ["tap", "swipe", "boot"].includes(options.source) ? options.source : "tap";
+    const main = document.querySelector(".main-area");
     if (previousView && previousView !== module) {
       const prevIdx = NAV_ORDER.indexOf(previousView), nextIdx = NAV_ORDER.indexOf(module);
-      const main = document.querySelector(".main-area");
-      if (main) main.dataset.navDirection = nextIdx >= prevIdx ? "forward" : "backward";
+      const dir = typeof options.direction === "number" ? options.direction : (nextIdx >= prevIdx ? 1 : -1);
+      if (main) {
+        main.dataset.navDirection = dir >= 0 ? "forward" : "backward";
+        main.dataset.navSource = source;
+      }
+      resetSwipePreview(true);
+      hideSwipeGuardHint(true);
+      clearSwipeEdgeFlash();
+      SWIPE_ARM = { dir: 0, until: 0 };
+    } else if (main) {
+      main.dataset.navSource = source;
+      if (source === "tap") {
+        resetSwipePreview(true);
+        hideSwipeGuardHint(true);
+        SWIPE_ARM = { dir: 0, until: 0 };
+      }
     }
+    if (UI_PREFS.lastView !== module) saveUiPrefs({ lastView: module });
     S.view = module;
     renderTabsActive();
     if (module === "select") {
@@ -1870,8 +1912,322 @@
     } else if (module === "profile") {
       renderProfileView();
     }
-    if (previousView !== module) animatePageHeading();
     window.scrollTo({ top: 0, behavior: "instant" });
+    updateSwipeBoundaryUi();
+  }
+
+  // ======================================================================
+  // V3.9.4: horizontal swipe between the five main views (mobile), with
+  //   - a white edge bar marking the first/last page boundary;
+  //   - a guard for horizontally scrollable stock boards: the first swipe at
+  //     their scroll edge only shows a hint, the next swipe within 2.4s switches.
+  // Vertical scrolling and native horizontal scrolling are never blocked.
+  // ======================================================================
+  const SWIPE_ARM_WINDOW = 3000;
+  const SWIPE_MIN_EDGE = 26;
+  const SWIPE_SWITCH_PX = 44;
+  let SWIPE_ARM = { dir: 0, until: 0 };
+  let SWIPE_HINT_TIMER = 0, SWIPE_ARM_TIMER = 0, SWIPE_EDGE_TIMER = 0, SWIPE_PREVIEW_TIMER = 0;
+  let SWIPE_INITIALIZED = false;
+  const SWIPE = {
+    active: false, startX: 0, startY: 0, dx: 0, dy: 0, startT: 0,
+    mode: "idle", dir: 0, hscroll: null, hintShown: false, armed: false, suppressClickUntil: 0,
+  };
+  const SWIPE_PAGE_LABELS = { terminal: "决策", select: "选股", ai: "AI策略", trade: "交易", profile: "我的" };
+  function isSwipeNavEnabled() {
+    return Boolean(UI_PREFS.swipeNav)
+      && window.matchMedia("(max-width: 800px)").matches
+      && (("ontouchstart" in window) || (navigator.maxTouchPoints || 0) > 0);
+  }
+  function swipePreviewAllowed() {
+    return UI_PREFS.motion === "soft" && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  }
+  function nearestHorizontalScroller(target) {
+    let node = target instanceof Element ? target : null;
+    while (node && node !== document.body && node !== document.documentElement) {
+      if (node.nodeType === 1) {
+        const ox = window.getComputedStyle(node).overflowX;
+        const rect = node.getBoundingClientRect();
+        if ((ox === "auto" || ox === "scroll" || ox === "overlay") && rect.width > 20 && rect.height > 20 && node.scrollWidth > node.clientWidth + 6) return node;
+      }
+      node = node.parentElement;
+    }
+    return null;
+  }
+  function swipeTargetAllowed(target) {
+    if (!(target instanceof Element)) return false;
+    if (document.documentElement.classList.contains("auth-locked")) return false;
+    if (document.querySelector("dialog[open]")) return false;
+    if ($("stockDrawer")?.classList.contains("open")) return false;
+    if (target.closest("#authGate, dialog, .modal, .stock-drawer, .drawer-backdrop, #globalLoading, [data-swipe-ignore], input, textarea, select, button, a, summary, [role='button'], [role='slider'], [contenteditable='true'], canvas, .kline-wrap")) return false;
+    return true;
+  }
+  function swipePreviewOffset(dx) {
+    return Math.sign(dx) * Math.min(26, Math.pow(Math.abs(dx), 0.82) * 0.9);
+  }
+  function swipeBoundaryOffset(dx) {
+    return Math.sign(dx) * Math.min(9, Math.abs(dx) * 0.12);
+  }
+  function applySwipePreview(offset) {
+    if (!swipePreviewAllowed()) return;
+    const main = document.querySelector(".main-area"); if (!main) return;
+    clearTimeout(SWIPE_PREVIEW_TIMER); SWIPE_PREVIEW_TIMER = 0;
+    main.classList.remove("is-settling");
+    main.classList.add("is-swiping");
+    main.style.setProperty("--swipe-x", `${offset.toFixed(1)}px`);
+  }
+  function resetSwipePreview(immediate = false) {
+    const main = document.querySelector(".main-area"); if (!main) return;
+    clearTimeout(SWIPE_PREVIEW_TIMER); SWIPE_PREVIEW_TIMER = 0;
+    const wasPreviewing = main.classList.contains("is-swiping") || main.classList.contains("is-settling");
+    main.style.removeProperty("--swipe-x");
+    if (immediate || !wasPreviewing || !swipePreviewAllowed()) {
+      main.classList.remove("is-swiping", "is-settling");
+      return;
+    }
+    main.classList.remove("is-swiping");
+    main.classList.add("is-settling");
+    SWIPE_PREVIEW_TIMER = window.setTimeout(() => {
+      main.classList.remove("is-settling");
+      SWIPE_PREVIEW_TIMER = 0;
+    }, 230);
+  }
+  function updateSwipeBoundaryUi() {
+    const root = document.documentElement;
+    const enabled = isSwipeNavEnabled();
+    const idx = NAV_ORDER.indexOf(S.view);
+    root.classList.toggle("swipe-nav-off", !UI_PREFS.swipeNav);
+    root.classList.toggle("swipe-at-first", enabled && idx === 0);
+    root.classList.toggle("swipe-at-last", enabled && idx === NAV_ORDER.length - 1);
+    if (!enabled) {
+      clearSwipeEdgeFlash();
+      hideSwipeGuardHint(true);
+    }
+  }
+  function setSwipeEdgeFlash(side) {
+    const root = document.documentElement;
+    const cls = side === "left" ? "swipe-edge-left" : "swipe-edge-right";
+    if (root.classList.contains(cls)) return;
+    root.classList.remove("swipe-edge-left", "swipe-edge-right");
+    root.classList.add(cls);
+    clearTimeout(SWIPE_EDGE_TIMER); SWIPE_EDGE_TIMER = 0;
+  }
+  function fadeSwipeEdgeFlash(delay = 280) {
+    clearTimeout(SWIPE_EDGE_TIMER);
+    SWIPE_EDGE_TIMER = window.setTimeout(() => {
+      document.documentElement.classList.remove("swipe-edge-left", "swipe-edge-right");
+      SWIPE_EDGE_TIMER = 0;
+    }, delay);
+  }
+  function clearSwipeEdgeFlash() {
+    clearTimeout(SWIPE_EDGE_TIMER); SWIPE_EDGE_TIMER = 0;
+    document.documentElement.classList.remove("swipe-edge-left", "swipe-edge-right");
+  }
+  function armSwipeGuard(dir) {
+    SWIPE_ARM = { dir, until: performance.now() + SWIPE_ARM_WINDOW };
+    clearTimeout(SWIPE_ARM_TIMER);
+    SWIPE_ARM_TIMER = window.setTimeout(() => {
+      if (SWIPE_ARM.dir === dir && performance.now() >= SWIPE_ARM.until - 20) SWIPE_ARM = { dir: 0, until: 0 };
+      SWIPE_ARM_TIMER = 0;
+    }, SWIPE_ARM_WINDOW + 30);
+  }
+  function showSwipeGuardHint(dir) {
+    const hint = $("swipeGuardHint"), text = $("swipeGuardText");
+    if (!hint || !text) return;
+    const idx = NAV_ORDER.indexOf(S.view) + dir;
+    const label = SWIPE_PAGE_LABELS[NAV_ORDER[idx]] || "";
+    text.textContent = `再${dir > 0 ? "左" : "右"}滑一次${label ? " · 切到「" + label + "」" : " · 切换板块"}`;
+    hint.classList.toggle("is-prev", dir < 0);
+    hint.classList.toggle("is-next", dir > 0);
+    const reveal = hint.hidden || !hint.classList.contains("show");
+    hint.hidden = false;
+    if (reveal) { void hint.offsetWidth; hint.classList.add("show"); }
+    clearTimeout(SWIPE_HINT_TIMER);
+    SWIPE_HINT_TIMER = window.setTimeout(() => { hideSwipeGuardHint(); }, SWIPE_ARM_WINDOW);
+  }
+  function hideSwipeGuardHint(immediate = false) {
+    clearTimeout(SWIPE_HINT_TIMER); SWIPE_HINT_TIMER = 0;
+    clearTimeout(SWIPE_ARM_TIMER); SWIPE_ARM_TIMER = 0;
+    SWIPE_ARM = { dir: 0, until: 0 };
+    const hint = $("swipeGuardHint"); if (!hint) return;
+    hint.classList.remove("show");
+    if (immediate) { hint.hidden = true; return; }
+    SWIPE_HINT_TIMER = window.setTimeout(() => {
+      hint.hidden = true; SWIPE_HINT_TIMER = 0;
+    }, 240);
+  }
+  function resetSwipeTracking() {
+    SWIPE.active = false; SWIPE.mode = "idle"; SWIPE.dir = 0; SWIPE.hscroll = null;
+    SWIPE.dx = 0; SWIPE.dy = 0; SWIPE.startX = 0; SWIPE.startY = 0; SWIPE.startT = 0;
+    SWIPE.hintShown = false; SWIPE.armed = false;
+  }
+  function cancelSwipeGesture() {
+    resetSwipePreview(true);
+    resetSwipeTracking();
+    clearSwipeEdgeFlash();
+  }
+  function onSwipeTouchStart(event) {
+    if (!isSwipeNavEnabled() || SWIPE.active) return;
+    if (event.touches?.length !== 1) return;
+    if (!swipeTargetAllowed(event.target)) return;
+    const t = event.touches[0];
+    SWIPE.active = true; SWIPE.startX = t.clientX; SWIPE.startY = t.clientY;
+    SWIPE.dx = 0; SWIPE.dy = 0; SWIPE.startT = performance.now();
+    SWIPE.mode = "pending"; SWIPE.dir = 0; SWIPE.armed = false; SWIPE.hintShown = false;
+    SWIPE.hscroll = nearestHorizontalScroller(event.target);
+  }
+  function onSwipeTouchMove(event) {
+    if (!SWIPE.active) return;
+    if (event.touches?.length !== 1) { cancelSwipeGesture(); return; }
+    const t = event.touches[0];
+    const dx = t.clientX - SWIPE.startX, dy = t.clientY - SWIPE.startY;
+    SWIPE.dx = dx; SWIPE.dy = dy;
+    const mode = SWIPE.mode;
+    if (mode === "abort" || mode === "free") return;
+    if (mode === "pending") {
+      const adx = Math.abs(dx), ady = Math.abs(dy);
+      if (adx < 9 && ady < 9) return;
+      if (ady >= adx * 0.9) { SWIPE.mode = "abort"; return; }
+      const dir = dx < 0 ? 1 : -1;
+      SWIPE.dir = dir;
+      const idx = NAV_ORDER.indexOf(S.view);
+      const targetIdx = idx + dir;
+      const atPageBoundary = targetIdx < 0 || targetIdx >= NAV_ORDER.length;
+      const scroller = SWIPE.hscroll;
+      if (scroller) {
+        const max = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+        const outward = dir === 1 ? scroller.scrollLeft >= max - 2 : scroller.scrollLeft <= 2;
+        if (!outward) { SWIPE.mode = "free"; return; }
+        if (event.cancelable) event.preventDefault();
+        if (atPageBoundary) {
+          SWIPE.mode = "boundary";
+          SWIPE_ARM = { dir: 0, until: 0 };
+          hideSwipeGuardHint(true);
+          setSwipeEdgeFlash(dir > 0 ? "right" : "left");
+          applySwipePreview(swipeBoundaryOffset(dx));
+          return;
+        }
+        if (SWIPE_ARM.dir === dir && performance.now() < SWIPE_ARM.until) {
+          SWIPE.mode = "page"; SWIPE.armed = true;
+          hideSwipeGuardHint(true);
+          applySwipePreview(swipePreviewOffset(dx));
+          return;
+        }
+        if (Math.abs(dx) >= SWIPE_MIN_EDGE) {
+          SWIPE.mode = "guard";
+          if (!SWIPE.hintShown) { showSwipeGuardHint(dir); SWIPE.hintShown = true; }
+        } else {
+          SWIPE.mode = "guard-pending";
+        }
+        return;
+      }
+      if (atPageBoundary) {
+        SWIPE.mode = "boundary";
+        SWIPE_ARM = { dir: 0, until: 0 };
+        hideSwipeGuardHint(true);
+        setSwipeEdgeFlash(dir > 0 ? "right" : "left");
+        if (event.cancelable) event.preventDefault();
+        applySwipePreview(swipeBoundaryOffset(dx));
+        return;
+      }
+      SWIPE.mode = "page"; SWIPE.armed = false;
+      if (event.cancelable) event.preventDefault();
+      applySwipePreview(swipePreviewOffset(dx));
+      return;
+    }
+    if (mode === "guard-pending") {
+      if (event.cancelable) event.preventDefault();
+      if (Math.abs(dx) >= SWIPE_MIN_EDGE) {
+        SWIPE.mode = "guard";
+        if (!SWIPE.hintShown) { showSwipeGuardHint(SWIPE.dir); SWIPE.hintShown = true; }
+      }
+      return;
+    }
+    if (mode === "guard") { if (event.cancelable) event.preventDefault(); return; }
+    if (mode === "page") {
+      if (event.cancelable) event.preventDefault();
+      applySwipePreview(swipePreviewOffset(dx));
+      return;
+    }
+    if (mode === "boundary") {
+      if (event.cancelable) event.preventDefault();
+      setSwipeEdgeFlash(SWIPE.dir > 0 ? "right" : "left");
+      applySwipePreview(swipeBoundaryOffset(dx));
+    }
+  }
+  function onSwipeTouchEnd(event) {
+    if (!SWIPE.active) return;
+    const t = event.changedTouches?.[0];
+    if (t) { SWIPE.dx = t.clientX - SWIPE.startX; SWIPE.dy = t.clientY - SWIPE.startY; }
+    const mode = SWIPE.mode, dir = SWIPE.dir, armed = SWIPE.armed;
+    const effective = dir ? dir * (-SWIPE.dx) : 0;
+    const absDx = Math.abs(SWIPE.dx);
+    const elapsed = Math.max(1, performance.now() - SWIPE.startT);
+    const velocity = Math.max(0, effective) / elapsed;
+    const shouldSuppress = absDx > 12 || ["free", "guard", "guard-pending", "page", "boundary"].includes(mode);
+    if (shouldSuppress) SWIPE.suppressClickUntil = performance.now() + 420;
+    const idx = NAV_ORDER.indexOf(S.view);
+    const target = (mode === "page" && dir) ? NAV_ORDER[idx + dir] : null;
+    const switchNow = mode === "page" && target && (effective >= SWIPE_SWITCH_PX || (effective >= 24 && velocity >= 0.55));
+    if (switchNow) {
+      resetSwipePreview(true);
+      hideSwipeGuardHint(true);
+      clearSwipeEdgeFlash();
+      resetSwipeTracking();
+      switchView(target, { source: "swipe", direction: dir });
+      return;
+    }
+    if (mode === "guard" || (mode === "guard-pending" && effective >= SWIPE_MIN_EDGE)) {
+      resetSwipePreview(true);
+      armSwipeGuard(dir);
+      showSwipeGuardHint(dir);
+    } else if (mode === "boundary") {
+      resetSwipePreview(false);
+      fadeSwipeEdgeFlash(280);
+    } else if (mode === "page") {
+      resetSwipePreview(false);
+      if (armed) { armSwipeGuard(dir); showSwipeGuardHint(dir); }
+    } else {
+      resetSwipePreview(true);
+    }
+    resetSwipeTracking();
+  }
+  function onSwipeTouchCancel() {
+    if (!SWIPE.active) return;
+    resetSwipePreview(false);
+    fadeSwipeEdgeFlash(120);
+    resetSwipeTracking();
+  }
+  function initSwipeGestures() {
+    if (SWIPE_INITIALIZED) return;
+    SWIPE_INITIALIZED = true;
+    document.addEventListener("touchstart", onSwipeTouchStart, { passive: true });
+    document.addEventListener("touchmove", onSwipeTouchMove, { passive: false });
+    document.addEventListener("touchend", onSwipeTouchEnd, { passive: true });
+    document.addEventListener("touchcancel", onSwipeTouchCancel, { passive: true });
+    // Swiping across a table row must not open the stock drawer / trigger a card click.
+    document.addEventListener("click", (event) => {
+      if (SWIPE.suppressClickUntil && performance.now() <= SWIPE.suppressClickUntil) {
+        SWIPE.suppressClickUntil = 0;
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }, true);
+    // A genuine tap after a guarded swipe cancels the "swipe again" window.
+    document.addEventListener("click", () => {
+      if (!SWIPE.active) hideSwipeGuardHint(true);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !SWIPE.active) hideSwipeGuardHint(true);
+    });
+    window.addEventListener("resize", () => {
+      if (SWIPE.active) cancelSwipeGesture();
+      updateSwipeBoundaryUi();
+    }, { passive: true });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) { cancelSwipeGesture(); hideSwipeGuardHint(true); }
+    });
+    updateSwipeBoundaryUi();
   }
 
   // ======================================================================
@@ -3684,7 +4040,7 @@
     if (action === "llm") { if (!isAdmin()) { toast("仅管理员可配置模型", "info"); return; } openLlmDialog(); return; }
     if (action === "refresh") { refreshAll(); return; }
     if (action === "tips") {
-      toast("使用提示：App 已内置固定服务器地址并自动连接；新版本会在后台自动下载，完成后提示安装。账号登录一次后会话 30 天滑动续期；可在“账号与安全”开启两步验证（TOTP）。底部 5 项导航（决策 / 选股 / AI策略 / 交易 / 我的）；K 线支持双指/滚轮缩放、拖动平移、全屏与十字光标；Android 返回键逐级关闭弹窗、抽屉与子页面。", "info", 8600);
+      toast("使用提示：空白区域左右滑可切换 5 个主页面（首/末页会亮起白色边条提示已到边界）；在股票横滑表格、行情条等区域滑动时先滚动内容，到边缘后第一次只显示“再滑一次”提示，3 秒内再滑一次才切换板块。可在“我的 → 体验与偏好”调整动效、横滑、启动默认页、行情自动刷新和本地缓存。App 内置固定服务器地址；新版本后台下载后提示安装；账号会话 30 天滑动续期，可在“账号与安全”开启两步验证（TOTP）。", "info", 9800);
       return;
     }
     if (action === "about") {
@@ -4278,6 +4634,7 @@
     finally { S.simBusy = false; renderLab(); }
   }
   async function pollMarket() {
+    if (!UI_PREFS.autoRefresh) return;
     if (S.polling || S.refreshing || document.hidden || !S.data) return;
     S.polling = true;
     try {
@@ -4334,6 +4691,26 @@
         applyLabFilterChange();
       });
     }
+    const prefSwipe = $("prefSwipeNav");
+    if (prefSwipe) prefSwipe.addEventListener("change", () => {
+      saveUiPrefs({ swipeNav: prefSwipe.checked });
+      applyUiPrefsToDocument();
+      if (!prefSwipe.checked) { cancelSwipeGesture(); hideSwipeGuardHint(true); }
+      renderUiPrefsUi();
+      toast(prefSwipe.checked ? "已开启横滑切换板块。" : "已关闭横滑切换板块。", "info", 2400);
+    });
+    const prefAuto = $("prefAutoRefresh");
+    if (prefAuto) prefAuto.addEventListener("change", () => {
+      saveUiPrefs({ autoRefresh: prefAuto.checked });
+      if (prefAuto.checked) { pollMarket(); toast("已开启行情自动刷新（约每 10 秒检查一次）。", "info", 2600); }
+      else toast("已关闭行情自动刷新；仍可在需要时手动刷新。", "info", 2800);
+    });
+    const prefStart = $("prefStartView");
+    if (prefStart) prefStart.addEventListener("change", () => {
+      if (!UI_START_VIEWS.includes(prefStart.value)) { prefStart.value = UI_PREFS.startView; return; }
+      saveUiPrefs({ startView: prefStart.value });
+      toast(`启动默认页已设为“${UI_START_VIEW_LABELS[UI_PREFS.startView]}”，下次打开或刷新后生效。`, "info", 3000);
+    });
     document.addEventListener("click", async (event) => {
       const nav = event.target.closest("[data-view]");
       if (nav) { switchView(nav.dataset.view); return; }
@@ -4529,6 +4906,10 @@
       if (convPin) { togglePinConversation(convPin.dataset.convPin); return; }
       const convDel = event.target.closest("[data-conv-del]");
       if (convDel) { deleteConversation(convDel.dataset.convDel); return; }
+      const prefChoice = event.target.closest("[data-pref-choice='motion']");
+      if (prefChoice) { setMotionPreference(prefChoice.dataset.prefValue); return; }
+      if (event.target.closest("#prefResetBtn")) { resetUiPrefs(); return; }
+      if (event.target.closest("#prefClearCache")) { clearLocalCaches($("prefClearCache")); return; }
       const mobileAction = event.target.closest("[data-mobile-action]");
       if (mobileAction) { handleMobileAction(mobileAction.dataset.mobileAction); return; }
       if (event.target.closest("#userChip")) { openAccountDialog(); return; }
@@ -4809,6 +5190,8 @@
     S.reviewState = null; S.reviewBusy = false; S.reviewLoaded = false;
     S.detail = null; S.detailSymbol = null; S.searchResults = []; S.searchFocus = -1;
     S.paperListOnly = false; AUTH_ACTIVE_SESSIONS = null;
+    STARTUP_VIEW_APPLIED = false;
+    try { hideSwipeGuardHint(true); clearSwipeEdgeFlash(); resetSwipePreview(true); resetSwipeTracking(); } catch (_) { /* ignore */ }
     try { resetKlineChart(); } catch (_) { /* ignore */ }
     try { $("searchDropdown").hidden = true; } catch (_) { /* ignore */ }
   }
@@ -5479,6 +5862,22 @@
     hideAuthGate();
     try { await loadInitialData(); }
     finally { AUTH_BOOTING = false; }
+    applyStartupView();
+  }
+  function resolveStartupView() {
+    const pref = UI_PREFS.startView;
+    if (pref === "last") return UI_VIEW_IDS.includes(UI_PREFS.lastView) ? UI_PREFS.lastView : "terminal";
+    return UI_VIEW_IDS.includes(pref) ? pref : "terminal";
+  }
+  function applyStartupView() {
+    if (STARTUP_VIEW_APPLIED) return;
+    STARTUP_VIEW_APPLIED = true;
+    const target = resolveStartupView();
+    if (target !== S.view && VIEW_META[target]) switchView(target, { source: "boot" });
+    else {
+      if (target === "profile") renderProfileView();
+      updateSwipeBoundaryUi();
+    }
   }
 
   // ---------------- V3.9.2 Android in-app updater ----------------
@@ -5751,10 +6150,88 @@
     if (!CURRENT_USER) return;
     switchView("profile");
   }
+  // ---------------- V3.9.4 experience preferences UI ----------------
+  function renderUiPrefsUi() {
+    $$("[data-pref-choice='motion']").forEach((btn) => {
+      const on = btn.dataset.prefValue === UI_PREFS.motion;
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.classList.toggle("active", on);
+    });
+    const swipe = $("prefSwipeNav"); if (swipe) swipe.checked = Boolean(UI_PREFS.swipeNav);
+    const auto = $("prefAutoRefresh"); if (auto) auto.checked = Boolean(UI_PREFS.autoRefresh);
+    const start = $("prefStartView"); if (start) start.value = UI_PREFS.startView;
+    updateSwipeBoundaryUi();
+  }
+  let CACHE_HINT_SEQ = 0;
+  async function refreshCacheHint(prefix = "") {
+    const el = $("prefCacheHint"); if (!el) return;
+    const seq = ++CACHE_HINT_SEQ;
+    let usage = null;
+    try {
+      const est = await navigator.storage?.estimate?.();
+      usage = Number.isFinite(Number(est?.usage)) ? Number(est.usage) : null;
+    } catch (_) { usage = null; }
+    if (seq !== CACHE_HINT_SEQ) return;
+    if (usage !== null) {
+      const text = usage >= 1048576 ? `${(usage / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(usage / 1024))} KB`;
+      el.textContent = `${prefix ? prefix + " · " : ""}本机占用约 ${text}；清理不会退出登录`;
+    } else if (prefix) {
+      el.textContent = prefix;
+    }
+  }
+  function setMotionPreference(value) {
+    if (!UI_MOTION_VALUES.includes(value) || UI_PREFS.motion === value) return;
+    saveUiPrefs({ motion: value });
+    applyUiPrefsToDocument();
+    if (value !== "soft") { resetSwipePreview(true); hideSwipeGuardHint(true); }
+    renderUiPrefsUi();
+    const hint = value === "soft" ? "轻柔过渡" : value === "lite" ? "去掉切页动画" : "关闭动效";
+    toast(`界面动效已切换为“${UI_MOTION_LABELS[value]}”（${hint}）。`, "info", 2400);
+  }
+  function resetUiPrefs() {
+    const wasAuto = UI_PREFS.autoRefresh;
+    saveUiPrefs({ motion: "soft", swipeNav: true, startView: "last", autoRefresh: true, lastView: UI_PREFS.lastView });
+    applyUiPrefsToDocument();
+    resetSwipePreview(true);
+    hideSwipeGuardHint(true);
+    renderUiPrefsUi();
+    if (!wasAuto) pollMarket();
+    toast("已恢复默认界面偏好：动效柔和、横滑开启、启动页跟随上次、行情自动刷新开启。", "info", 3600);
+  }
+  async function clearLocalCaches(button) {
+    if (button?.disabled) return;
+    if (!window.confirm("清理本地行情缓存与离线资源？\n\n不会退出登录，也不会清除账号、策略参数或偏好设置。")) return;
+    if (button) { button.disabled = true; button.textContent = "清理中…"; }
+    let ok = true;
+    try {
+      const db = await idbOpenMarketCache();
+      await new Promise((resolve) => {
+        try {
+          const tx = db.transaction("kv", "readwrite");
+          tx.objectStore("kv").clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        } catch (_) { resolve(); }
+      });
+      try { db.close(); } catch (_) { /* ignore */ }
+    } catch (_) { ok = false; }
+    try {
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+    } catch (_) { ok = false; }
+    if (button) { button.disabled = false; button.textContent = "清理"; }
+    await refreshCacheHint(ok ? "已清理本地缓存" : "部分缓存未能清理");
+    toast(ok ? "本地行情缓存与离线资源已清理；登录状态与偏好设置已保留。" : "部分缓存未能清理，请稍后重试。", ok ? "success" : "error", 3600);
+  }
   function renderProfileView() {
     applyRoleUi();
     loadProfileSummary();
     loadTotpStatus();
+    renderUiPrefsUi();
+    refreshCacheHint();
     renderUpdaterUi();
     maybePromptUpdateReady();
   }
@@ -6139,7 +6616,7 @@
   window.__handleAndroidBack = handleAndroidBack;
 
   async function init() {
-    bindEvents(); updateClock(); initNavGlider();
+    bindEvents(); updateClock(); initNavGlider(); initSwipeGestures(); renderUiPrefsUi();
     window.addEventListener("resize", () => {
       if (S.view !== "trade") return;
       if (S.tradeTab === "strategies" && S.labDetail?.id === S.labSelectedId) drawLabEquityChart("labEquityCanvas", S.labDetail.full?.equity || []);

@@ -1,5 +1,21 @@
 # Changelog
 
+## V3.9.4 — 2026-12-29 上午 · 柔和切页 · 横滑切板块与边界白条 · 看股防误触 · 大导航 · 体验与偏好
+
+- **切页不再闪白**：去掉主页面与子页面 opacity/缩放动画及标题/副标题淡入；点击切页改为纯 `translateY(5px)→0` 0.2s 轻落位（`viewSettle`），滑动切页仅从对应侧 13px 进入 0.24s（`viewSwipeIn`）；启动/刷新不播放入场动画（`data-nav-source="boot"`）；全程 `opacity=1`，结束后 `transform:none`。保留导航 glider 0.44s 滑动、AI 内容重建延后两帧。
+- **横滑切换主页面**：移动端触摸横滑 `决策↔选股↔AI策略↔交易↔我的`，左滑下一板块、右滑上一板块；方向角度锁、44px 或“24px+快甩”阈值、轻拖最多 26px 跟随、420ms click 抑制（避免滑表格后误开个股抽屉）。按钮/输入/画布/弹窗/抽屉内不起手；纵向滚动不受影响。
+- **边界小白条**：第一页左侧、最后一页右侧常驻淡白竖条；向外继续滑时变长变亮并显示“已是第一页/已是最后一页”，只做 9px 内橡胶回弹、绝不切换；中间页不显示；登录页/关闭横滑时隐藏。
+- **横滑看股防误触**：通用识别 `overflow-x:auto/scroll` 的横向滚动容器（选股全市场表、策略库/交易表、行情条、AI 横滑对话列表等）。未到边缘时完全交给原生滚动；到边缘第一次继续外滑（≥26px）只显示底部图形提示“再左滑一次 · 切到「AI策略」”并开启 3 秒窗口；3 秒内第二次同向滑动才切页；超时/点击他处需重新两次；首/末页优先按小白条处理。
+- **底部导航放大**：手机导航条 58→70px、项高 40→56px、图标约 17–20→24px（320px 为 23px、430px 为 26px）、文字约 8–9.5→约 11.8px 加粗（320px 仍 11px）；非激活色提亮、激活金色胶囊与图标投影更明显；修复 `.side-nav` 继承桌面 `padding-top:12px` 导致图标被压缩的问题；`--mobile-nav-h` 同步 70px。
+- **体验与偏好（我的新增面板）**：界面动效（柔和/精简/关闭）、横滑切换板块、启动默认页（上次停留/决策/选股/AI策略/交易/我的，下次打开生效）、行情自动刷新（约 10 秒轻量轮询可关，开启立即检查）、本地缓存清理（IndexedDB 行情快照 + Service Worker 离线缓存；保留登录与偏好）、“恢复默认”。存 `localStorage["quantdesk_ui_prefs_v1"]`，按设备保存，不影响账号安全/其他设备；只清缓存不会退出登录。
+- **测试/修复**：新增 `build/v394_ui_smoke.py` **34/34**（触屏模拟下验证切页/边界/看股防误触/偏好/导航尺寸/320–430px/无闪 opacity=1/reduced-motion/桌面回归）；pytest **140 passed**；dev `verify.py` **31/31**。修复 `scripts/build_apk.ps1` 在未映射 `Q:` 时 `Join-Path` 抛 `DriveNotFoundException` 的问题（改用字面路径检查并自动 `subst`，保留 UTF-8 BOM）——本次在重启后的机器上首次遇到并修复。修复 T+1 测试跨日误报（固定测试时钟 `now_cn=2026-12-28`，不改账本逻辑）。
+- **版本/产物**：`3.9.4` / schema `13`（无迁移）/ APK **3.9.4 (versionCode 44，4.16MB / 4,359,676 字节，SHA-256 `617e353cc7aa37898c343a77d1709dfeb90ac68b706b5947d2aed91566bec4c7`，同 debug 签名 `c5eeb8a7…2078b`)** / EXE **82.95MB（86,978,406 字节，SHA-256 `58b91dd7bed5a607d4ae3fd0d87cd617d7823545558a62259fd53f18a8d94182`）** / SW `quantdesk-shell-v3.9.4` / 新增 `v13.css?v=3.9.4`；`index.html`、`app.js?v=3.9.4`、`v13.css`、`v12.css`、`sw.js`、`admin.js` 已核对与 APK 内嵌一致；`classes4.dex` 仍包含 `AppUpdaterPlugin`。
+- **部署**：`update_backend.ps1 -NoToken` 已把 3.9.4 部署到 `C:\Users\Public\QuantDesk`（本地 `/api/health`=3.9.4/schema 13）；APK + `latest.json` 已发布到生产更新目录（08:48:32）；公网 `https://quantai.dpdns.org` 已恢复，公网 `/api/health`=3.9.4/schema 13，更新接口 3.9.2(42)/3.9.3(43)→available、3.9.4(44)→current，公网 APK 下载与清单/本地一致。
+- **生产数据本地核验 23/23**（`build/v394_local_verify.py`）：安全头/HSTS、版本化 root/app/v13/admin/sw、feed、APK/EXE 与构建一致、原生壳真实登录、放大导航、切页 opacity=1、偏好面板/动效切换、首末页边界、看股首次提示/第二次切页、桌面回归；账号 5 / 报告 14 / 资金流 29340 基线保留、活跃会话 9→9、诊断会话清理。
+- **公网外部核验 23/23**（`build/v394_external_verify.py`，08:55）：真实 HTTPS/Cloudflare 边缘（cf-ray、HSTS）；公网 root/app.js/v13/admin/sw；更新 42/43→44；公网 APK 下载 4,359,676 字节、SHA-256 与清单/本地一致且 `no-store`；公网真实登录、原生壳无弹窗、放大导航、切页 opacity=1 与无标题淡入、偏好 5 项、首末页边界白条、横滑到选股、看股第一次提示不切/第二次切到 AI策略、桌面回归；账号 5 / 报告 14 / 资金流 29340 保留、活跃会话 9→9、诊断会话清理。
+- **外部链路事件（已恢复）**：08:35 起本机 FlClash 所有节点显示“超时”，系统 DNS 返回 fake-IP（198.18.0.x），Cloudflare 隧道重试但暂时无法连出；08:52 代理恢复后隧道自动重连（08:52:50 注册成功），公网恢复。并非代码或后端故障；若以后再遇节点超时，重新连接/更新 FlClash 节点即可。
+- **截图**：`124-mobile-v394-decision.png`、`125-mobile-v394-prefs.png`、`126-mobile-v394-swipe-guard.png`、`127-mobile-v394-edge-bar.png`、`128-desktop-v394-decision.png`。
+
 ## V3.9.3 — 2026-12-28 晚 · 导航平滑切换 · AI策略导航中性化 · 策略库检索 · UI 优化
 
 - **导航平滑切换（无蓝光）**：新增唯一的 `.nav-glider` 滑动指示器（桌面纵向、手机横向；0.44s `cubic-bezier(.22,1,.36,1)`，`ResizeObserver` 自适应），取代逐项硬切的 active 下划线/底色；主导航项补充 `aria-current="page"`。全局移除 `-webkit-tap-highlight-color` 点击蓝光，`focus:not(:focus-visible)` 隐藏轮廓，键盘 `focus-visible` 仍为金色；按压只做轻微图标缩放，无闪烁。

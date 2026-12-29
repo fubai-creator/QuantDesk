@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="description" content="量策 QuantDesk V3：沪深A股+场内基金多因子研究、大单成本获利、流式AI与真实QMT券商网关">
   <meta name="theme-color" content="#08111d">
-<title>量策 QuantDesk V3.9.3 · 自动更新 · 平滑导航 · 两步验证 · 选股 · 规则交易 · AI策略 · 我的</title>
+<title>量策 QuantDesk V3.9.4 · 横滑切换 · 大图标导航 · 偏好设置 · 自动更新 · 两步验证 · 选股 · 规则交易 · AI策略 · 我的</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="/assets/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/assets/icon-192.png">
@@ -21,6 +21,7 @@
 <link rel="stylesheet" href="/assets/v10.css">
   <link rel="stylesheet" href="/assets/v11.css">
   <link rel="stylesheet" href="/assets/v12.css?v=3.9.3">
+  <link rel="stylesheet" href="/assets/v13.css?v=3.9.4">
 </head>
 <body>
   <!-- ======================= V3.6 AUTH GATE · first-run setup / login / register ======================= -->
@@ -31,7 +32,7 @@
           <span class="auth-brand-glyph" aria-hidden="true">
             <svg viewBox="0 0 40 40"><path d="M8 8h18a7 7 0 0 1 7 7v10a7 7 0 0 1-7 7H15a7 7 0 0 1-7-7V8Z" fill="none" stroke="currentColor" stroke-width="2.3"/><path d="m23 23 9 9" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><path d="M12 20v-3m4 3v-6m4 6v-9m4 9v-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           </span>
-<span class="auth-brand-word"><strong>量策 QuantDesk</strong><small>V3.9.3 · RESEARCH → RULE TRADE</small></span>
+<span class="auth-brand-word"><strong>量策 QuantDesk</strong><small>V3.9.4 · RESEARCH → RULE TRADE</small></span>
         </div>
         <div class="auth-hero-copy">
           <span class="panel-eyebrow">RESEARCH · STRATEGY · DISCIPLINE</span>
@@ -93,7 +94,7 @@
         <p class="auth-server-note">默认自动连接固定服务器，无需填写服务器地址或访问口令；输入个人账号密码登录一次，之后由设备会话自动保持登录。仅私有部署启用访问口令时，才需要在“服务器连接（高级）”填写；忘记密码请联系管理员重置。</p>
       </section>
     </div>
-    <p class="auth-copyright">量策 QuantDesk V3.9.3 · 本地优先 · 仅供研究与纪律辅助，不构成投资建议</p>
+    <p class="auth-copyright">量策 QuantDesk V3.9.4 · 本地优先 · 仅供研究与纪律辅助，不构成投资建议</p>
   </div>
 
   <div id="app" class="app-shell">
@@ -136,7 +137,7 @@
       <button class="sidebar-gear" id="openStrategySettingsSide" type="button" aria-label="策略参数" title="策略参数">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Zm8.1 4.8.1-.9-.1-1 .1-.3 1.9-1.5-1.9-3.3-2.3.9c-.5-.4-1.1-.8-1.7-1l-.4-2.5h-3.8l-.4 2.5c-.6.2-1.2.6-1.7 1l-2.3-.9-1.9 3.3L7.7 11l.1.3-.1 1 .1.9-.1.3-1.9 1.5 1.9 3.3 2.3-.9c.5.4 1.1.8 1.7 1l.4 2.5h3.8l.4-2.5c.6-.2 1.2-.6 1.7-1l2.3.9 1.9-3.3-1.9-1.5Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" transform="translate(0 -.8) scale(.95)"/></svg>
       </button>
-<div class="sidebar-version">v3.9.3 · AUTO UPDATE</div>
+<div class="sidebar-version">v3.9.4 · SWIPE READY</div>
     </aside>
 
     <div class="workspace">
@@ -181,7 +182,7 @@
 
       <div id="warningBanner" class="top-warning" hidden></div>
 
-      <main class="main-area">
+      <main class="main-area" data-nav-source="boot">
         <!-- ======================= TERMINAL ======================= -->
         <section class="view active" id="view-terminal">
           <div class="market-cards">
@@ -794,6 +795,45 @@
         </div>
       </div>
             </article>
+            <article class="panel profile-panel prefs-panel" id="prefsPanel">
+              <div class="profile-section">
+                <div class="profile-section-title"><span>体验与偏好</span><em>EXPERIENCE</em><button type="button" id="prefResetBtn" class="prefs-reset">恢复默认</button></div>
+                <div class="prefs-list">
+                  <div class="pref-row">
+                    <div class="pref-copy"><b>界面动效</b><small>柔和过渡 / 精简 / 关闭；切页不再整页闪白</small></div>
+                    <div class="pref-segment" role="group" aria-label="界面动效">
+                      <button type="button" class="pref-seg" data-pref-choice="motion" data-pref-value="soft" aria-pressed="true">柔和</button>
+                      <button type="button" class="pref-seg" data-pref-choice="motion" data-pref-value="lite" aria-pressed="false">精简</button>
+                      <button type="button" class="pref-seg" data-pref-choice="motion" data-pref-value="off" aria-pressed="false">关闭</button>
+                    </div>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy"><b>横滑切换板块</b><small>左右滑屏切换主页面；横滑看股时第一次只提示，3 秒内再滑一次才切换</small></div>
+                    <label class="pref-switch"><input type="checkbox" id="prefSwipeNav" role="switch" aria-label="横滑切换板块" checked><span class="pref-switch-track" aria-hidden="true"></span></label>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy"><b>启动默认页</b><small>下次打开 App 或刷新后进入的页面</small></div>
+                    <select id="prefStartView" class="pref-select" aria-label="启动默认页">
+                      <option value="last">上次停留</option>
+                      <option value="terminal">决策</option>
+                      <option value="select">选股</option>
+                      <option value="ai">AI策略</option>
+                      <option value="trade">交易</option>
+                      <option value="profile">我的</option>
+                    </select>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy"><b>行情自动刷新</b><small>约每 10 秒检查轻量行情更新（仅本机）</small></div>
+                    <label class="pref-switch"><input type="checkbox" id="prefAutoRefresh" role="switch" aria-label="行情自动刷新" checked><span class="pref-switch-track" aria-hidden="true"></span></label>
+                  </div>
+                  <div class="pref-row">
+                    <div class="pref-copy"><b>本地缓存</b><small id="prefCacheHint" aria-live="polite">行情快照与离线资源；清理不会退出登录</small></div>
+                    <button type="button" id="prefClearCache" class="btn btn-outline btn-small">清理</button>
+                  </div>
+                </div>
+                <p class="prefs-foot">偏好仅保存在本机浏览器 / App，不影响账号安全设置；换设备需重新设置。</p>
+              </div>
+            </article>
             <article class="panel profile-panel update-panel" id="updatePanel">
               <div class="panel-head mini">
                 <div><span class="panel-eyebrow">APP UPDATE</span><h2>应用更新</h2></div>
@@ -820,17 +860,17 @@
         <div class="profile-list">
           <button type="button" class="profile-item" data-mobile-action="about">
             <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 10.8v5.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="7.8" r="1.1" fill="currentColor"/></svg></span>
-          <span class="profile-item-text"><b>关于 QuantDesk</b><small>版本 3.9.3 · SQLite schema 13 · 更新说明</small></span>
+          <span class="profile-item-text"><b>关于 QuantDesk</b><small>版本 3.9.4 · SQLite schema 13 · 更新说明</small></span>
             <span class="profile-chevron" aria-hidden="true">›</span>
           </button>
           <button type="button" class="profile-item" data-mobile-action="tips">
             <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.4a6 6 0 0 0-3.6 10.8c.5.4.8 1 .8 1.6V17h5.6v-1.2c0-.6.3-1.2.8-1.6A6 6 0 0 0 12 3.4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.6 20.2h4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
-            <span class="profile-item-text"><b>使用提示</b><small>K 线缩放/全屏 · 返回键层级 · 账号会话与设备安全</small></span>
+            <span class="profile-item-text"><b>使用提示</b><small>横滑切板块 · K 线缩放/全屏 · 返回键层级 · 账号会话与设备安全</small></span>
             <span class="profile-chevron" aria-hidden="true">›</span>
           </button>
         </div>
       </div>
-      <p class="mobile-menu-note">量策 QuantDesk V3.9.3 · 自动更新 · 平滑导航 · 两步验证 TOTP · 选股 / 规则交易 / 策略库 / 影子盘 / 复盘，不构成投资建议。</p>
+      <p class="mobile-menu-note">量策 QuantDesk V3.9.4 · 横滑切换板块 · 大图标导航 · 偏好设置 · 自动更新 · 两步验证 TOTP · 选股 / 规则交易 / 策略库 / 影子盘 / 复盘，不构成投资建议。</p>
             </article>
             
           </div>
@@ -1052,6 +1092,12 @@
 
   <div id="globalLoading" class="global-loading" hidden><div class="loading-card"><div class="quant-loader"><i></i><i></i><i></i><b></b></div><strong id="loadingTitle">正在计算全市场…</strong><span id="loadingDetail">全市场快照 → 六因子初筛 → 订单流/筹码/情绪深研</span></div></div>
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
-<script src="/assets/app.js?v=3.9.3"></script>
+  <div id="swipeEdgeLeft" class="swipe-edge-bar left" aria-hidden="true"><span class="swipe-edge-label">已是第一页</span></div>
+  <div id="swipeEdgeRight" class="swipe-edge-bar right" aria-hidden="true"><span class="swipe-edge-label">已是最后一页</span></div>
+  <div id="swipeGuardHint" class="swipe-guard-hint" role="status" aria-live="polite" hidden>
+    <span class="swipe-hint-chevrons" aria-hidden="true"><svg viewBox="0 0 26 14" width="24" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2 2 7l5 5M14 2 9 7l5 5"/></svg></span>
+    <span id="swipeGuardText">再滑一次 · 切换板块</span>
+  </div>
+<script src="/assets/app.js?v=3.9.4"></script>
 </body>
 </html>

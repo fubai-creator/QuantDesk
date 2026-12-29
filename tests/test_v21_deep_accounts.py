@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
@@ -120,7 +120,10 @@ def temp_ledger(tmp_path, monkeypatch):
     return tmp_path / "quantdesk_test.db"
 
 
-def test_sqlite_trade_ledger_fees_t1_and_audit_chain(temp_ledger):
+def test_sqlite_trade_ledger_fees_t1_and_audit_chain(temp_ledger, monkeypatch):
+    # Account snapshots compute "today bought" from now_cn(); pin the clock so this T+1 test is
+    # deterministic on any calendar date (trade dates below are 2026-12-28/29).
+    monkeypatch.setattr(acct, "now_cn", lambda: datetime(2026, 12, 28, 15, 0, tzinfo=timezone(timedelta(hours=8))))
     created = acct.create_account({"name": "测试模拟", "account_type": "paper", "initial_cash": 100_000.0})
     aid = created["id"]
     assert created["account_type"] == "paper" and created["cash"] == 100_000.0

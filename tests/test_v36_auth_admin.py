@@ -2127,14 +2127,14 @@ def test_app_update_manifest_download_and_public_access(api_env, monkeypatch):
     assert client.get("/api/app/download").status_code == 404
 
     apk = b"PK\x03\x04 fake quantdesk apk payload for updater contract tests"
-    apk_path = updates / "QuantDesk-3.9.3.apk"
+    apk_path = updates / "QuantDesk-3.9.4.apk"
     apk_path.write_bytes(apk)
     digest = hashlib.sha256(apk).hexdigest()
     manifest = {
         "platform": "android",
-        "version": "3.9.3",
-        "versionCode": 43,
-        "fileName": "QuantDesk-3.9.3.apk",
+        "version": "3.9.4",
+        "versionCode": 44,
+        "fileName": "QuantDesk-3.9.4.apk",
         "size": len(apk),
         "sha256": digest,
         "publishedAt": "2026-12-28T20:45:00+08:00",
@@ -2142,17 +2142,17 @@ def test_app_update_manifest_download_and_public_access(api_env, monkeypatch):
     }
     (updates / "latest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
-    # Old client (versionCode 42) sees the update; the new version (43) is up to date.
-    old = client.get("/api/app/update?platform=android&version_code=41")
+    # Old client (versionCode 43) sees the update; the new version (44) is up to date.
+    old = client.get("/api/app/update?platform=android&version_code=43")
     assert old.status_code == 200
     data = old.json()
     assert data["update_available"] is True
     latest = data["latest"]
-    assert latest["version"] == "3.9.3" and latest["versionCode"] == 43
+    assert latest["version"] == "3.9.4" and latest["versionCode"] == 44
     assert latest["sha256"] == digest and latest["size"] == len(apk)
-    assert latest["downloadUrl"] == "/api/app/download?v=3.9.3"
+    assert latest["downloadUrl"] == "/api/app/download?v=3.9.4"
     assert latest["notes"] == "自动更新测试"
-    current = client.get("/api/app/update?platform=android&version_code=43")
+    current = client.get("/api/app/update?platform=android&version_code=44")
     assert current.status_code == 200 and current.json()["update_available"] is False
 
     # Download is public, returns exact bytes + checksum headers, and rejects stale versions.

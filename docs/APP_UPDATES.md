@@ -1,4 +1,4 @@
-# QuantDesk Android 应用内更新（V3.9.3）
+# QuantDesk Android 应用内更新（V3.9.4）
 
 > 目标：不再每次让用户“传 APK → 手机上点安装”。3.9.2 起，旧客户端启动时会自动检查服务器更新，**后台下载新版 APK、校验 SHA-256，下载完成后提示一次系统安装确认**；后续版本无需再手动传文件。
 >
@@ -6,9 +6,9 @@
 
 ## 1. 最后需要手动装机一次
 
-- **3.9.1 及更早 APK 没有更新器代码**，无法被服务器“推送”升级；必须手动安装一次 **3.9.2+ APK**（当前可直接安装 **3.9.3**，覆盖安装、保留数据）。
-- 从 **3.9.2 起**，安装 3.9.3 / 3.9.4… 时：App 自动检查 → 自动后台下载 → 校验 → 提示安装，无需再传 APK 文件。**3.9.3 已发布，已装 3.9.2 的手机可直接通过 App 内更新到 3.9.3。**
-- 如果当前手机是 3.9.0/3.9.1：直接安装 3.9.3（或先装 3.9.2 再自动升 3.9.3）即可，属于最后一次手动步骤。
+- **3.9.1 及更早 APK 没有更新器代码**，无法被服务器“推送”升级；必须手动安装一次 **3.9.2+ APK**（当前可直接安装 **3.9.4**，覆盖安装、保留数据）。
+- 从 **3.9.2 起**，安装 3.9.3 / 3.9.4… 时：App 自动检查 → 自动后台下载 → 校验 → 提示安装，无需再传 APK 文件。**3.9.4 已发布，已装 3.9.2/3.9.3 的手机可直接通过 App 内更新到 3.9.4。**
+- 如果当前手机是 3.9.0/3.9.1：直接安装 3.9.4（或先装 3.9.2/3.9.3 再自动升 3.9.4）即可，属于最后一次手动步骤。
 
 ## 2. 客户端流程（3.9.2+）
 
@@ -39,7 +39,7 @@
 ```
 updates/
   latest.json                  # 当前发布版本清单
-  QuantDesk-3.9.3.apk          # 对应 APK（按版本命名）
+  QuantDesk-3.9.4.apk          # 对应 APK（按版本命名）
 ```
 
 `latest.json` 示例：
@@ -47,23 +47,23 @@ updates/
 ```json
 {
   "platform": "android",
-  "version": "3.9.3",
-  "versionCode": 43,
-  "fileName": "QuantDesk-3.9.3.apk",
-  "size": 4346815,
-  "sha256": "7df10e0d723206fef7b5d61977836d64987bc5d961ca3f4bcc1a176128133b0e",
-  "publishedAt": "2026-12-28T23:20:36+08:00",
-  "notes": "V3.9.3：导航平滑切换（滑动指示器/方向感转场/无点击蓝光闪烁）；AI策略导航取消特殊高亮与小黄点；策略库检索+分组筛选；整体 UI 与手机顶部栏/提示优化。"
+  "version": "3.9.4",
+  "versionCode": 44,
+  "fileName": "QuantDesk-3.9.4.apk",
+  "size": 4359676,
+  "sha256": "617e353cc7aa37898c343a77d1709dfeb90ac68b706b5947d2aed91566bec4c7",
+  "publishedAt": "2026-12-29T08:48:32+08:00",
+  "notes": "V3.9.4：切页动效改为不闪白的柔和过渡；新增左右滑屏切换主页面（边界小白条）；横滑看股首次提示、再滑一次才切页；底部导航图标/文字放大；新增体验与偏好设置（动效/横滑/启动页/自动刷新/缓存清理）。"
 }
 ```
 
 公开接口（无需登录、无需共享访问口令，便于旧/坏客户端自更新；只暴露版本信息与 APK，不含用户数据）：
 
-- `GET /api/app/update?platform=android&version_code=42`
+- `GET /api/app/update?platform=android&version_code=43`
   - 返回 `update_available`、`latest{version,versionCode,size,sha256,notes,publishedAt,downloadUrl}`。
   - 比较 `latest.versionCode > 客户端 versionCode` 才算可更新。
   - 文件名经过严格白名单校验；APK 大小必须与清单一致；清单缺失/损坏时返回“无更新”，不暴露文件系统路径。
-- `GET /api/app/download?v=3.9.3`
+- `GET /api/app/download?v=3.9.4`
   - 仅当 `v` 等于当前清单版本时返回当前 APK；`application/vnd.android.package-archive`，`Cache-Control: no-store`，`X-QuantDesk-SHA256` / `X-QuantDesk-Size` 响应头。
   - 旧版本 URL 在发布新版本后返回 404，避免缓存错包；客户端的 SHA-256 校验兜底。
 
@@ -93,19 +93,20 @@ updates/
    部署不会删除 `data\quant\updates`，已发布 APK 保留。
 5. 验证（固定域名）：
    ```powershell
-   (Invoke-RestMethod "https://quantai.dpdns.org/api/app/update?version_code=43").update_available
+   (Invoke-RestMethod "https://quantai.dpdns.org/api/app/update?version_code=44").update_available
    # 旧 versionCode 应为 True；当前版本应为 False
    ```
    并确认 `/api/app/download?v=新版本` 返回的 SHA-256 与本地 APK 一致。
-6. 手机：已装 3.9.2+ 的客户端下次启动会自动检查/下载/提示安装；老客户端（<=3.9.1）仍需手动装一次 3.9.2/3.9.3 作为“跳板”。V3.9.3 起 `v7.css`、`v12.css`、`app.js`、`admin.js` 均带 `?v=3.9.3`，避免 Cloudflare 返回旧 UI 资源；`sw.js` 缓存升级为 `quantdesk-shell-v3.9.3`。
+6. 手机：已装 3.9.2+ 的客户端下次启动会自动检查/下载/提示安装；老客户端（<=3.9.1）仍需手动装一次 3.9.2/3.9.3/3.9.4 作为“跳板”。V3.9.4 起新增 `v13.css?v=3.9.4`，`app.js?v=3.9.4`、`admin.js?v=3.9.4`，`sw.js` 缓存升级为 `quantdesk-shell-v3.9.4`（`v12.css?v=3.9.3` 未变，继续复用）。若使用自定义域名/Cloudflare，发布后确认新版本资源 URL 返回 200 且不被旧缓存命中。
 
 ## 5. 实际验证与本轮边界
 
-- 本机 Android 工具链成功编译 3.9.3 APK（versionCode 43），已核对清单权限 `REQUEST_INSTALL_PACKAGES`、`FileProvider`、`classes4.dex` 中的 `AppUpdaterPlugin`、同签名证书与内嵌 www 资源一致（含新版 `index.html`、`app.js`、`v7.css`、`v12.css`、`sw.js`、`admin.js`）。
-- 浏览器 + 模拟原生 `AppUpdater` 插件（V3.9.2 新增，V3.9.3 保留）的 Playwright 测试 11/11 通过：自动检查/后台下载参数/进度/登录后自动弹窗/稍后/我的更新面板/安装调用/无 JS 错误。V3.9.3 新增 UI/动效测试 44/44。
-- 生产 3.9.3 实测：更新接口 3.9.2(42)→available、3.9.3(43)→current；公网 APK 下载 4,346,815 字节，SHA-256 与清单及本地 APK 一致，`Cache-Control: no-store`；生产 EXE 与构建产物哈希一致。
-- **未在本机实际点过 Android 系统安装器**：当前环境没有 Android 模拟器/真机。`AppUpdaterPlugin` 已编译并静态校验，但“未知应用授权 → 系统安装确认 → 覆盖重启”必须在真机完成首次验证（最直接路径：3.9.2 → 3.9.3 首次自动更新）。若插件运行时有异常，请把手机上的错误提示/日志反馈回来。
-- 3.9.3 仍为 debug 签名；正式发布签名、Keystore 等仍见 [SECURITY.md](SECURITY.md) 第 4 节。
+- 本机 Android 工具链成功编译 3.9.4 APK（versionCode 44），已核对清单权限 `REQUEST_INSTALL_PACKAGES`、`FileProvider`、`classes4.dex` 中的 `AppUpdaterPlugin`、同签名证书（`c5eeb8a7…2078b`）与内嵌 www 资源一致（含 `index.html`、`app.js`、`v13.css`、`v12.css`、`sw.js`、`admin.js`）。
+- 浏览器 + 模拟原生 `AppUpdater` 插件（V3.9.2 新增，V3.9.3/3.9.4 保留）的 Playwright 测试 11/11 通过；V3.9.4 新增 UI/手势/偏好回归 34/34。
+- 3.9.4 本机生产数据核验：更新接口 3.9.3(43)→available、3.9.4(44)→current；APK 下载 4,359,676 字节，SHA-256 与清单及本地一致，`Cache-Control: no-store`；生产 EXE 与构建产物哈希一致。
+- **公网复验通过（08:55）**：本机代理 08:52 恢复后 Cloudflare 隧道自动重连；通过 `https://quantai.dpdns.org` 核验 `/api/health`=3.9.4/schema 13、更新接口 3.9.2(42)/3.9.3(43)→available、3.9.4(44)→current、公网下载 `QuantDesk-3.9.4.apk` 4,359,676 字节且 SHA-256 与清单/本地一致、`Cache-Control: no-store`；并在公网域名下完成真实登录、手势与偏好、桌面回归（外部核验 23/23）。
+- **未在本机实际点过 Android 系统安装器**：当前环境没有 Android 模拟器/真机。`AppUpdaterPlugin` 已编译并静态校验，但“未知应用授权 → 系统安装确认 → 覆盖重启”必须在真机完成首次验证（最直接路径：3.9.3 → 3.9.4 自动更新）。若插件运行时有异常，请把手机上的错误提示/日志反馈回来。
+- 3.9.4 仍为 debug 签名；正式发布签名、Keystore 等仍见 [SECURITY.md](SECURITY.md) 第 4 节。
 
 ## 6. 回滚/应急
 
