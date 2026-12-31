@@ -1,10 +1,11 @@
-# QuantDesk 安全模型（V3.9.6，2026-12-29）
+# QuantDesk 安全模型（V3.10.0，2026-12-31）
 
 > 面向“正式发布、打开不要求每次输入共享口令”的安全方案说明。
 > 结论先说：**共享访问口令只是部署层的门禁，不是用户身份系统。** 正式软件应使用
 > **HTTPS + 个人账号登录 + 设备级长效会话（可续期/可撤销）+ 登录限流 + 最小权限**；
 > 共享口令仅保留为私有部署的可选附加层。V3.9.2 在此基础上加入 **TOTP 两步验证、恢复码、
 > 两步验证登录审计、管理员重置和签名校验的应用内更新**，并明确列出仍待补齐的能力。
+> **V3.10 安全相关改动**：SQLite schema 升至 **14**，新增开放接口 API Key（`api_keys`，只存 SHA-256 哈希+前缀，明文仅创建/轮换返回一次）、`bridge_settings`（风险确认版本/时间、个人交易开关）、`bridge_accounts`（仅管理员可把 `qmt_real` 账户绑定到用户）、`bridge_idempotency`、`api_audit`。外部 `/api/bridge/v1/*` **只认 API Key**（read/trade scope、可选 IP 白名单/CIDR、速率限制、默认关闭），不叠加共享口令/会话；管理接口 `/api/bridge/*` 仍需登录会话，`/api/admin/bridge/*` 需管理员。外部交易需五层同时满足（`QUANTDESK_OPEN_BRIDGE=1`、`QUANTDESK_BRIDGE_TRADING=1`、管理员全局开关、用户风险确认+个人开关、账户绑定+有效 trade scope），并有单笔/单日/单票限额与幂等键；紧急停用不会自动撤销已有券商委托。完整风险免责声明见 [RISK_DISCLAIMER.md](RISK_DISCLAIMER.md)，接口/安全细节见 [OPEN_API_QMT.md](OPEN_API_QMT.md)。未做真实 QMT 联调，全部测试用 FakeQmtClient/临时库。
 > **V3.9.6 安全相关改动**：新增 `/api/market/universe`（需登录，仅返回行情紧凑池）、`/api/signals/review`（需登录，只返回当前账号自己的前瞻记录；旧混合记录单列）、`/api/signals/review/refresh`（管理员）。`signals.plan_json._meta` 保存 `user_id/settings/settings_hash` 用于多用户前瞻隔离；不保存密码/令牌；`factor_snapshots.selected` 不再写入用户名单。模拟盘/复盘 worker 仅操作虚拟账户，不触碰券商。schema 仍为 13，账号/会话/TOTP/权限模型未变。
 > **V3.9.5 完成正式 release 签名**：Android APK 由独立 PKCS12/RSA4096 keystore 签名（证书 `CN=QuantDesk, OU=Mobile, O=QuantDesk, L=Shanghai, ST=Shanghai, C=CN`，SHA-256 `acb56644cde76a8c232a06748485fb886f7db2fa4cdb5d9de23c735326fa3b1b`），`build_apk.ps1` 强制 `apksigner` 校验并拒绝 debug 证书；keystore/凭据仅本地保存且未入库。debug 签名旧版（≤44）无法覆盖安装 release 3.9.5，更新接口返回 `migration_required` 而不下发不可安装的包，需卸载后手动安装 3.9.5。**V3.9.5 未改动账号/会话/TOTP/权限/业务数据或更新包哈希校验逻辑**；schema 仍为 13。界面动效/横滑/启动页/自动刷新/缓存清理仍为设备本地偏好（`quantdesk_ui_prefs_v1`）；清除缓存保留会话令牌与偏好；下拉刷新只同步服务器最新快照，不改变权限。
 
@@ -21,7 +22,7 @@
 | 设备上限 | 生产 `max_sessions_per_user=5`（后台可调 1–10） |
 | 两步验证 | TOTP（RFC 6238，SHA-1/6 位/30 秒，±1 窗口），可选开启；8 个一次性恢复码；新设备登录需动态码/恢复码 |
 | 应用更新 | Android 3.9.2+ 自动检查/后台下载/哈希校验/系统安装确认（不能静默安装） |
-| 版本 | 3.9.6 / Android versionCode 46 / SQLite schema 13 / 前端 `app.js?v=3.9.6` |
+| 版本 | 3.10.0 / Android versionCode 47 / SQLite schema 14 / 前端 `app.js?v=3.10.0` |
 
 ## 2. 为什么不再要求每次输入访问口令
 
@@ -164,9 +165,16 @@ V3.9.1 为所有响应增加：
 - **异常登录**：管理员在管理后台查看会话与审计；撤销可疑会话；检查登录限流。
 - **私有部署**：如要额外共享口令，可运行 `scripts\update_backend.ps1 -UseToken` 开启；
   APK 高级设置中的“访问口令”折叠项可填。公网固定域名当前建议保持关闭，因为账号层已强制。
-- **版本升级**：debug 旧版（≤44，含 3.9.1–3.9.4）需先卸载旧 App 再手动安装 3.9.5（服务端数据保留，本地偏好/登录需重建）；3.9.5 起后续 release 版本恢复自动检查/下载/提示安装。
-  后端仍用 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\update_backend.ps1 -NoToken`，
+- **版本升级**：debug 旧版（≤44，含 3.9.1–3.9.4）需先卸载旧 App 再手动安装当前 release 版（3.10.0；也可先装 3.9.5 再应用内更新；服务端数据保留，本地偏好/登录需重建）；3.9.5 起后续 release 版本恢复自动检查/下载/提示安装。
+ 后端仍用 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\update_backend.ps1 -NoToken`，
   APK 用 `scripts\build_apk.ps1 -Publish -Notes "..."` 发布到更新目录。
+
+## 5.1 V3.10 开放 API 安全边界（必读）
+
+- 外部 `/api/bridge/v1/*` 默认**关闭**（`QUANTDESK_OPEN_BRIDGE=0`）；仅 `GET /api/bridge/v1/health` 始终可访问（关闭时 `enabled=false`）。开启后仍只接受 API Key，不接受浏览器会话/共享口令；Key 默认 scope 仅 `read`，带 `trade` 才能下单/撤单；支持过期（1–365 天）、轮换、吊销、可选 IP 白名单与限流。
+- 外部交易默认**关闭**（`QUANTDESK_BRIDGE_TRADING=0`），并叠加管理员全局开关、用户风险声明确认+个人开关、管理员绑定 `qmt_real` 账户；默认单笔 ¥10,000、每日 10 笔/¥50,000、单票集中度 25%。停用/熔断立即拒绝后续请求，但**不会撤销/平仓已有委托**。
+- 开放 API 只通过既有 `broker_service.submit_qmt_order/cancel_qmt_order` 执行限价单；默认不支持市价、融资融券、期权期货、北交所/B股/港股通/可转债；`dry_run` 只校验不落单。幂等键本地有效，跨实例/绕过 QuantDesk 无效。
+- 公开隧道部署时需配合 HTTPS、强随机 Key、短有效期、IP 白名单、最小权限与监控审计；本轮生产保持开放接口/交易默认关闭，不自动替用户开启。风险声明（`2026-12-31-v1`）要求用户显式确认并记录审计；软件不构成投资建议、不代客理财、不保证收益与成交，详见 [RISK_DISCLAIMER.md](RISK_DISCLAIMER.md)（法律效力以适用法律为准）。
 
 ## 6. 结论
 

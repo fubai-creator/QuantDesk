@@ -315,18 +315,7 @@ def get_flow_history(symbol: str, allow_fetch: bool = True) -> tuple[list[dict[s
             raw = r.json()
             if not isinstance(raw, list) or not raw:
                 raise ValueError("empty Sina money flow")
-            parsed = []
-            for x in raw:
-                def val(k: str) -> float:
-                    try:
-                        return float(x.get(k) or 0) / 10000.0  # yuan -> wan yuan
-                    except (TypeError, ValueError):
-                        return 0.0
-                d = str(x.get("opendate") or "")[:10]
-                if not d:
-                    continue
-                r0, r1, r2, r3 = val("r0_net"), val("r1_net"), val("r2_net"), val("r3_net")
-                parsed.append((symbol, d, None, None, r0 + r1, None, r0, None, r1, None, r2, None, r3, None))
+            parsed = [row for row in (_sina_flow_tuple(symbol, x) for x in raw) if row is not None]
             with db.write_conn() as conn:
                 conn.executemany("INSERT OR REPLACE INTO fund_flow_daily(symbol,trade_date,close,change_pct,main_net,main_net_pct,super_large_net,super_large_pct,large_net,large_pct,medium_net,medium_pct,small_net,small_pct) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", parsed)
             _mark(symbol, kind, "ok")
@@ -337,6 +326,66 @@ def get_flow_history(symbol: str, allow_fetch: bool = True) -> tuple[list[dict[s
             _mark(symbol, kind, "error", f"{type(exc).__name__}: {exc}")
             LOG.warning("Sina money flow failed %s: %s", symbol, exc)
     return cached, ("cache_fallback" if cached else "unavailable")
+
+
+def _sina_flow_tuple(symbol: str, x: dict[str, Any]) -> tuple[Any, ...] | None:
+    """Parse one Sina MoneyFlow row without discarding close/change/percent fields.
+
+    Sina returns raw yuan amounts plus ``trade``/``changeratio`` and
+    ``netamount``/``ratioamount``.  The old writer stored close/change and all
+    percentage fields as NULL, which made downstream models silently lose the
+    date alignment and forced every consumer to re-derive units.  We keep the
+    schema's existing units (flow amounts in 万元, percentage fields as percent
+    values) and derive turnover from netamount/ratioamount when available.
+    Missing/zero inputs stay NULL rather than inventing a 0% reading.
+    """
+
+    def num(key: str) -> float | None:
+        try:
+            v = x.get(key)
+            return None if v in (None, "") else float(v)
+        except (TypeError, ValueError):
+            return None
+
+    d = str(x.get("opendate") or "")[:10]
+    if not d:
+        return None
+    close = num("trade")
+    change_ratio = num("changeratio")
+    change_pct = change_ratio * 100.0 if change_ratio is not None else None
+    r0y, r1y, r2y, r3y = (num(k) or 0.0 for k in ("r0_net", "r1_net", "r2_net", "r3_net"))
+    r0, r1, r2, r3 = (v / 10000.0 for v in (r0y, r1y, r2y, r3y))
+    net_y = num("netamount")
+    ratio = num("ratioamount")
+    # ratioamount is netamount / turnover (fraction).  Both are usually negative
+    # or positive together; abs keeps turnover positive.  Fall back to the sum of
+    # the four tiers when netamount is unavailable.
+    if net_y is None:
+        net_y = r0y + r1y + r2y + r3y
+    turnover_y = abs(net_y / ratio) if ratio not in (None, 0.0) and net_y not in (None, 0.0) else 0.0
+
+    def pct(v_wan: float) -> float | None:
+        if turnover_y <= 0:
+            return None
+        return round(v_wan * 10000.0 / turnover_y * 100.0, 4)
+
+    main_wan = r0 + r1
+    return (
+        symbol,
+        d,
+        round(close, 4) if close is not None else None,
+        round(change_pct, 4) if change_pct is not None else None,
+        main_wan,
+        pct(main_wan),
+        r0,
+        pct(r0),
+        r1,
+        pct(r1),
+        r2,
+        pct(r2),
+        r3,
+        pct(r3),
+    )
 
 
 def _fetch_minute_rows(symbol: str) -> list[dict[str, Any]]:
@@ -1048,6 +1097,7 @@ def compute_order_flow_raw(item: dict[str, Any], quote: dict[str, Any], flow_row
         "main_net_wan": r.get("main_net_wan"), "main_net_rate_pct": r.get("main_net_rate_pct"),
         "main_net_5d_wan": r.get("main_net_5d_wan"), "main_net_5d_rate_pct": r.get("main_net_5d_rate_pct"),
         "multi_tier_available": False,
+        "flow_date": None, "flow_info_date": None, "flow_lag_sessions": None, "flow_is_stale": None,
     }
     if rows:
         def g(row: dict[str, Any], key: str) -> float:
@@ -1058,12 +1108,25 @@ def compute_order_flow_raw(item: dict[str, Any], quote: dict[str, Any], flow_row
         last = rows[-1]
         last_date = str(last.get("trade_date") or "")
         amt_today = amt_map.get(last_date) or 0.0
+        # Sina's four-tier history is published hours after the close (and can lag
+        # more than one session for an individual symbol), while Tencent's quote and
+        # main-flow figures are for the current/latest session.  Expose both dates so
+        # the scorecard/UI never presents a previous session's super-large flow as
+        # "today", and so future models can gate on point-in-time availability.
+        qt = str(quote.get("quote_time") or "")
+        quote_date = f"{qt[:4]}-{qt[4:6]}-{qt[6:8]}" if len(qt) >= 8 and qt[:8].isdigit() else ""
+        flow_history_dates = sorted(set(close_map) | ({quote_date} if quote_date else set()) | ({last_date} if last_date else set()))
+        info_date = flow_history_dates[-1] if flow_history_dates else None
+        lag_sessions = sum(1 for d in flow_history_dates if last_date and info_date and last_date < d <= info_date) if info_date else None
         super_today, large_today, medium_today, small_today = g(last, "super_large_net"), g(last, "large_net"), g(last, "medium_net"), g(last, "small_net")
         main_today = super_today + large_today
         out.update(
             {
                 "multi_tier_available": True,
                 "flow_date": last_date,
+                "flow_info_date": info_date,
+                "flow_lag_sessions": lag_sessions,
+                "flow_is_stale": (lag_sessions > 0) if lag_sessions is not None else None,
                 "latest": {"main_net_wan": round(main_today, 1), "super_large_net_wan": round(super_today, 1), "large_net_wan": round(large_today, 1), "medium_net_wan": round(medium_today, 1), "small_net_wan": round(small_today, 1), "amount_wan": round(amt_today, 1) if amt_today else None},
                 "super_intensity_pct": round(super_today / amt_today * 100, 3) if amt_today else None,
                 "large_intensity_pct": round(large_today / amt_today * 100, 3) if amt_today else None,
@@ -1310,6 +1373,10 @@ def enrich_shortlist(items: list[dict[str, Any]], histories: dict[str, pd.DataFr
             "data_quality": {
                 "quote_orderbook": bool(quotes.get(item["symbol"])),
                 "multi_tier_flow": bool(flow.get("multi_tier_available")),
+                "flow_date": flow.get("flow_date"),
+                "flow_info_date": flow.get("flow_info_date"),
+                "flow_lag_sessions": flow.get("flow_lag_sessions"),
+                "flow_is_stale": flow.get("flow_is_stale"),
                 "minute_heatmap": bool(chip.get("heatmap", {}).get("available")),
                 "notices_count": len(news.get("notices") or []),
                 "media_count": len(news.get("media") or []),
@@ -1352,6 +1419,10 @@ def enrich_single(item: dict[str, Any], history: pd.DataFrame) -> dict[str, Any]
         "data_quality": {
             "quote_orderbook": bool(quote),
             "multi_tier_flow": bool(flow.get("multi_tier_available")),
+            "flow_date": flow.get("flow_date"),
+            "flow_info_date": flow.get("flow_info_date"),
+            "flow_lag_sessions": flow.get("flow_lag_sessions"),
+            "flow_is_stale": flow.get("flow_is_stale"),
             "minute_heatmap": bool(chip.get("heatmap", {}).get("available")),
             "notices_count": len(news.get("notices") or []),
             "media_count": len(news.get("media") or []),

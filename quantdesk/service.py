@@ -44,6 +44,7 @@ from . import db as db_module
 from . import deep as deep_engine
 from . import funds as fund_engine
 from . import short_term as short_term_engine
+from .trading_calendar import is_trading_day, next_trading_day
 from .factors import breadth_from_market, compute_technicals, extract_history, prepare_market, score_market
 from .llm import LLMError, call_llm, call_llm_stream, llm_status
 from .market import (
@@ -67,7 +68,7 @@ SCORING_NOTE = (
     "稳健模型（advanced/action_plan）：final_score 是原始深研加权分；final_rank 与 action_plan 按 "
     "action_score = final_score − overheat_penalty 排序。过热只做软扣分与 risk_flags 风险标签，不再硬性拦截"
     "（116只流动性池2025–2026样本：RSI≥75等过热信号次日开→收均值反而高于对照；真正负期望的是次日高开>7%追进）。"
-    "执行纪律：次日高开>5%–7%不追、不重仓追涨。short_term（短线强势/涨停观察）是独立的高风险研究模型，"
+    "执行纪律：次日高开>7%或开盘涨停为硬不追；5%–7%为保守观察/减仓区（证据较弱，不可当已验证收益阈值）；不重仓追涨。short_term（短线强势/涨停观察）是独立的高风险研究模型，"
     "不混入稳健执行计划，也不构成自动买入推荐。"
 )
 
@@ -514,6 +515,14 @@ class QuantService:
         if MARKET_CACHE_PATH.exists():
             cached = _read_json(MARKET_CACHE_PATH)
             if cached and cached.get("schema") == 4:
+                # Older caches used "next weekday" and may say next_session=2027-01-01
+                # (New Year's Day).  Normalize on load so stale on-disk caches do not
+                # display a holiday as the next session until the next market refresh.
+                meta = cached.get("meta")
+                if isinstance(meta, dict):
+                    ns = str(meta.get("next_session") or "")
+                    if ns and not is_trading_day(ns):
+                        meta["next_session"] = next_trading_day(ns)
                 self.cache = cached
 
     # ---------------- Refresh pipeline ----------------
@@ -626,7 +635,7 @@ class QuantService:
                     # Research: overheat != next-day decline; the negative-expectancy behaviour is
                     # chasing a >5-7% opening gap. Keep this as an explicit execution reminder.
                     item["entry_note"] = (
-                        "过热仅作风险提示与排序降权，不硬性拦截；次日高开>5%–7%不追高、不重仓追涨"
+                        "过热仅作风险提示与排序降权，不硬性拦截；次日高开>7%或开盘涨停硬不追，5%–7%保守观察/减仓（证据较弱）"
                         + ("；风险标签≥3项或极端读数，建议单笔仓位减半。" if risk_level == "high" else "。")
                         if flags or risk_level != "normal" else ""
                     )
@@ -735,11 +744,13 @@ class QuantService:
                 LOG.info("refresh stage universe: %.1fs", time.time() - started)
                 now = now_cn()
                 # If a session is still running or has not opened yet, the plan is
-                # for today; after the close (or on a weekend) it is the next weekday.
-                next_day = now.date() if (now.weekday() < 5 and now.hour < 15) else now.date() + timedelta(days=1)
-                while next_day.weekday() >= 5:
-                    next_day += timedelta(days=1)
-                next_session = next_day.isoformat()
+                # for today; after the close (or on a weekend/holiday) it is the next
+                # *trading* session.  2027-01-01 is a Friday holiday, so the
+                # after-close snapshot on 2026-12-31 points to 2027-01-04.
+                if is_trading_day(now.date()) and now.hour < 15:
+                    next_session = now.date().isoformat()
+                else:
+                    next_session = next_trading_day(now.date())
                 cache = {
                     "schema": 4,
                     "version": __version__,
@@ -938,7 +949,7 @@ class QuantService:
                         "action_score_formula": "执行分 action_score = 综合分 final_score − 过热扣分；过热扣分=每命中1项风险标签+1分（5日涨幅≥15%、RSI≥70、获利盘≥85%、现价高于主力成本≥10%、今日涨幅≥7%），5日涨幅≥20%再+1，上限3分。final_rank 与 action_plan 按执行分排序；过热只做软扣分/风险标签/仓位提示（≥3项或极端读数建议半仓），不再硬性拦截。final_score 仍保留为原始深研加权分。短线强势/涨停观察为独立高风险模型（见 short_term 字段），不混入稳健执行计划。",
                         "overheat_policy": "soft_penalty_only",
                         "overheat_penalty_formula": "min(3.0, flag_count + (1.0 if ret5>=20 else 0))",
-                        "entry_discipline": "不追高开：T+1开盘涨幅>7%不买（保守档/1日策略>5%）；涨停/接近涨停不追。",
+                        "entry_discipline": "硬不追：T+1开盘涨幅>7%或开盘涨停不买（跨样本稳定负期望）；5%–7%为保守观察/减仓区（证据较弱）；接近涨停不追。",
                         "market_scope": "上交所+深交所人民币交易品种：A股（主板/创业板/科创板）与场内基金（ETF/LOF/REITs/封闭基金）；排除B股、北交所、港股通、可转债、期权期货等。",
                         "stop_model": f"ATR14 × {ATR_STOP_MULTIPLE}，止损距离限制在 {MIN_STOP_PCT:.1f}%–{MAX_STOP_PCT:.1f}%；目标盈亏比 {settings['reward_risk_ratio']:.1f}",
                         "filters": "全A · 非ST · 非新股 · 价格≥¥3 · 总市值≥30亿 · 成交额≥2亿 · 非涨跌停",
@@ -947,6 +958,7 @@ class QuantService:
                     "deep_stats": {
                         "enriched": len(deep_available),
                         "multi_tier_flow": sum(1 for x in deep_available if (x.get("deep") or {}).get("data_quality", {}).get("multi_tier_flow")),
+                        "multi_tier_stale": sum(1 for x in deep_available if (x.get("deep") or {}).get("data_quality", {}).get("flow_is_stale")),
                         "minute_heatmap": sum(1 for x in deep_available if (x.get("deep") or {}).get("data_quality", {}).get("minute_heatmap")),
                         "news_risk_alerts": sum(1 for x in deep_available if ((x.get("deep") or {}).get("news") or {}).get("severe_recent_count", 0) > 0),
                         "smart_money_available": sum(1 for x in deep_available if ((x.get("deep") or {}).get("chip") or {}).get("super_avg_cost") is not None),
@@ -1057,7 +1069,7 @@ class QuantService:
                 chip = deep.get("chip") or {}
                 news = deep.get("news") or {}
                 compact_deep = {
-                    "order_flow": {k: flow.get(k) for k in ["score", "bias", "components", "active_buy_ratio", "queue_imbalance", "multi_tier_available", "main_inflow_streak", "flow_divergence", "window5", "latest"]},
+        "order_flow": {k: flow.get(k) for k in ["score", "bias", "components", "active_buy_ratio", "queue_imbalance", "multi_tier_available", "main_inflow_streak", "flow_divergence", "window5", "latest", "flow_date", "flow_info_date", "flow_lag_sessions", "flow_is_stale"]},
                     "chip": {k: chip.get(k) for k in ["chip_score", "smart_money_score", "smart_money_components", "components", "main_cost_estimate", "main_cost_premium_pct", "main_cost_method", "super_avg_cost", "super_avg_profit_pct", "super_avg_pnl_per_share", "super_float_pnl_wan", "large_avg_cost", "large_avg_profit_pct", "large_avg_pnl_per_share", "large_float_pnl_wan", "main_avg_inflow_wan", "main_avg_outflow_wan", "main_inflow_outflow_ratio", "chip_avg_cost", "profit_ratio_pct", "concentration90_width_pct", "chip_poc_price"]},
                     "news": {k: news.get(k) for k in ["score", "bias", "risk_level", "positive_count", "negative_count", "risk_count", "analyst_rating", "analyst_institution", "analyst_bias", "severe_recent_count"]},
                 }
@@ -1608,7 +1620,7 @@ class QuantService:
         deep = s.get("deep") or {}
         flow, chip, news = deep.get("order_flow") or {}, deep.get("chip") or {}, deep.get("news") or {}
         compact_deep = {
-            "order_flow": {k: flow.get(k) for k in ["score", "bias", "components", "active_buy_ratio", "outer_volume", "inner_volume", "bid5_volume", "ask5_volume", "queue_imbalance", "vwap_today", "main_net_rate_pct", "main_net_5d_rate_pct", "multi_tier_available", "latest", "window5", "main_positive_days", "main_inflow_streak", "flow_accel_pct", "flow_divergence"]},
+            "order_flow": {k: flow.get(k) for k in ["score", "bias", "components", "active_buy_ratio", "outer_volume", "inner_volume", "bid5_volume", "ask5_volume", "queue_imbalance", "vwap_today", "main_net_rate_pct", "main_net_5d_rate_pct", "multi_tier_available", "latest", "window5", "main_positive_days", "main_inflow_streak", "flow_accel_pct", "flow_divergence", "flow_date", "flow_info_date", "flow_lag_sessions", "flow_is_stale"]},
             "chip": {k: chip.get(k) for k in ["chip_score", "smart_money_score", "smart_money_components", "components", "main_cost_estimate", "main_cost_premium_pct", "main_cost_method", "main_cost_coverage_days", "super_avg_cost", "super_avg_profit_pct", "super_avg_pnl_per_share", "super_float_pnl_wan", "large_avg_cost", "large_avg_profit_pct", "large_avg_pnl_per_share", "large_float_pnl_wan", "main_avg_inflow_wan", "main_avg_outflow_wan", "main_inflow_outflow_ratio", "vwap5", "vwap10", "vwap20", "chip_avg_cost", "profit_ratio_pct", "overhead_supply_pct", "concentration90_width_pct", "chip_poc_price"]},
             "heatmap": {k: (chip.get("heatmap") or {}).get(k) for k in ["available", "dates", "poc_price", "value_area_low", "value_area_high", "session_count"]},
             "news": {k: news.get(k) for k in ["score", "bias", "positive_count", "negative_count", "risk_count", "risk_level", "severe_recent", "risk_warnings", "analyst_rating", "analyst_institution", "analyst_date", "analyst_bias", "industry", "items"]},

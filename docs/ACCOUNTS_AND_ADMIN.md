@@ -1,5 +1,7 @@
 # V3.9.2 账号体系、超级管理员、登录限制、设备级会话与管理端
 
+> **V3.10.0 继续适用（2026-12-31）**：账号、密码、会话、TOTP 与角色模型不变；SQLite schema 升至 **14**，新增 `api_keys`（只存 SHA-256 哈希+前缀）、`bridge_settings`（风险声明确认版本/时间与个人交易开关）、`bridge_accounts`（仅管理员可绑定 `qmt_real` 账户到用户）、`bridge_idempotency`、`api_audit`。新增开放接口管理端点：用户会话 `/api/bridge/status|trading/ack|trading/enable|trading/disable|keys|keys/{id}/rotate|keys/{id}|audit`；管理员 `/api/admin/bridge/overview|trading|limits|accounts/{id}|keys/{id}`。外部程序 `/api/bridge/v1/*` **只认 API Key**，默认关闭；管理员需显式把已同步的 `qmt_real` 账户绑定给用户，用户需确认 `2026-12-31-v1` 风险声明并打开个人开关。风险声明见 [RISK_DISCLAIMER.md](RISK_DISCLAIMER.md)，接口与 curl 示例见 [OPEN_API_QMT.md](OPEN_API_QMT.md)。当前发布版本 3.10.0（Android versionCode 47）；3.9.5/3.9.6（45/46）可直接应用内更新，旧 debug（≤44）仍需卸载重装一次。
+>
 > **V3.9.6 继续适用**：当前版本 3.9.6 未改动账号、密码、会话、TOTP、角色或管理员接口；schema 仍为 13。V3.9.6 的改动为前瞻核对、多用户 `signals` 元数据隔离、模拟盘/复盘自动推进、UI 性能与策略披露；服务端账号/业务数据保留。**3.9.5（release 签名）可直接应用内更新到 3.9.6**；debug 旧版（≤44）仍按 V3.9.5 迁移说明需卸载重装一次，不改变服务端账号/授权模型。
 
 > **V3.9.2 两步验证（TOTP，2026-12-28 晚，schema 13）**：新增 `user_totp`、`login_challenges` 表。用户可在“我的 → 账号与安全 → 两步验证（TOTP）”用当前密码 + 验证器扫码开启，返回 8 个一次性恢复码；开启后新设备/重新登录在密码通过后需再输入 6 位动态码或恢复码（5 分钟挑战、防重放、恢复码用后即删），日常打开仍由设备会话保持。`/api/auth/login/2fa` 有 20 次/5 分钟/IP 限流、每挑战最多 5 次错误。管理员可在后台对丢失验证器且恢复码不可用的成员“重置2FA”（`POST /api/admin/users/{id}/reset-totp`，清 TOTP/恢复码/挑战并撤销全部会话）；普通管理员不可管理管理员账号。`auth.totp_enable`、`auth.totp_disable`、`auth.login_2fa`、`auth.login_2fa_failed`、`user.reset_totp` 进入管理员事件日志（不记验证码/密钥/恢复码）。TOTP 当前为可选开启，密钥明文存本机 SQLite（无 KMS/HSM）。详细安全边界见 [SECURITY.md](SECURITY.md)。

@@ -137,8 +137,8 @@
   // public HTTPS endpoint and only needs an explicit URL for a private/LAN deployment.
   const DEFAULT_REMOTE_BASE = "https://quantai.dpdns.org";
   const LEGACY_QUICK_TUNNEL_RE = /\.trycloudflare\.com$/i;
-const APP_VERSION = "3.9.6";
-const APP_VERSION_CODE = 46;
+const APP_VERSION = "3.10.0";
+const APP_VERSION_CODE = 47;
   // ---------------- V3.9.4 device UI preferences (local to this browser / APK install) ----------------
   const UI_PREFS_KEY = "quantdesk_ui_prefs_v1";
   const UI_MOTION_VALUES = ["soft", "lite", "off"];
@@ -368,7 +368,7 @@ const APP_VERSION_CODE = 46;
     terminal: ["决策", "沪深A股 + 场内基金 · 多因子短线作战室"],
     select: ["选股", "全市场选股 · 深研因子 · 短线强势（观察与复盘，不构成买入推荐）"],
     ai: ["AI策略", "AI策略中枢 · 多对话 · 连续追问 · SQLite会话记忆"],
-    trade: ["交易", "规则交易（同花顺口令）· 策略库 · 影子盘 · 复盘 · 条件单·实盘"],
+    trade: ["交易", "规则交易（同花顺口令）· 策略库 · 影子盘 · 复盘 · 条件单·实盘 · 开放接口"],
     profile: ["我的", "两步验证 · 设备会话 · 应用更新"],
   };
   // Old module/tab values accepted by switchView/data-view links (backward compatible deep links).
@@ -376,6 +376,7 @@ const APP_VERSION_CODE = 46;
     market: ["select", "market"], factors: ["select", "factors"], short: ["select", "short"],
     rules: ["trade", "rules"], strategies: ["trade", "strategies"], sim: ["trade", "sim"], review: ["trade", "review"],
     lab: ["trade", "strategies"], paper: ["trade", "paper"],
+    bridge: ["trade", "bridge"], openapi: ["trade", "bridge"],
   };
   const API_PRESETS = {
     openai: { base: "https://api.openai.com/v1", model: "gpt-5", key: "" },
@@ -452,6 +453,9 @@ const APP_VERSION_CODE = 46;
     let detail = body?.detail;
     if (Array.isArray(detail)) detail = detail.map((x) => x.msg || JSON.stringify(x)).join("；");
     else if (detail && typeof detail === "object") detail = detail.message || JSON.stringify(detail);
+    // V3.10 bridge 错误封套：{ok:false,error:{code,message,details}}（没有 detail 字段）
+    if (!detail && body?.error && typeof body.error === "object") detail = body.error.message || body.error.code || "";
+    if (!detail && typeof body?.error === "string") detail = body.error;
     return detail || `请求失败（HTTP ${status}）`;
   }
   async function api(path, options = {}) {
@@ -460,7 +464,7 @@ const APP_VERSION_CODE = 46;
     try { body = await res.json(); } catch (_) { /* ignore */ }
     if (!res.ok) {
       const err = new Error(safeApiMessage(body, res.status));
-      err.status = res.status; err.code = body?.code || ""; err.body = body || null;
+      err.status = res.status; err.code = body?.code || body?.error?.code || ""; err.body = body || null;
       // Session invalid/expired (never during a boot, and never for auth endpoints themselves): clear + show login gate.
       if (res.status === 401 && body?.code === "login_required" && !AUTH_BOOTING && !String(path).startsWith("/api/auth/")) handleSessionExpired();
       throw err;
@@ -584,7 +588,7 @@ const APP_VERSION_CODE = 46;
     if (x.status === "no_session") return "待交易日历";
     if (x.status === "done") {
       if (x.limit_up_open) return "开盘涨停 · 不可买";
-      if (x.gap_too_high) return "高开>5% · 按纪律不追";
+      if (x.gap_too_high) return "高开>5% · 保守不追（>7%为硬护栏）";
       return "已核对";
     }
     return x.status || "—";
@@ -613,7 +617,7 @@ const APP_VERSION_CODE = 46;
     }
     const hasOwn = r.available !== false;
     const cov = r.coverage || {}, sm = r.summary || {};
-    const t1 = sm.t1 || {}, t2 = sm.t2 || {}, plan = sm.t1_within_plan_range || {};
+    const t1 = sm.t1 || {}, t2 = sm.t2 || {}, t2n10 = sm.t2_net_10w || {}, t2n1 = sm.t2_net_1w || {}, plan = sm.t1_within_plan_range || {};
     if (toggle) toggle.hidden = !hasOwn;
     if (meta) meta.textContent = hasOwn
       ? `当前账号已核对 ${cov.evaluated_t1 ?? 0} 笔 · 待下一交易日 ${cov.pending ?? 0} 笔 · 数据截至 ${r.as_of || "—"}`
@@ -621,7 +625,7 @@ const APP_VERSION_CODE = 46;
     const pct = (v) => (num(v) === null ? "—" : fmtSignedPct(v, 2));
     const toneCls = (v) => (num(v) === null || num(v) === 0 ? "" : (num(v) > 0 ? "up-text" : "down-text"));
     const insufficient = !hasOwn || sm.tone === "insufficient_sample";
-    const byDay = (r.by_entry_date || []).map((d) => `<span class="sr-day"><b>入场 ${esc(d.entry_date || "—")}</b> · ${d.n || 0} 笔 · T+1 <i class="${toneCls(d.avg_pct)}">${pct(d.avg_pct)}</i> · 胜率 ${d.win_rate_pct == null ? "—" : fmtNum(d.win_rate_pct, 1) + "%"} · 最差 ${pct(d.worst_pct)}${d.gap_skipped ? ` · 纪律剔除 ${d.gap_skipped}` : ""}</span>`).join("");
+    const byDay = (r.by_entry_date || []).map((d) => `<span class="sr-day"><b>入场 ${esc(d.entry_date || "—")}</b> · ${d.n || 0} 笔 · 入场日开→收 <i class="${toneCls(d.avg_pct)}">${pct(d.avg_pct)}</i> · 可实现2日净(10万) <i class="${toneCls(d.t2_net_10w?.avg_pct)}">${pct(d.t2_net_10w?.avg_pct)}</i> · 胜率 ${d.win_rate_pct == null ? "—" : fmtNum(d.win_rate_pct, 1) + "%"} · 最差 ${pct(d.worst_pct)}${d.gap_skipped ? ` · 纪律剔除 ${d.gap_skipped}` : ""}</span>`).join("");
     const rows = (r.rows || []).slice(0, 48).map((x) => {
       const status = signalReviewStatusLabel(x);
       const stCls = x.status === "done" && x.disciplined ? "ok" : (x.status === "done" ? "skip" : "pending");
@@ -639,29 +643,36 @@ const APP_VERSION_CODE = 46;
     }).join("");
     const detail = S.signalReviewExpanded ? `<div class="sr-detail">
         <div class="lab-table-wrap"><table class="lab-table sr-table">
-          <thead><tr><th>入场日 / 信号时间</th><th>股票</th><th class="num">综合分</th><th class="num">开盘缺口</th><th class="num">T+1 开→收</th><th class="num">2日 开→次日收</th><th>计划区间</th><th>核对状态</th></tr></thead>
+          <thead><tr><th>入场日 / 信号时间</th><th>股票</th><th class="num">综合分</th><th class="num">开盘缺口</th><th class="num">入场日开→收（不可卖）</th><th class="num">2日开→次日收（可实现毛）</th><th>计划区间</th><th>核对状态</th></tr></thead>
           <tbody>${rows || `<tr><td colspan="8" class="lab-empty">暂无信号明细。</td></tr>`}</tbody>
         </table></div>
-        <p class="sr-footnote">“计划区间”仅对照该信号保存的入场区间；主统计按 T+1 开盘可买、高开≤5% 且非涨停开盘计算，不要求开盘落在区间内。待核对信号会随每日收盘自动补上结果。最多展示最近 48 笔，完整数据可在 API 查看。</p>
+        <p class="sr-footnote">“计划区间”仅对照该信号保存的入场区间；主统计按 T+1 开盘可买、高开≤5% 且非涨停开盘计算，不要求开盘落在区间内。A股 T+1 下入场日开→收不可当日卖出，最早可实现为第2日收盘；净收益按约0.30%/0.60%往返成本估算。待核对信号会随每日收盘自动补上结果。最多展示最近 48 笔，完整数据可在 API 查看。</p>
       </div>` : "";
     const hs = r.high_score || {};
     let highScoreHtml = "";
     if (hs.available) {
       const hcov = hs.coverage || {}, hsm = hs.summary || {};
-      const ht1 = hsm.t1 || {}, htop5 = hsm.top5_score || {}, htop5r = hsm.top5 || {};
-      const hsDay = (hs.by_entry_date || []).filter((d) => d.n > 0).map((d) => `<span class="sr-day"><b>入场 ${esc(d.entry_date || "—")}</b> · ${d.n} 只 · T+1 <i class="${toneCls(d.avg_pct)}">${pct(d.avg_pct)}</i> · 胜率 ${d.win_rate_pct == null ? "—" : fmtNum(d.win_rate_pct, 1) + "%"} · 综合分Top5 <i class="${toneCls(d.top5_score_avg_pct)}">${pct(d.top5_score_avg_pct)}</i> · 最差 ${pct(d.worst_pct)}</span>`).join("");
+      const ht1 = hsm.t1 || {}, ht2 = hsm.t2 || {}, ht2n10 = hsm.t2_net_10w || {}, ht2n1 = hsm.t2_net_1w || {}, htop5 = hsm.top5_score || {}, htop5r = hsm.top5 || {}, hexec = hsm.execution_ok || {}, hex5 = hsm.exec_top5 || {}, hex5t2n10 = hsm.execution_ok_t2_net_10w || {};
+      const execPct = (hcov.evaluated_t1 ?? 0) > 0 ? Math.round((hcov.execution_ok_events ?? 0) / hcov.evaluated_t1 * 100) : 0;
+      const hsDay = (hs.by_entry_date || []).filter((d) => d.status === "settled" ? d.n > 0 : d.status === "partial").map((d) => {
+        if (d.status === "partial") {
+          return `<span class="sr-day sr-day-partial"><b>入场 ${esc(d.entry_date || "—")}</b> · <i>数据不完整 ${d.raw_n ?? 0}/${d.all_rows ?? 0} 只，已从统计剔除</i> · 待补齐后自动重算</span>`;
+        }
+        return `<span class="sr-day"><b>入场 ${esc(d.entry_date || "—")}</b> · ${d.n} 只${d.execution_ok_n != null ? `（可执行 ${d.execution_ok_n}）` : ""} · 2日净(10万) <i class="${toneCls(d.t2_net_10w?.avg_pct)}">${pct(d.t2_net_10w?.avg_pct)}</i> · 可执行Top5 <i class="${toneCls(d.exec_top5_avg_pct)}">${pct(d.exec_top5_avg_pct)}</i> · 原始综合分Top5 <i class="${toneCls(d.top5_score_avg_pct)}">${pct(d.top5_score_avg_pct)}</i> · 胜率 ${d.win_rate_pct == null ? "—" : fmtNum(d.win_rate_pct, 1) + "%"} · 最差 ${pct(d.worst_pct)}</span>`;
+      }).join("");
       const ics = Object.entries(hsm.rank_ic_by_day || {}).map(([d, v]) => `${String(d).slice(5)} ${num(v) == null ? "—" : (num(v) >= 0 ? "+" : "") + fmtNum(v, 3)}`).join(" · ");
+      const partialDays = Array.isArray(hcov.partial_entry_days) ? hcov.partial_entry_days : [];
       highScoreHtml = `<div class="sr-highscore">
-        <div class="sr-subhead"><div><h4>高分池 · 每日前60（最后快照）</h4><p>这栏专门回答“高分股是否更会涨”：高分池是研究质量排名，不是涨幅保证。</p></div><span class="sr-submeta">已评估 ${hcov.evaluated_t1 ?? 0} 只 · ${hcov.entry_days ?? 0} 个入场日 · 待下一交易日 ${hcov.pending ?? 0} 只</span></div>
+        <div class="sr-subhead"><div><h4>高分池 · 每日前60（最后快照）</h4><p>这栏专门回答“高分股是否更会涨”：高分池是研究质量排名，不是涨幅保证。原始综合分Top5可能含不可执行/过热标的；可执行子集按 execution_ok 过滤，可执行Top5按 action_score 排名。数据不完整的入场日不计入统计。</p></div><span class="sr-submeta">已评估 ${hcov.evaluated_t1 ?? 0} 只 · 可执行 ${hcov.execution_ok_events ?? 0} 只（${execPct}%）· ${hcov.entry_days ?? 0} 个完整入场日 · 待核对/补齐 ${hcov.pending ?? 0} 只${partialDays.length ? ` · 不完整 ${partialDays.length} 日` : ""}</span></div>
         <div class="sr-kpis">
-          <div class="sr-kpi"><small>高分池 T+1 全体</small><strong class="${toneCls(ht1.avg_pct)}">${pct(ht1.avg_pct)}</strong><span>胜率 ${ht1.win_rate_pct == null ? "—" : fmtNum(ht1.win_rate_pct, 1) + "%"} · n=${ht1.n ?? 0} · 最差 ${pct(ht1.worst_pct)}</span></div>
-          <div class="sr-kpi"><small>综合分 Top5</small><strong class="${toneCls(htop5.avg_pct)}">${pct(htop5.avg_pct)}</strong><span>胜率 ${htop5.win_rate_pct == null ? "—" : fmtNum(htop5.win_rate_pct, 1) + "%"} · n=${htop5.n ?? 0} · 最差 ${pct(htop5.worst_pct)}</span></div>
-          <div class="sr-kpi"><small>最终排名 Top5</small><strong class="${toneCls(htop5r.avg_pct)}">${pct(htop5r.avg_pct)}</strong><span>执行分排名（含过热扣分）· 胜率 ${htop5r.win_rate_pct == null ? "—" : fmtNum(htop5r.win_rate_pct, 1) + "%"} · n=${htop5r.n ?? 0}</span></div>
-          <div class="sr-kpi"><small>Rank IC（综合分 vs T+1）</small><strong>${hsm.rank_ic_mean == null ? "—" : (hsm.rank_ic_mean >= 0 ? "+" : "") + fmtNum(hsm.rank_ic_mean, 3)}</strong><span>${esc(ics || "样本不足")}</span></div>
+          <div class="sr-kpi"><small>最早可实现：T+1开→T+2收（毛）</small><strong class="${toneCls(ht2.avg_pct)}">${pct(ht2.avg_pct)}</strong><span>10万净 ${pct(ht2n10.avg_pct)} · 1万净 ${pct(ht2n1.avg_pct)} · n=${ht2.n ?? 0} · 最差 ${pct(ht2.worst_pct)}</span></div>
+          <div class="sr-kpi"><small>可执行高分池 · 入场日开→收</small><strong class="${toneCls(hexec.avg_pct)}">${pct(hexec.avg_pct)}</strong><span>execution_ok 子集 · 胜率 ${hexec.win_rate_pct == null ? "—" : fmtNum(hexec.win_rate_pct, 1) + "%"} · n=${hexec.n ?? 0}${hex5t2n10.n ? ` · 可实现2日净(10万) ${pct(hex5t2n10.avg_pct)}` : ""}</span></div>
+          <div class="sr-kpi"><small>可执行Top5（action_score）</small><strong class="${toneCls(hex5.avg_pct)}">${pct(hex5.avg_pct)}</strong><span>原始综合分Top5 ${pct(htop5.avg_pct)} · 可执行Top5胜率 ${hex5.win_rate_pct == null ? "—" : fmtNum(hex5.win_rate_pct, 1) + "%"} · n=${hex5.n ?? 0}</span></div>
+          <div class="sr-kpi"><small>Rank IC（原始综合分 vs 入场日）</small><strong>${hsm.rank_ic_mean == null ? "—" : (hsm.rank_ic_mean >= 0 ? "+" : "") + fmtNum(hsm.rank_ic_mean, 3)}</strong><span>可执行子集 ${hsm.exec_rank_ic_mean == null ? "—" : (hsm.exec_rank_ic_mean >= 0 ? "+" : "") + fmtNum(hsm.exec_rank_ic_mean, 3)} · ${esc(ics || "样本不足")}</span></div>
         </div>
         ${hsDay ? `<div class="sr-byday">${hsDay}</div>` : ""}
         <div class="sr-verdict ${hsm.tone === "accumulating" ? "accumulating" : "insufficient"}"><strong>高分 ≠ 必涨</strong><span>${esc(hsm.verdict || "")}</span></div>
-        <p class="sr-footnote">${esc(hs.method || "")} ${esc(hs.disclaimer || "")}</p>
+        <p class="sr-footnote">${esc(hs.method || "")} ${esc(hs.cost_note || "")} ${esc(hs.disclaimer || "")}</p>
       </div>`;
     } else if (hs.reason) {
       highScoreHtml = `<div class="sr-highscore"><div class="sr-subhead"><div><h4>高分池 · 每日前60</h4></div></div><div class="signal-review-empty">${esc(hs.reason)}</div></div>`;
@@ -683,8 +694,8 @@ const APP_VERSION_CODE = 46;
     const planSection = hasOwn
       ? `<div class="sr-verdict ${insufficient ? "insufficient" : "accumulating"}"><strong>${insufficient ? "样本不足 · 仅供持续核对" : "样本积累中 · 非有效性结论"}</strong><span>${esc(sm.verdict || "")}</span></div>
         <div class="sr-kpis">
-          <div class="sr-kpi"><small>T+1 开盘→收盘 · 高开≤5%可买</small><strong class="${toneCls(t1.avg_pct)}">${pct(t1.avg_pct)}</strong><span>胜率 ${t1.win_rate_pct == null ? "—" : fmtNum(t1.win_rate_pct, 1) + "%"} · n=${t1.n ?? 0} · 最差 ${pct(t1.worst_pct)}</span></div>
-          <div class="sr-kpi"><small>2日 · 开→次日收</small><strong class="${toneCls(t2.avg_pct)}">${pct(t2.avg_pct)}</strong><span>胜率 ${t2.win_rate_pct == null ? "—" : fmtNum(t2.win_rate_pct, 1) + "%"} · n=${t2.n ?? 0} · 最差 ${pct(t2.worst_pct)}</span></div>
+          <div class="sr-kpi"><small>最早可实现：T+1开→T+2收（2日）</small><strong class="${toneCls(t2.avg_pct)}">${pct(t2.avg_pct)}</strong><span>毛 · 10万净 ${pct(t2n10.avg_pct)} · 1万净 ${pct(t2n1.avg_pct)} · 胜率 ${t2.win_rate_pct == null ? "—" : fmtNum(t2.win_rate_pct, 1) + "%"} · n=${t2.n ?? 0}</span></div>
+          <div class="sr-kpi"><small>入场日开→收（T+1不可当日卖）</small><strong class="${toneCls(t1.avg_pct)}">${pct(t1.avg_pct)}</strong><span>高开≤5%纪律子集 · 胜率 ${t1.win_rate_pct == null ? "—" : fmtNum(t1.win_rate_pct, 1) + "%"} · n=${t1.n ?? 0} · 最差 ${pct(t1.worst_pct)}</span></div>
           <div class="sr-kpi"><small>计划区间内（参考）</small><strong class="${toneCls(plan.avg_pct)}">${pct(plan.avg_pct)}</strong><span>胜率 ${plan.win_rate_pct == null ? "—" : fmtNum(plan.win_rate_pct, 1) + "%"} · n=${plan.n ?? 0}${sm.gap_skipped ? ` · 纪律剔除 ${sm.gap_skipped}` : ""}</span></div>
           <div class="sr-kpi"><small>待核对 / 样本覆盖</small><strong>${cov.pending ?? 0} <em>笔</em></strong><span>${cov.evaluable_entry_days ?? 0} 个可评估入场日 · ${cov.unique_events ?? 0} 笔独立信号</span></div>
         </div>
@@ -1426,7 +1437,7 @@ const APP_VERSION_CODE = 46;
     S.factorRenderedKey = factorKey;
     const adv = d.advanced;
     const ds = d.deep_stats || {};
-    $("deepHeroMeta").textContent = `深研池 ${ds.enriched ?? adv.length}/${d.meta.technical_shortlist} · 多档资金 ${ds.multi_tier_flow ?? 0} · 大单成本盈亏 ${ds.smart_money_available ?? 0} · 分钟热力 ${ds.minute_heatmap ?? 0} · 重大风险 ${ds.news_risk_alerts ?? 0}`;
+    $("deepHeroMeta").textContent = `深研池 ${ds.enriched ?? adv.length}/${d.meta.technical_shortlist} · 多档资金 ${ds.multi_tier_flow ?? 0}${ds.multi_tier_stale ? `（其中 ${ds.multi_tier_stale} 只多档历史落后快照）` : ""} · 大单成本盈亏 ${ds.smart_money_available ?? 0} · 分钟热力 ${ds.minute_heatmap ?? 0} · 重大风险 ${ds.news_risk_alerts ?? 0}`;
     const topFlow = [...adv].sort((a, b) => (b.order_flow_score || 0) - (a.order_flow_score || 0))[0];
     const f = topFlow?.deep?.order_flow || {};
     const topChip = [...adv].sort((a, b) => (b.chip_score || 0) - (a.chip_score || 0))[0];
@@ -2259,6 +2270,7 @@ const APP_VERSION_CODE = 46;
       renderAccounts(false);
       if (S.tradeTab === "rules") renderRuleTrade();
       else if (S.tradeTab === "strategies" || S.tradeTab === "sim" || S.tradeTab === "review") renderLab();
+      else if (S.tradeTab === "bridge") renderBridge();
     }
     renderTabsActive();
     $("footerSources").textContent = `数据：${S.data.meta.source} · 日K：腾讯前复权 · 更新时间 ${fmtDateTime(S.data.meta.updated_at)} · 量化引擎本地计算`;
@@ -2313,10 +2325,13 @@ const APP_VERSION_CODE = 46;
       renderExecMode();
       if (S.execMode === "conditional") loadConditional(S.condSelectedGroup).catch((e) => toast(`条件单清单刷新失败：${e.message}`, "error"));
       else loadAccounts(S.selectedAccountId).catch((e) => toast(`账户刷新失败：${e.message}`, "error"));
+    } else if (tab === "bridge") {
+      renderBridge();
+      ensureBridgeLoaded();
     }
   }
   function setTradeTab(tab) {
-    if (!["rules", "strategies", "sim", "review", "paper"].includes(tab)) return;
+    if (!["rules", "strategies", "sim", "review", "paper", "bridge"].includes(tab)) return;
     if (tab === "paper") S.paperListOnly = false;
     if (tab === "sim") S.simListOnly = false;
     S.tradeTab = tab;
@@ -2338,8 +2353,8 @@ const APP_VERSION_CODE = 46;
     // heavy 深研因子 / 短线强势 first render and loses fewer scroll positions).
     if (module === "select" && selectTab && ["market", "factors", "short"].includes(selectTab)) S.selectTab = selectTab;
     if (module === "trade") {
-      if (tradeTab && ["rules", "strategies", "sim", "review", "paper"].includes(tradeTab)) S.tradeTab = tradeTab;
-      if (!["rules", "strategies", "sim", "review", "paper"].includes(S.tradeTab)) S.tradeTab = "rules";
+      if (tradeTab && ["rules", "strategies", "sim", "review", "paper", "bridge"].includes(tradeTab)) S.tradeTab = tradeTab;
+      if (!["rules", "strategies", "sim", "review", "paper", "bridge"].includes(S.tradeTab)) S.tradeTab = "rules";
       if (S.tradeTab === "paper") S.paperListOnly = false;
       if (S.tradeTab === "sim") S.simListOnly = false;
     }
@@ -3110,7 +3125,7 @@ const APP_VERSION_CODE = 46;
   }
   function advEntryNote(item) {
     const own = String(item?.entry_note || "").trim();
-    return own || "次日高开>5%–7%不追高、不重仓追涨；涨停/接近涨停不追。";
+    return own || "次日开盘涨停或高开>7%硬不追；5%–7%为保守观察/减仓区（证据较弱）；不重仓追涨。";
   }
   function advIsHot(item) { return advRiskLevel(item) !== "normal" || advRiskFlags(item).length > 0; }
   function advHeatText(item) { return advEntryNote(item); }
@@ -3121,7 +3136,7 @@ const APP_VERSION_CODE = 46;
     else if (lvl === "watch") chips.push(`<span class="heat-flag" title="风险等级：偏热观察（软扣分，不硬性拦截）">偏热观察${mult < 1 ? " · 半仓" : ""}</span>`);
     else if (mult < 1) chips.push(`<span class="heat-flag danger" title="建议单笔仓位减半">仓位减半</span>`);
     const entry = advEntryNote(item);
-    chips.push(`<span class="heat-flag soft" title="${esc(entry)}">不追高 · 高开&gt;5%–7%</span>`);
+    chips.push(`<span class="heat-flag soft" title="${esc(entry)}">不追高 · 开盘涨停或高开&gt;7%</span>`);
     return `<span class="risk-cell-tags">${riskTagsHtml(flags, maxFlags)}${chips.join("")}</span>`;
   }
   function advScoreLine(item) {
@@ -3224,7 +3239,7 @@ const APP_VERSION_CODE = 46;
     let pane = "";
     if (S.shortTab === "limit-up") {
       const both = `近13日全市场首板：均值 ${fb.avg_oc_pct == null ? "—" : fmtSignedPct(fb.avg_oc_pct, 2)} / 胜率 ${fb.win_rate_pct == null ? "—" : fmtPct(fb.win_rate_pct, 1)}%（n=${fb.n ?? "—"}）；116只流动性池2年：均值 ${liqFb.avg_oc_pct == null ? "—" : fmtSignedPct(liqFb.avg_oc_pct, 2)} / 胜率 ${liqFb.win_rate_pct == null ? "—" : fmtPct(liqFb.win_rate_pct, 1)}%（n=${liqFb.n ?? "—"}）——方向相反，结论高度依赖股票池/区间（幸存者偏差+强势区间）。`;
-      const warn = `<div class="short-warn-banner" role="note"><strong>观察 / 复盘，不是自动买入推荐。</strong><span>${esc(both)}涨停/连板次日波动极大，可能单日大幅回撤；本页不构成买入信号，也不进入系统自动买入计划。首板优先展示，供复盘连板结构与封板质量。即使后续参考，次日高开 >5%–7% 也不追，开盘涨停不买。</span></div>`;
+      const warn = `<div class="short-warn-banner" role="note"><strong>观察 / 复盘，不是自动买入推荐。</strong><span>${esc(both)}涨停/连板次日波动极大，可能单日大幅回撤；本页不构成买入信号，也不进入系统自动买入计划。首板优先展示，供复盘连板结构与封板质量。即使后续参考，次日开盘涨停或高开 >7% 不追；5%–7% 为保守观察区。</span></div>`;
       const cards = limitUp.map((x, i) => {
         const flags = Array.isArray(x.risk_flags) ? x.risk_flags : [];
         const sym = x.symbol || "";
@@ -3249,7 +3264,7 @@ const APP_VERSION_CODE = 46;
       }).join("");
       pane = `${warn}${cards ? `<div class="short-cards">${cards}</div>` : `<div class="short-empty-inline">今日暂无涨停池数据（可能尚未刷新或数据源暂不可用）。</div>`}`;
     } else {
-      const note = `<div class="short-pane-note"><b>池子口径：</b>非涨停、非ST/新股、可交易；成交额≥1.5亿、价格≥2元、流通市值≥20亿；明显过热/极端者剔除或降权。<b>short_score</b> 仅用于观察排序，不是预期收益；短线 1–3 日高风险。历史样本显示高开 >5%–7% 追进为负期望，次日若大幅高开不应追。</div>`;
+      const note = `<div class="short-pane-note"><b>池子口径：</b>非涨停、非ST/新股、可交易；成交额≥1.5亿、价格≥2元、流通市值≥20亿；明显过热/极端者剔除或降权。<b>short_score</b> 仅用于观察排序，不是预期收益；短线 1–3 日高风险。跨样本证据显示开盘涨停或高开 >7% 追进为稳定负期望；5%–7% 证据较弱，按保守观察处理。</div>`;
       const cards = momentum.map((x, i) => {
         const m = x.metrics || {};
         const flags = Array.isArray(x.risk_flags) ? x.risk_flags : [];
@@ -4522,7 +4537,7 @@ const APP_VERSION_CODE = 46;
           <div class="plan-metric"><span>最大亏损</span><strong class="down-text">−${fmtMoney(p.max_loss, 0)}</strong><small>本金 ${fmtNum(p.max_loss_pct_of_capital, 2)}%</small></div>
         </div>
         <p class="plan-note">${esc(p.execution_note)}</p>
-        <div class="plan-guard"><b>执行护栏（比评分更重要）：</b>次日开盘高于区间上沿 ¥${fmtNum(p.entry_high, 2)}（约 +${fmtNum(p.max_chase_pct, 1)}%）→ 本计划作废、不追；历史样本显示高开 >5%–7% 的追高为负期望，开盘涨停同样不买。综合分/等级只是研究质量分，不是上涨预测。</div>
+        <div class="plan-guard"><b>执行护栏（比评分更重要）：</b>次日开盘高于区间上沿 ¥${fmtNum(p.entry_high, 2)}（约 +${fmtNum(p.max_chase_pct, 1)}%）→ 本计划作废、不追；跨样本硬护栏：开盘涨停或高开 >7% 不追（5%–7% 为保守观察区，证据较弱），开盘涨停同样不买。综合分/等级只是研究质量分，不是上涨预测。</div>
         <div class="plan-actions"><button class="btn btn-gold btn-small" type="button" data-copy-plan="${esc(s.symbol)}">复制研究参考单票</button><small>研究参考、不是委托；真实下单请在实盘下单区核对真实账户：QMT发往券商，人工账本仅生成待办。</small></div>
       </div>`;
     }
@@ -4543,7 +4558,7 @@ const APP_VERSION_CODE = 46;
       `参考价：${fmtMoney(p.reference_price)}；综合分 ${fmtNum(s.final_score, 1)}（${s.signal_grade || "—"}级）；基础 ${fmtNum(s.quant_score, 1)} / 技术 ${fmtNum(s.technical_score, 1)} / 订单流 ${fmtNum(s.order_flow_score, 1)} / 大单平均成本获利 ${fmtNum(s.smart_money_score, 1)} / 筹码 ${fmtNum(s.chip_score, 1)} / 事件情绪 ${fmtNum(s.news_score, 1)}`,
       `计划数量：${p.shares} 股，预计金额约 ${fmtMoney(p.estimated_amount)}（本金 ${fmtNum(p.position_weight_pct, 2)}%）`,
       `ATR 止损：${fmtMoney(p.stop_loss)}（−${fmtNum(p.stop_distance_pct, 2)}%）；技术止盈参考：${fmtMoney(p.target_price)}（+${fmtNum(p.target_return_pct, 2)}%，非涨幅预测）；盈亏比 ${fmtNum(p.reward_risk_ratio, 1)}`,
-      `执行护栏：次日开盘高于 ${fmtMoney(p.entry_high)}（约+${fmtNum(p.max_chase_pct, 1)}%）计划作废不追；高开>5%–7%历史负期望；开盘涨停不买。`,
+      `执行护栏：次日开盘高于 ${fmtMoney(p.entry_high)}（约+${fmtNum(p.max_chase_pct, 1)}%）计划作废不追；开盘涨停或高开>7%硬不追（5%–7%保守观察）；开盘涨停不买。`,
       `最大亏损估算：${fmtMoney(p.max_loss)}（本金 ${fmtNum(p.max_loss_pct_of_capital, 3)}%）`,
       `执行口径：${p.execution_note}`,
       `复核规则：${(p.exit_rules || []).join(" ")}`,
@@ -4645,7 +4660,14 @@ const APP_VERSION_CODE = 46;
     const maxVol = Math.max(1, ...asks.map((x) => x.volume), ...bids.map((x) => x.volume));
     const depthRow = (side, idx, x) => `<div class="depth-row ${side}"><span>${side === "ask" ? "卖" : "买"}${idx} ${fmtNum(x.price, 2)}</span><div class="bar"><i style="width:${Math.max(3, x.volume / maxVol * 100)}%"></i></div><strong>${volText(x.volume)}</strong></div>`;
     const depth = (asks.length || bids.length) ? `<div class="depth-box"><h4>五档盘口深度 · 买盘红 / 卖盘绿 · 单位手（收盘/最新快照）</h4><div class="depth-levels"><div class="depth-col">${asks.map((x, i) => depthRow("ask", 5 - i, x)).join("")}</div><div class="depth-col">${bids.map((x, i) => depthRow("bid", i + 1, x)).join("")}</div></div></div>` : "";
-    return `<div class="detail-section"><h3>订单流与盘口 <small>主动买卖 / 五档委托 / 多档资金历史 · 截至 ${esc(flow.flow_date || flow.quote_time || "—")}</small></h3><div class="metric-grid">${boxes.map(([l, v, sub]) => `<div class="metric-box"><span>${l}</span><strong>${v}</strong><small>${esc(sub)}</small></div>`).join("")}</div>${depth}</div>`;
+    const flowLag = Number(flow.flow_lag_sessions || 0);
+    const scanDate = String(S.data?.meta?.fetched_at || "").slice(0, 10);
+    const flowStale = flow.multi_tier_available && (flow.flow_is_stale === true || Boolean(flow.flow_date && scanDate && flow.flow_date < scanDate));
+    const flowLagTxt = flowLag ? `落后最新行情 ${flowLag} 个交易日` : `早于行情快照 ${esc(scanDate || "—")}`;
+    const flowDateNote = flow.multi_tier_available && flowStale
+      ? `多档资金截至 ${esc(flow.flow_date || "—")}，${flowLagTxt}（不可当作当日超大单；以腾讯当日主力与实时盘口为主）`
+      : `多档资金截至 ${esc(flow.flow_date || flow.quote_time || "—")}`;
+    return `<div class="detail-section"><h3>订单流与盘口 <small>主动买卖 / 五档委托 / 多档资金历史 · ${flowDateNote}</small></h3><div class="metric-grid">${boxes.map(([l, v, sub]) => `<div class="metric-box"><span>${l}</span><strong>${v}</strong><small>${esc(sub)}</small></div>`).join("")}</div>${depth}</div>`;
   }
   function deepChipHtml(s) {
     const deep = s.deep || {}, chip = deep.chip || {};
@@ -4902,7 +4924,7 @@ const APP_VERSION_CODE = 46;
       return;
     }
     if (action === "about") {
-      toast(`量策 QuantDesk V${APP_VERSION} · 自动更新 · 两步验证 TOTP · 账号会话 30 天滑动续期 · 五项导航 · 规则交易工作台 · SQLite schema 13`, "info", 6600);
+    toast(`量策 QuantDesk V${APP_VERSION} · 自动更新 · 两步验证 TOTP · 账号会话 30 天滑动续期 · 五项导航 · 研究门派 · 开放接口（默认关闭） · SQLite schema 14`, "info", 6600);
       return;
     }
   }
@@ -5169,6 +5191,7 @@ const APP_VERSION_CODE = 46;
       const [strat, sim, review] = await Promise.all([api("/api/strategies"), api("/api/sim"), api("/api/review").catch(() => null)]);
       S.labData = {
         ...strat,
+        researchPlaybooks: strat.researchPlaybooks || strat.research_playbooks || null,
         simAccounts: sim.accounts || [], simDefaults: sim.defaults || {}, simStrategies: sim.strategies || [], simDisclaimer: sim.disclaimer || "",
       };
       S.labLoaded = true;
@@ -5276,6 +5299,74 @@ const APP_VERSION_CODE = 46;
     S.labFilter = filter;
     applyLabFilterChange();
   }
+  function rpClaimBadge(level, shortMap, tones) {
+    const tone = (tones && tones[level]) || "muted";
+    return `<span class="rp-claim ${esc(tone)}">${esc((shortMap && shortMap[level]) || level || "研究假设")}</span>`;
+  }
+  function researchPlaybooksHtml(rp) {
+    if (!rp || !Array.isArray(rp.masters) || !rp.masters.length) return "";
+    const claimShort = rp.claim_short || {}, tones = rp.claim_tones || {};
+    const ruleNames = { universe: "股票池", entry: "入场", exit: "退出", position: "仓位", risk: "风险", execution_guardrails: "执行护栏" };
+    const cards = rp.masters.map((s) => {
+      const principles = (s.principles || []).slice(0, 4).map((x) => `<li>${esc(x)}</li>`).join("");
+      const factors = (s.factors || []).slice(0, 6).map((f) => `<span class="rp-chip">${esc(f.name || f.id || "")}</span>`).join("");
+      const rules = Object.entries(s.rules || {}).map(([k, v]) => `<li><b>${esc(ruleNames[k] || k)}：</b>${esc(String(v))}</li>`).join("");
+      const failures = (s.failure_modes || []).slice(0, 5).map((x) => `<li>${esc(x)}</li>`).join("");
+      const gaps = (s.data_missing || []).slice(0, 5).map((x) => `<li>${esc(x)}</li>`).join("");
+      const paper = (s.paper || []).map((p) => `<div class="rp-paper"><span>${esc(p.name || p.id)}</span><em>${esc(p.status || "")} · 禁止自动实盘</em></div>`).join("");
+      return `<article class="rp-card">
+        <div class="rp-head"><div><span class="rp-eyebrow">${esc(s.short_name || "研究门派")}</span><h4>${esc(s.name || "")}</h4></div>${rpClaimBadge(s.claim_level, claimShort, tones)}</div>
+        <p class="rp-summary">${esc(s.summary || "")}</p>
+        <div class="rp-cols"><div><small>核心原则</small><ul>${principles}</ul></div><div><small>可检验因子</small><div class="rp-chips">${factors || '<span class="rp-chip">数据待补</span>'}</div></div></div>
+        <details class="rp-more"><summary>规则、失效场景与数据缺口</summary>
+          <small>A股翻译 / 规则</small><ul>${rules || "<li>—</li>"}</ul>
+          <small>主要失效 / 不可照搬</small><ul>${failures || "<li>—</li>"}</ul>
+          <small>本地数据缺口</small><ul>${gaps || "<li>—</li>"}</ul>
+          ${paper}
+        </details>
+      </article>`;
+    }).join("");
+    let youziHtml = "";
+    const y = rp.youzi || {};
+    if (y && y.status && y.status !== "pending") {
+      const yRules = (y.rules || []).slice(0, 8).map((x) => `<li>${esc(typeof x === "string" ? x : (x.rule || x.name || JSON.stringify(x)))}</li>`).join("");
+      youziHtml = `<article class="rp-card rp-youzi"><div class="rp-head"><div><span class="rp-eyebrow">游资实盘拆解 · 仅研究</span><h4>${esc(y.title || "乌江望月 / 游资打法")}</h4></div>${rpClaimBadge(y.claim_level || "untestable", claimShort, tones)}</div><p class="rp-summary">${esc(y.summary || "")}</p>${yRules ? `<details class="rp-more"><summary>提炼规则与可检验假设</summary><ul>${yRules}</ul>${y.source ? `<p class="rp-src">来源：${esc(y.source)}</p>` : ""}</details>` : ""}</article>`;
+    }
+    let yqHtml = "";
+    const yq = rp.youzi_quant || {};
+    if (yq && yq.status === "ready") {
+      const yqGuards = (yq.exclusion_guards || []).slice(0, 5).map((g) => `<li><b>${esc(g.id || "")} ${esc(g.name || "")}</b>：${esc(g.action || "")} <small>${esc(g.status || "")}</small></li>`).join("");
+      const yqWatch = (yq.watchlist || []).map((w) => `<li><b>${esc(w.id || "")} ${esc(w.name || "")}</b>：${esc(w.status || "")}<br><small>${esc(w.reason_not_candidate || "")}</small></li>`).join("");
+      const yqGaps = [...(yq.untestable || []), ...(yq.data_gaps || [])].slice(0, 10).map((x) => `<li>${esc(typeof x === "string" ? x : JSON.stringify(x))}</li>`).join("");
+      yqHtml = `<article class="rp-card rp-youzi"><div class="rp-head"><div><span class="rp-eyebrow">游资打法量化检验 · 105 规则 / 3,135 检验</span><h4>没有可上线正 alpha；只留排除护栏</h4></div>${rpClaimBadge("negative_evidence", claimShort, tones)}</div><p class="rp-summary">${esc(yq.decision || "")}</p><details class="rp-more"><summary>排除护栏、OOS-only 观察名单与数据缺口</summary>${yqGuards ? `<small>排除 / 风险护栏（不是正 alpha）</small><ul>${yqGuards}</ul>` : ""}${yqWatch ? `<small>仅观察（严禁上线）</small><ul>${yqWatch}</ul>` : ""}${yqGaps ? `<small>未完成 / 数据缺口</small><ul>${yqGaps}</ul>` : ""}${yq.candidate_absence_reason ? `<p class="rp-src">候选通过率说明：${esc(yq.candidate_absence_reason)}</p>` : ""}<p class="rp-src">详细报告：build/research_v310/youzi_quant/report.md 与 candidate_rules.json；T+1 口径、真实成本、训练/OOS 双检验。</p></details></article>`;
+    }
+    const kr = (rp.masters_local_tests && rp.masters_local_tests.key_results) || {};
+    const names = { mom_12_1: "12-1月动量", trend_template: "趋势模板 6/6", lowvol_60: "60日低波", ey_fwd: "分析师前瞻EY" };
+    const evRows = Object.entries(kr).map(([k, v]) => {
+      const ic = num(v.mean_ic), t = num(v.ic_t), net = num(v.head_net_100k_total_pct), ew = num(v.ew_total_pct), mdd = num(v.head_mdd_pct);
+      return `<tr><td>${esc(names[k] || k)}</td><td class="num">${ic === null ? "—" : (ic >= 0 ? "+" : "") + fmtNum(ic, 4)}${t === null ? "" : ` <small>(t=${fmtNum(t, 2)})</small>`}</td><td class="num">${net === null ? "—" : labSigned(net) + "%"}</td><td class="num">${ew === null ? "—" : labSigned(ew) + "%"}</td><td class="num">${mdd === null ? "—" : fmtNum(mdd, 1) + "%"}</td></tr>`;
+    }).join("");
+    const fwd = rp.forward_review_findings || {}, fs = fwd.summary || {}, fc = fwd.coverage || {};
+    let fwdHtml = "";
+    if (fc.evaluated_t1) {
+      const t2n = fs.t2_net_10w || {}, ex = fs.execution_ok || {}, ex2 = fs.execution_ok_t2_net_10w || {};
+      fwdHtml = `<div class="rp-evidence-box"><h5>高分池前瞻核对（数据修复后）</h5><p>截至 ${esc(fwd.as_of || "—")}：${fc.evaluated_t1} 个有效样本（${fc.entry_days ?? 0} 个完整入场日），可执行子集 ${fc.execution_ok_events ?? 0} 个。最早可实现 T+1开→T+2收（毛）${fs.t2?.avg_pct == null ? "—" : labSigned(fs.t2.avg_pct) + "%"}，10万净 ${t2n.avg_pct == null ? "—" : labSigned(t2n.avg_pct) + "%"}；可执行子集 2日净(10万) ${ex2.avg_pct == null ? "—" : labSigned(ex2.avg_pct) + "%"}。入场日开→收（不可当日卖）${fs.t1?.avg_pct == null ? "—" : labSigned(fs.t1.avg_pct) + "%"}，可执行子集 ${ex.avg_pct == null ? "—" : labSigned(ex.avg_pct) + "%"}。rank IC ${fs.rank_ic_mean == null ? "—" : fmtNum(fs.rank_ic_mean, 3)}（可执行子集 ${fs.exec_rank_ic_mean == null ? "—" : fmtNum(fs.exec_rank_ic_mean, 3)}）。样本仍少，仅作核对。</p></div>`;
+    }
+    const papers = (rp.paper_portfolios || []).map((p) => `<div class="rp-paper"><b>${esc(p.name || p.id)}</b><span>${esc(p.notes || "")}</span><em>${esc(p.status || "")} · 禁止自动实盘</em></div>`).join("");
+    return `<div class="rp-wrap">
+      <div class="lab-section-title"><h3>研究门派 · 大师与游资经验蒸馏 <em>RESEARCH PLAYBOOKS</em></h3><p>${esc(rp.auto_live_notice || "")}</p></div>
+      <div class="rp-warn">${esc(rp.disclaimer || "")}</div>
+      ${youziHtml}
+      ${yqHtml}
+      <div class="rp-grid">${cards}</div>
+      <details class="rp-evidence"><summary>本地实证、paper 候选与数据缺口（点击展开）</summary>
+        <div class="lab-table-wrap"><table class="lab-table"><thead><tr><th>因子/门派代理（17个月月度）</th><th class="num">RankIC</th><th class="num">头部100k净</th><th class="num">同覆盖等权</th><th class="num">头部最大回撤</th></tr></thead><tbody>${evRows || '<tr><td colspan="5" class="lab-empty">暂无数据</td></tr>'}</tbody></table></div>
+        ${fwdHtml}
+        ${papers ? `<div class="rp-papers"><h5>纸面/观察候选（全部禁止自动实盘）</h5>${papers}</div>` : ""}
+        <p class="rp-src">详细报告：build/research_v310/masters/masters_report.md 与 build/research_v310/youzi/；所有结论以研究为准。</p>
+      </details>
+    </div>`;
+  }
   function renderLabStrategies() {
     const list = $("labStrategyList"), detail = $("labStrategyDetail"); if (!list || !detail) return;
     const allItems = S.labData.strategies || [];
@@ -5326,6 +5417,7 @@ const APP_VERSION_CODE = 46;
     }).join("");
     const bench = allItems.find((x) => x.id === "v2_ma_trend");
     list.innerHTML = `
+      ${researchPlaybooksHtml(S.labData.researchPlaybooks)}
       ${improved.length ? `<div class="lab-section-title"><h3>池内检验候选 <em>${improved.length} POOL-TESTED</em></h3><p>用同一116只流动性池做训练期/样本外双检验；${improved.length}个候选在两个区间都跑赢池内等权基准。但该池存在幸存者偏差、报告按10万元资金测算，1万元小账户成本后收益更低；<b>不等于全市场alpha，也不保证未来盈利</b>。点击查看规则、净值与交易明细。</p></div>
       <div class="lab-cards">${cards}</div>` : ""}
       ${shorts.length ? `<div class="lab-section-title"><h3>短线研究候选（仅约120日样本 · 高风险 · 仅小仓） <em>${shorts.length} RESEARCH ONLY</em></h3><p>依赖资金流历史（约最近120个交易日、部分个股缺失），无独立长期训练期；window_note 中的 train 为 7–9月校准段、oos 为 10–12月验证段（不是独立长期样本外），阈值也在全样本上参考过。仅研究候选、不保证收益、不构成买入推荐；可在“交易 → 规则交易”中选中后生成同花顺口令与风控，务必小仓+止损。</p></div><div class="lab-cards">${shortCards}</div>` : ""}
@@ -5532,6 +5624,953 @@ const APP_VERSION_CODE = 46;
     // V3.9.6: kept as a tiny compatibility wrapper; boot now fetches the compact universe
     // separately via /api/market/universe (about 1.6MB JSON instead of a 6.5MB full payload).
     return loadUniverse();
+  }
+
+  // ======================================================================
+  // V3.10 开放接口 / QMT 自动化（/api/bridge/*）
+  //   - 管理接口只使用登录会话；Key 明文仅在创建/轮换响应中返回一次，只保留在内存中。
+  //   - 任何失败/阻断都保留原状态并显示原因，绝不在 effective=false 时提示“可交易”。
+  //   - 所有服务端字段渲染前一律 esc()；不写 localStorage，不引入外部库/CDN。
+  // ======================================================================
+  const BRIDGE = {
+    loaded: false, loadedAt: 0, loading: false, loadPromise: null, error: "",
+    status: null, keysData: null, keysError: "",
+    health: null, healthError: "", qmtHealth: null, qmtHealthError: "",
+    busy: "", secret: null,
+    audit: null, auditLoading: false, auditLoadedAt: 0, auditError: "",
+  };
+  const BRIDGE_BLOCK_REASONS = {
+    bridge_disabled: {
+      label: "外部 API 未开启",
+      detail: "服务端未设置 QUANTDESK_OPEN_BRIDGE=1（默认关闭）。除健康检查外，外部 API 会返回 403 bridge_disabled，只读/同步与交易都不可用；健康检查仍返回 200 且 enabled=false。",
+      owner: "需要管理员/运维：在启动 QuantDesk 的同一进程环境设置 QUANTDESK_OPEN_BRIDGE=1 并重启",
+    },
+    bridge_trading_env_disabled: {
+      label: "交易环境开关关闭",
+      detail: "服务端未设置 QUANTDESK_BRIDGE_TRADING=1（默认关闭）。只读与同步仍可用；任何下单/撤单都会被拒绝。",
+      owner: "需要管理员/运维：完成风险审阅、QMT 测试与券商确认后，再设置 QUANTDESK_BRIDGE_TRADING=1 并重启",
+    },
+    bridge_trading_kill_switch: {
+      label: "管理员全局交易熔断",
+      detail: "管理员已启用全局紧急停用，所有用户的开放 API 下单/撤单立即被拒绝（bridge_trading_kill_switch）。",
+      owner: "需要管理员：确认风险后在管理后台或本页“管理员：全局交易开关”中恢复",
+    },
+    trading_disabled: {
+      label: "我的交易开关未开启",
+      detail: "你的个人外部交易开关尚未开启，或已被一键停用。",
+      owner: "需要你：先确认当前风险声明，再点击本页“开启个人交易”",
+    },
+    risk_ack_required: {
+      label: "未确认当前风险声明",
+      detail: "尚未确认当前版本风险声明，或此前确认的版本已过期/不匹配。",
+      owner: "需要你：阅读风险声明要点并勾选确认；之后才能开启个人交易",
+    },
+  };
+
+  function bridgeArr(value) { return Array.isArray(value) ? value : []; }
+  function bridgeStatus() { return BRIDGE.status && BRIDGE.status.ok ? BRIDGE.status : null; }
+  function bridgeTrading() { return bridgeStatus()?.trading || {}; }
+  function bridgeRiskState() {
+    const st = bridgeStatus();
+    const tr = st?.trading || {};
+    const risk = st?.risk || {};
+    return { st, tr, risk, required: tr.required_risk_ack_version || risk.version || "" };
+  }
+  function bridgeBlockReasonInfo(code) {
+    const key = String(code || "");
+    return BRIDGE_BLOCK_REASONS[key] || {
+      label: key || "未知阻断原因",
+      detail: "服务端返回了未识别的阻断代码，请查看服务端日志与 docs/OPEN_API_QMT.md，不要据此认为可以下单。",
+      owner: "请以服务端校验结果为准",
+    };
+  }
+  function bridgeChip(label, value, tone) {
+    return `<span class="bridge-chip ${esc(tone || "off")}"><i aria-hidden="true"></i>${esc(label)}<b>${esc(value)}</b></span>`;
+  }
+  function setBridgeBadge(el, text, tone) {
+    if (!el) return;
+    el.className = `bridge-badge is-${tone || "off"}`;
+    el.textContent = text;
+  }
+  function bridgeBadgeHtml(text, tone) {
+    return `<span class="bridge-badge is-${esc(tone || "off")}">${esc(text)}</span>`;
+  }
+  function applyBridgeStatus(payload) {
+    const next = payload && payload.status && payload.status.ok
+      ? payload.status
+      : (payload && payload.ok && (payload.trading || payload.external_api) ? payload : null);
+    if (!next) return false;
+    BRIDGE.status = next;
+    BRIDGE.loaded = true;
+    BRIDGE.loadedAt = Date.now();
+    BRIDGE.error = "";
+    return true;
+  }
+
+  // Read status + keys + both health probes together. Individual failures never block the rest.
+  function loadBridge(options = {}) {
+    const force = Boolean(options.force);
+    if (BRIDGE.loading) {
+      if (force && BRIDGE.loadPromise) return BRIDGE.loadPromise.then(() => loadBridge({ ...options, force: true }));
+      return BRIDGE.loadPromise || Promise.resolve();
+    }
+    if (!force && BRIDGE.loadedAt && Date.now() - BRIDGE.loadedAt < 12000) { renderBridge(); return Promise.resolve(); }
+    BRIDGE.loading = true;
+    const refreshBtn = $("bridgeRefreshBtn");
+    if (refreshBtn) { refreshBtn.disabled = true; refreshBtn.textContent = "刷新中…"; }
+    let statusFailed = "";
+    BRIDGE.loadPromise = (async () => {
+      try {
+        const results = await Promise.allSettled([
+          api("/api/bridge/status"),
+          api("/api/bridge/keys"),
+          api("/api/bridge/v1/health"),
+          api("/api/health"),
+        ]);
+        const [statusRes, keysRes, healthRes, qmtRes] = results;
+        if (statusRes.status === "fulfilled" && applyBridgeStatus(statusRes.value)) {
+          // ok
+        } else {
+          statusFailed = statusRes.status === "rejected"
+            ? (statusRes.reason?.message || "状态读取失败")
+            : "状态接口返回了无法识别的数据";
+          BRIDGE.error = statusFailed;
+        }
+        if (keysRes.status === "fulfilled") {
+          const kd = keysRes.value;
+          BRIDGE.keysData = kd && Array.isArray(kd.keys) ? kd : { keys: [], error: "Key 列表返回格式异常" };
+          BRIDGE.keysError = BRIDGE.keysData.error || "";
+        } else {
+          BRIDGE.keysError = keysRes.reason?.message || "API Key 列表读取失败";
+        }
+        if (healthRes.status === "fulfilled" && healthRes.value) {
+          BRIDGE.health = healthRes.value; BRIDGE.healthError = "";
+        } else {
+          BRIDGE.health = null; BRIDGE.healthError = healthRes.reason?.message || "健康检查失败";
+        }
+        if (qmtRes.status === "fulfilled" && qmtRes.value) {
+          BRIDGE.qmtHealth = qmtRes.value.qmt && typeof qmtRes.value.qmt === "object" ? qmtRes.value.qmt : null;
+          BRIDGE.qmtHealthError = BRIDGE.qmtHealth ? "" : "未返回 QMT 运行环境";
+        } else {
+          BRIDGE.qmtHealth = null; BRIDGE.qmtHealthError = qmtRes.reason?.message || "QMT 运行环境读取失败";
+        }
+        if (statusFailed && BRIDGE.status) BRIDGE.error = `刷新失败，当前显示上次数据：${statusFailed}`;
+      } catch (error) {
+        statusFailed = statusFailed || (error?.message || "状态读取异常");
+        BRIDGE.error = BRIDGE.error || `状态读取异常：${statusFailed}`;
+      } finally {
+        BRIDGE.loaded = true;
+        BRIDGE.loadedAt = Date.now();
+        BRIDGE.loading = false;
+        BRIDGE.loadPromise = null;
+        if (refreshBtn) { refreshBtn.disabled = false; refreshBtn.textContent = "刷新状态"; }
+        renderBridge();
+        if (statusFailed && options.notify) toast(`开放接口状态刷新失败：${statusFailed}`, "error", 5600);
+      }
+    })();
+    return BRIDGE.loadPromise;
+  }
+  function ensureBridgeLoaded() {
+    if (BRIDGE.loading) return;
+    if (!BRIDGE.loadedAt || Date.now() - BRIDGE.loadedAt > 12000) { loadBridge().catch(() => {}); return; }
+    renderBridge();
+  }
+
+  function renderBridge() {
+    if (!$("tradePaneBridge")) return;
+    renderBridgeError();
+    renderBridgeTopChips();
+    renderBridgeGates();
+    renderBridgeReasons();
+    renderBridgeUsage();
+    renderBridgeRisk();
+    renderBridgeKeys();
+    renderBridgeSecret();
+    renderBridgeAccounts();
+    renderBridgeAdmin();
+    updateBridgeScopeHint();
+  }
+
+  function renderBridgeError() {
+    const box = $("bridgeLoadError"); if (!box) return;
+    if (!BRIDGE.error) { box.hidden = true; box.textContent = ""; return; }
+    box.hidden = false;
+    box.textContent = BRIDGE.status
+      ? BRIDGE.error
+      : `无法读取开放接口状态：${BRIDGE.error}。若服务端尚未升级到 V3.10（没有 /api/bridge 管理接口）请先更新服务端；如会话过期请重新登录。`;
+  }
+
+  function renderBridgeTopChips() {
+    const el = $("bridgeTopChips"); if (!el) return;
+    const st = bridgeStatus();
+    if (!st) {
+      el.innerHTML = `<span class="bridge-chip off"><i aria-hidden="true"></i>${BRIDGE.loading ? "正在读取开放接口状态…" : "状态未读取，请刷新重试"}</span>`;
+      return;
+    }
+    const ext = st.external_api || {}, tr = st.trading || {};
+    const keys = st.keys || {};
+    const bound = bridgeArr(st.bound_accounts).length;
+    const healthy = Boolean(BRIDGE.health && BRIDGE.health.ok);
+    const healthValue = healthy ? `enabled=${BRIDGE.health.enabled ? "true" : "false"}` : "不可用";
+    const chips = [
+      bridgeChip("外部 API", ext.enabled ? "已开启" : "默认关闭", ext.enabled ? "ok" : "warn"),
+      bridgeChip("交易环境", tr.env_enabled ? "已开启" : "关闭", tr.env_enabled ? "ok" : "off"),
+      bridgeChip("管理员全局", tr.global_enabled ? "开启" : "熔断", tr.global_enabled ? "ok" : "danger"),
+      bridgeChip("我的交易", tr.user_enabled ? "已开启" : "未开启", tr.user_enabled ? "ok" : "off"),
+      bridgeChip("风险声明", tr.risk_ack_current ? "已确认" : "未确认", tr.risk_ack_current ? "ok" : "warn"),
+      bridgeChip("开关层", tr.effective ? "全部满足" : "未满足", tr.effective ? "ok" : "warn"),
+      bridgeChip("已绑定账户", `${bound} 个`, bound ? "ok" : "off"),
+      bridgeChip("有效 Key", `${Number(keys.active ?? 0)} / ${keys.max_active ?? "—"}`, Number(keys.active ?? 0) > 0 ? "info" : "off"),
+      bridgeChip("健康检查", healthValue, healthy ? (BRIDGE.health.enabled ? "ok" : "off") : "off"),
+    ];
+    el.innerHTML = chips.join("");
+  }
+
+  function renderBridgeGates() {
+    const grid = $("bridgeGateGrid"); if (!grid) return;
+    const st = bridgeStatus();
+    const meta = $("bridgeStatusMeta");
+    if (!st) {
+      grid.innerHTML = `<div class="bridge-loading">${BRIDGE.loading ? "正在读取开放接口状态…" : "尚未读取到状态，请点击“刷新状态”。"}</div>`;
+      if (meta) meta.textContent = "—";
+      return;
+    }
+    const ext = st.external_api || {}, tr = st.trading || {}, risk = st.risk || {};
+    if (meta) meta.textContent = `V${st.version || "—"} · schema ${st.schema ?? "—"} · 更新 ${fmtDateTime(st.as_of)}`;
+    const required = tr.required_risk_ack_version || risk.version || "—";
+    const ackSub = tr.risk_ack_current
+      ? `已确认 ${tr.risk_ack_version || "—"}${tr.risk_ack_at ? " · " + fmtDateTime(tr.risk_ack_at) : ""}`
+      : (tr.risk_ack_version ? `旧确认 ${tr.risk_ack_version} 已失效；需确认 ${required}` : `尚未确认；当前版本 ${required}`);
+    const healthLine = BRIDGE.health && BRIDGE.health.ok
+      ? `健康检查 HTTP 200：enabled=${BRIDGE.health.enabled ? "true" : "false"} · api_version=${BRIDGE.health.api_version || "—"}`
+      : (BRIDGE.healthError ? `健康检查失败：${BRIDGE.healthError}` : "");
+    const cards = [
+      {
+        label: "外部 API（/api/bridge/v1/*）", value: ext.enabled ? "已开启" : "默认关闭", tone: ext.enabled ? "ok" : "warn",
+        sub: `环境变量 ${ext.env || "QUANTDESK_OPEN_BRIDGE"}；${ext.enabled ? "外部程序可用 API Key 访问只读/同步/交易端点" : "除健康检查外均返回 403 bridge_disabled"}`,
+        extra: healthLine,
+      },
+      {
+        label: "交易环境开关", value: tr.env_enabled ? "已开启" : "关闭", tone: tr.env_enabled ? "ok" : "off",
+        sub: `${tr.env || "QUANTDESK_BRIDGE_TRADING"}=1 才允许开放 API 下单/撤单（默认 0）；只读/同步不受影响`,
+      },
+      {
+        label: "管理员全局开关", value: tr.global_enabled ? "开启（可随时熔断）" : "全局熔断中", tone: tr.global_enabled ? "ok" : "danger",
+        sub: tr.global_enabled ? "默认开启；关闭后立即拒绝所有用户的开放 API 下单/撤单" : "所有用户开放 API 下单/撤单立即被拒绝；已存在的券商委托请到 QMT/券商终端处理",
+      },
+      {
+        label: "我的交易开关", value: tr.user_enabled ? "已开启" : "未开启（默认）", tone: tr.user_enabled ? "ok" : "off",
+        sub: tr.user_enabled ? "可在下方一键停用；停用只拒绝后续开放 API 请求，不会撤销已有委托" : "确认风险声明后，由你在下方显式开启",
+      },
+      {
+        label: "风险声明确认（我的）", value: tr.risk_ack_current ? "已确认当前版本" : "未确认 / 需重新确认", tone: tr.risk_ack_current ? "ok" : "warn",
+        sub: ackSub, extra: `风险声明版本 ${risk.version || "—"} · 完整版 ${risk.document || "docs/RISK_DISCLAIMER.md"}`,
+      },
+      {
+        label: "外部交易 · 开关层", value: tr.effective ? "全部满足" : "未满足", tone: tr.effective ? "ok" : "warn",
+        sub: tr.effective
+          ? "仅代表 5 层开关满足；仍需本人账户绑定、有效 trade Key、限额与券商校验，不代表一定可成交"
+          : "请按下方阻断原因逐项处理；界面不会替你修改服务端环境变量",
+      },
+    ];
+    grid.innerHTML = cards.map((c) => `<div class="bridge-gate is-${esc(c.tone)}"><small>${esc(c.label)}</small><strong>${esc(c.value)}</strong><span>${esc(c.sub)}</span>${c.extra ? `<em>${esc(c.extra)}</em>` : ""}</div>`).join("");
+  }
+
+  function renderBridgeReasons() {
+    const el = $("bridgeBlockReasons"); if (!el) return;
+    const st = bridgeStatus();
+    if (!st) { el.innerHTML = ""; return; }
+    const tr = st.trading || {};
+    const reasons = bridgeArr(tr.block_reasons);
+    const rows = reasons.map((code) => {
+      const info = bridgeBlockReasonInfo(code);
+      return `<div class="bridge-reason" role="note"><b>${esc(info.label)} <code>${esc(String(code))}</code></b><span>${esc(info.detail)}</span><em>${esc(info.owner)}</em></div>`;
+    });
+    const notes = [];
+    const bound = bridgeArr(st.bound_accounts);
+    if (!bound.length) {
+      notes.push(`<div class="bridge-reason is-soft"><b>尚未绑定 QMT 实盘账户</b><span>开放 API 只对管理员绑定到当前账号的 qmt_real 账户生效；未绑定时账户列表为空，无法查询或交易。</span><em>请联系管理员在管理后台绑定（PATCH /api/admin/bridge/accounts/{account_id}）</em></div>`);
+    }
+    if (BRIDGE.keysData) {
+      const ks = bridgeArr(BRIDGE.keysData.keys);
+      const active = ks.filter((k) => k && k.status === "active");
+      const activeTrade = active.filter((k) => bridgeArr(k.scopes).includes("trade"));
+      const activeRead = active.filter((k) => bridgeArr(k.scopes).includes("read"));
+      if (!activeTrade.length) {
+        notes.push(`<div class="bridge-reason is-soft"><b>没有有效的 trade scope Key</b><span>外部下单/撤单需要未过期、未吊销且含 trade scope 的 Key；只读/同步使用 read Key 即可。</span><em>可在下方“API Key 管理”创建；建议在确认风险声明后创建 trade Key</em></div>`);
+      }
+      if (!activeRead.length && !activeTrade.length) {
+        notes.push(`<div class="bridge-reason is-soft"><b>没有有效的 API Key</b><span>外部程序访问 /api/bridge/v1/* 需要有效 API Key（read 或 trade）；当前没有可用 Key。</span><em>可在下方创建；明文只显示一次</em></div>`);
+      }
+    }
+    let html = "";
+    if (tr.effective && !reasons.length) {
+      html += `<div class="bridge-ok-banner"><b>开关层已满足（effective=true）</b>：外部 API、交易环境、管理员全局、我的交易开关与风险声明确认均已开启。仍需本人账户绑定、有效 trade Key、IP 白名单/限流与券商校验；最终以券商回报为准。</div>`;
+    } else if (!reasons.length) {
+      html += `<div class="bridge-warn-banner"><b>开关层尚未生效</b>：服务端未返回阻断代码但 effective=false；请刷新状态或查看服务端日志，不要据此认为可以下单。</div>`;
+    }
+    html += rows.join("");
+    if (notes.length) html += `<div class="bridge-notes-title">其他就绪检查（仅界面提示，不属于服务端 block_reasons）</div>${notes.join("")}`;
+    el.innerHTML = html;
+  }
+
+  function bridgeStat(label, value, sub) {
+    return `<div class="bridge-stat"><small>${esc(label)}</small><strong>${esc(value)}</strong><em>${esc(sub)}</em></div>`;
+  }
+  function renderBridgeUsage() {
+    const el = $("bridgeUsageLimits"); if (!el) return;
+    const st = bridgeStatus(); if (!st) { el.innerHTML = ""; return; }
+    const u = st.usage_today || {}, l = st.limits || {};
+    const orders = num(u.orders) ?? 0;
+    const amount = num(u.amount) ?? 0;
+    const dailyOrders = num(l.max_daily_orders), dailyAmount = num(l.max_daily_amount), maxOrder = num(l.max_order_amount);
+    const maxPos = num(l.max_position_pct), rpm = num(l.requests_per_minute), tradeRpm = num(l.trade_requests_per_minute), syncRpm = num(l.sync_requests_per_minute);
+    const stats = [
+      bridgeStat("今日真实委托", `${orders} / ${dailyOrders == null ? "—" : dailyOrders} 笔`, "失败/状态未知也计入；dry_run 不计"),
+      bridgeStat("今日委托金额", `${fmtMoney(amount)} / ${dailyAmount == null ? "—" : fmtMoney(dailyAmount, 0)}`, "Asia/Shanghai 自然日；重启不清零"),
+      bridgeStat("单笔金额上限", maxOrder == null ? "—" : fmtMoney(maxOrder, 0), "shares × price；买卖均适用"),
+      bridgeStat("单票集中度上限", maxPos == null ? "—" : `${fmtNum(maxPos, 1)}%`, "买入方向；含在途未成交买单"),
+      bridgeStat("通用限流", rpm == null ? "—" : `${fmtNum(rpm, 0)} 次/分`, "每个 API Key；单进程内存计数"),
+      bridgeStat("下单/撤单限流", tradeRpm == null ? "—" : `${fmtNum(tradeRpm, 0)} 次/分`, "每个 API Key；超限 429 rate_limited"),
+      bridgeStat("同步限流", syncRpm == null ? "—" : `${fmtNum(syncRpm, 0)} 次/分`, "每个 API Key；触发同步时计数"),
+    ];
+    el.innerHTML = `<div class="bridge-usage-grid">${stats.join("")}</div><p class="bridge-hint">限额优先级：管理员运行时配置优先于环境变量默认值，环境变量默认值优先于内置保守默认值；本页只读展示，调整限额请在管理后台完成。每日限额持久化；限流/订单锁为单进程内存级，多实例不共享。</p>`;
+  }
+
+  function setBridgeRiskHint(text, tone) {
+    const el = $("bridgeAckHint"); if (!el) return;
+    el.className = `bridge-hint${tone === "error" ? " is-error" : tone === "warn" ? " is-warn" : ""}`;
+    el.textContent = text;
+  }
+  function renderBridgeRisk() {
+    const { st, tr, risk, required } = bridgeRiskState();
+    const badge = $("bridgeRiskBadge"), summary = $("bridgeRiskSummary"), ver = $("bridgeRiskVersion"), doc = $("bridgeRiskDoc");
+    const ackBtn = $("bridgeAckBtn"), enableBtn = $("bridgeEnableBtn"), disableBtn = $("bridgeDisableBtn");
+    const switchText = $("bridgeMySwitchText"), ackCheck = $("bridgeAckCheck");
+    if (ver) ver.textContent = required || "—";
+    if (doc) doc.textContent = risk.document || "docs/RISK_DISCLAIMER.md";
+    if (summary) summary.textContent = risk.summary || (st ? "服务端未返回风险声明摘要；请以 docs/RISK_DISCLAIMER.md 完整版为准。" : "正在读取风险声明摘要…");
+    if (!st) {
+      setBridgeBadge(badge, BRIDGE.loading ? "读取中" : "未读取", "off");
+      if (switchText) switchText.textContent = "正在读取状态…";
+      if (ackBtn) { ackBtn.hidden = true; ackBtn.disabled = true; }
+      if (enableBtn) enableBtn.hidden = true;
+      if (disableBtn) disableBtn.hidden = true;
+      setBridgeRiskHint("正在读取风险声明与个人开关状态…", "");
+      return;
+    }
+    const ack = Boolean(tr.risk_ack_current), userOn = Boolean(tr.user_enabled);
+    const localBusy = BRIDGE.busy === "ack" || BRIDGE.busy === "enable" || BRIDGE.busy === "disable";
+    if (ackBtn) {
+      ackBtn.hidden = false;
+      ackBtn.disabled = localBusy || !required;
+      ackBtn.textContent = BRIDGE.busy === "ack" ? "正在记录确认…" : (ack ? "重新确认当前版本" : "确认风险声明");
+    }
+    if (enableBtn) {
+      enableBtn.hidden = userOn;
+      enableBtn.disabled = localBusy;
+      enableBtn.textContent = BRIDGE.busy === "enable" ? "正在开启…" : "开启个人交易";
+    }
+    if (disableBtn) {
+      disableBtn.hidden = !userOn;
+      disableBtn.disabled = localBusy;
+      disableBtn.textContent = BRIDGE.busy === "disable" ? "正在停用…" : "一键停用个人交易";
+    }
+    if (ack) setBridgeBadge(badge, `已确认 ${tr.risk_ack_version || ""}`.trim(), "ok");
+    else if (tr.risk_ack_version) setBridgeBadge(badge, "需重新确认", "warn");
+    else setBridgeBadge(badge, "未确认", "warn");
+    if (switchText) {
+      if (userOn && tr.effective) switchText.textContent = "已开启；当前 5 层开关均满足（仍需账户绑定、trade Key、限额与券商校验）。";
+      else if (userOn) switchText.textContent = "已开启，但当前未生效；请查看上方阻断原因。";
+      else switchText.textContent = "未开启（默认关闭）。确认风险声明后，由你手动开启。";
+    }
+    if (BRIDGE.busy === "ack") setBridgeRiskHint("正在记录风险知情确认…", "");
+    else if (BRIDGE.busy === "enable") setBridgeRiskHint("正在请求开启个人交易开关…", "");
+    else if (BRIDGE.busy === "disable") setBridgeRiskHint("正在请求一键停用个人交易开关…", "");
+    else if (ack) {
+      const at = tr.risk_ack_at ? ` · ${fmtDateTime(tr.risk_ack_at)}` : "";
+      setBridgeRiskHint(`已确认当前版本 ${tr.risk_ack_version || required}${at}。确认不等于开启个人交易；版本更新后需重新确认。`, "");
+    } else if (required) setBridgeRiskHint(`尚未确认当前版本风险声明（${required}）。请先勾选左侧确认框并点击“确认风险声明”，之后才能开启个人交易。`, "warn");
+    else setBridgeRiskHint("未读取到风险声明版本，请刷新状态后重试。", "error");
+  }
+
+  function bridgeKeyStatusMeta(key) {
+    const s = String(key?.status || "");
+    if (s === "active") return { label: "有效", tone: "ok" };
+    if (s === "expired") return { label: "已过期", tone: "warn" };
+    if (s === "revoked") return { label: "已吊销", tone: "off" };
+    return { label: s || "未知状态", tone: "off" };
+  }
+  function bridgeKeyScopes(key) {
+    return bridgeArr(key?.scopes).map((s) => String(s || "").toLowerCase()).filter(Boolean);
+  }
+  function renderBridgeKeys() {
+    const listEl = $("bridgeKeyList"); if (!listEl) return;
+    const metaEl = $("bridgeKeyMeta");
+    const kd = BRIDGE.keysData, st = bridgeStatus(), ksum = st?.keys || {};
+    const keys = kd ? bridgeArr(kd.keys) : [];
+    const maxDays = Math.min(Number(kd?.max_ttl_days) || 365, 365);
+    const defDays = Number(kd?.default_ttl_days) || 30;
+    const daysEl = $("bridgeKeyDays");
+    if (daysEl) {
+      daysEl.max = String(maxDays);
+      if (!daysEl.dataset.touched && daysEl.value !== String(defDays)) daysEl.value = String(defDays);
+    }
+    if (metaEl) {
+      if (!kd) metaEl.textContent = "—";
+      else {
+        const activeCount = st ? Number(ksum.active ?? 0) : keys.filter((k) => k && k.status === "active").length;
+        const totalCount = st ? Number(ksum.total ?? keys.length) : keys.length;
+        const maxActive = Number(kd.max_active_keys ?? ksum.max_active ?? 0);
+        metaEl.textContent = `有效 ${activeCount}${maxActive ? ` / ${maxActive}` : ""} · 共 ${totalCount} 个 · 默认 ${defDays} 天 / 最长 ${maxDays} 天`;
+      }
+    }
+    if (!kd) {
+      listEl.innerHTML = BRIDGE.keysError
+        ? `<div class="bridge-empty is-error"><b>API Key 列表读取失败</b><span>${esc(BRIDGE.keysError)}</span></div>`
+        : `<div class="bridge-loading">${BRIDGE.loading ? "正在读取 API Key…" : "尚未读取到 API Key，请刷新状态重试。"}</div>`;
+      return;
+    }
+    const busy = String(BRIDGE.busy || "");
+    const anyBusy = Boolean(busy);
+    const cards = keys.map((k) => {
+      const id = String(k?.id || "");
+      const scopes = bridgeKeyScopes(k);
+      const hasTrade = scopes.includes("trade");
+      const info = bridgeKeyStatusMeta(k);
+      const revoked = info.label === "已吊销";
+      const label = String(k?.label || "未命名密钥");
+      const prefix = String(k?.key_prefix || "—");
+      const rotating = busy === `rotate:${id}`, revoking = busy === `revoke:${id}`;
+      const scopesHtml = scopes.length
+        ? scopes.map((s) => `<span class="bridge-scope ${s === "trade" ? "trade" : "read"}">${esc(s)}</span>`).join("")
+        : `<span class="bridge-scope">无 scope</span>`;
+      const metaBits = [
+        `创建 ${esc(fmtDateTime(k?.created_at))}`,
+        `到期 ${esc(fmtDateTime(k?.expires_at))}${info.label === "已过期" ? "（已过期）" : ""}`,
+        `最近使用 ${k?.last_used_at ? `${esc(fmtDateTime(k.last_used_at))}${k.last_used_ip ? ` · ${esc(String(k.last_used_ip))}` : ""}` : "从未使用"}`,
+        `允许 IP ${bridgeArr(k?.allowed_ips).length ? esc(bridgeArr(k.allowed_ips).join("、")) : "未限制（建议生产配置白名单）"}`,
+      ];
+      if (k?.rotated_at) metaBits.push(`上次轮换 ${esc(fmtDateTime(k.rotated_at))}`);
+      if (k?.revoked_at) metaBits.push(`吊销时间 ${esc(fmtDateTime(k.revoked_at))}`);
+      const actions = revoked || !id ? "" : `
+        <button type="button" class="btn btn-outline btn-small" data-bridge-key-rotate="${esc(id)}" ${anyBusy ? "disabled" : ""}>${rotating ? "轮换中…" : "轮换"}</button>
+        <button type="button" class="btn btn-danger btn-small" data-bridge-key-revoke="${esc(id)}" ${anyBusy ? "disabled" : ""}>${revoking ? "吊销中…" : "吊销"}</button>`;
+      return `<article class="bridge-key-card${hasTrade ? " is-trade" : ""}${revoked ? " is-dead" : ""}">
+        <div class="bridge-key-head">
+          <div class="bridge-key-title"><span class="bridge-key-prefix">${esc(prefix)}…</span><span class="bridge-key-label">${esc(label)}</span></div>
+          ${bridgeBadgeHtml(info.label, info.tone)}
+        </div>
+        <div class="bridge-key-tags">${scopesHtml}${hasTrade ? `<span class="bridge-key-warn">含交易权限 · 仅可信服务端使用</span>` : `<span class="bridge-key-readnote">只读 · 不可下单</span>`}</div>
+        <div class="bridge-key-meta">${metaBits.map((b) => `<span>${b}</span>`).join("")}</div>
+        <div class="bridge-key-actions">${actions}</div>
+      </article>`;
+    }).join("");
+    listEl.innerHTML = `${BRIDGE.keysError ? `<div class="bridge-warn-banner">Key 列表刷新失败，显示上次数据：${esc(BRIDGE.keysError)}</div>` : ""}${keys.length ? cards : `<div class="bridge-empty"><b>还没有 API Key</b><span>创建后请保存明文（只显示一次）；列表仅显示前缀。建议先创建只读 Key 验证，再按需创建独立的 trade Key。</span></div>`}`;
+  }
+
+  function renderBridgeSecret() {
+    const el = $("bridgeKeySecret"); if (!el) return;
+    const sec = BRIDGE.secret;
+    if (!sec || !sec.value) { el.hidden = true; el.innerHTML = ""; return; }
+    el.hidden = false;
+    el.innerHTML = `<div class="bridge-secret-head"><strong>请立即保存：明文 API Key 只显示这一次</strong><span>${esc(sec.action || "创建")}成功 · 标签「${esc(sec.label || "未命名密钥")}」${sec.prefix ? ` · 前缀 ${esc(sec.prefix)}…` : ""}。关闭/刷新页面或点击隐藏后将无法再查看；服务器只保存哈希与前缀。</span></div>
+      <code id="bridgeSecretValue">${esc(sec.value)}</code>
+      <div class="bridge-secret-actions"><button type="button" class="btn btn-primary btn-small" data-bridge-copy-secret>复制 API Key</button><button type="button" class="btn btn-quiet btn-small" data-bridge-dismiss-secret>我已保存，隐藏明文</button></div>
+      <div class="bridge-secret-warn">不要把它粘贴到聊天记录、代码仓库、浏览器前端或公共日志；请存入可信密钥管理器，并按需轮换/吊销。关闭本页后无法再次查看明文。</div>`;
+  }
+
+  function renderBridgeAccounts() {
+    const listEl = $("bridgeBoundAccounts"), rtEl = $("bridgeQmtRuntime"), badge = $("bridgeAccountBadge");
+    if (!listEl) return;
+    const q = BRIDGE.qmtHealth;
+    if (rtEl) {
+      if (q && typeof q === "object") {
+        const installed = q.installed ? "xtquant 已安装" : "xtquant 未检测到";
+        const terminal = q.terminal_detected ? "已检测到 QMT 终端目录" : "未检测到 QMT 终端目录";
+        const ready = q.ready_for_connection ? "库层面具备连接条件（不代表终端已登录）" : "尚不具备连接条件";
+        rtEl.innerHTML = `<div class="bridge-runtime"><span class="bridge-runtime-title">本机 QMT 运行环境（服务端 /api/health 摘要，只读）</span><div class="bridge-runtime-chips"><span class="bridge-scope ${q.installed ? "read" : "trade"}">${esc(installed)}</span><span class="bridge-scope ${q.terminal_detected ? "read" : "trade"}">${esc(terminal)}</span><span class="bridge-scope ${q.ready_for_connection ? "read" : "trade"}">${esc(ready)}</span></div><p class="bridge-hint">仅展示是否检测到，不展示终端路径、资金账号或凭据；QMT 必须由你本人向券商申请开通并登录官方终端，实际连接与同步结果以 QMT/券商为准。</p></div>`;
+      } else {
+        rtEl.innerHTML = `<p class="bridge-hint">${BRIDGE.qmtHealthError ? `QMT 运行环境读取失败：${esc(BRIDGE.qmtHealthError)}` : "未读取到 QMT 运行环境信息。"}（不影响本页绑定账户展示；QMT 终端仍需你本人登录）</p>`;
+      }
+    }
+    const st = bridgeStatus();
+    if (!st) {
+      setBridgeBadge(badge, "读取中", "off");
+      listEl.innerHTML = `<div class="bridge-loading">正在读取绑定账户…</div>`;
+      return;
+    }
+    const bound = bridgeArr(st.bound_accounts);
+    setBridgeBadge(badge, bound.length ? `${bound.length} 个已绑定` : "未绑定", bound.length ? "ok" : "warn");
+    if (!bound.length) {
+      listEl.innerHTML = `<div class="bridge-empty"><b>尚未绑定 QMT 实盘账户</b><span>管理员尚未把任何 qmt_real 账户绑定到你的账号。未绑定时，开放 API 账户列表为空，也无法查询或交易。请联系管理员在管理后台完成绑定（PATCH /api/admin/bridge/accounts/{account_id}）；账户需先在 QuantDesk 登记为 QMT 实盘账户并成功同步。</span></div>`;
+      return;
+    }
+    listEl.innerHTML = bound.map((a) => {
+      const name = String(a?.name || a?.id || "未命名账户");
+      const type = String(a?.account_type || "—");
+      const broker = String(a?.broker || "—");
+      const masked = String(a?.broker_account_masked || "****");
+      const id = String(a?.id || "");
+      const boundAt = a?.bound_at ? fmtDateTime(a.bound_at) : "—";
+      return `<article class="bridge-account-card">
+        <div class="bridge-account-head"><strong>${esc(name)}</strong><span class="bridge-scope ${type === "qmt_real" ? "read" : "trade"}">${esc(type)}</span>${bridgeBadgeHtml("已绑定", "ok")}</div>
+        <div class="bridge-account-meta"><span>券商 ${esc(broker)}</span><span>资金账号 ${esc(masked)}</span><span>绑定时间 ${esc(boundAt)}</span>${id ? `<span>账户 ID <code>${esc(id)}</code></span>` : ""}</div>
+        <p class="bridge-hint">仅该账户被开放 API 识别为本人账户；账户是否已同步、QMT 终端是否在线，请到“条件单·实盘”或 QMT 官方终端核对。</p>
+      </article>`;
+    }).join("");
+  }
+
+  function renderBridgeAdmin() {
+    const admin = isAdmin();
+    const openAdmin = $("bridgeOpenAdminBtn"); if (openAdmin) openAdmin.hidden = !admin;
+    const panel = $("bridgeAdminPanel"); if (panel) panel.hidden = !admin;
+    if (!admin || !panel) return;
+    const st = bridgeStatus(), tr = st?.trading || {};
+    const badge = $("bridgeAdminBadge"), info = $("bridgeAdminStatus");
+    const dis = $("bridgeGlobalDisableBtn"), en = $("bridgeGlobalEnableBtn");
+    if (!st) {
+      setBridgeBadge(badge, "读取中", "off");
+      if (info) info.textContent = "正在读取全局开关状态…";
+      if (dis) dis.hidden = true;
+      if (en) en.hidden = true;
+      return;
+    }
+    setBridgeBadge(badge, tr.global_enabled ? "全局开启" : "全局熔断", tr.global_enabled ? "ok" : "danger");
+    const envTxt = tr.env_enabled ? "交易环境开关已开启" : "交易环境开关关闭";
+    const extTxt = st.external_api?.enabled ? "外部 API 已开启" : "外部 API 关闭";
+    if (info) {
+      info.textContent = `管理员全局交易开关：${tr.global_enabled ? "开启（默认，可随时熔断）" : "已熔断"} · ${envTxt} · ${extTxt}。全局紧急停用只拒绝开放 API 后续下单/撤单，不会撤销、平仓或修改已在券商的委托；不影响既有登录界面手动下单、人工确认账本或 QMT 终端自身操作。`;
+    }
+    if (dis) {
+      dis.hidden = !tr.global_enabled;
+      dis.disabled = BRIDGE.busy === "global";
+      dis.textContent = BRIDGE.busy === "global" ? "正在处理…" : "全局紧急停用（开放 API 交易）";
+    }
+    if (en) {
+      en.hidden = Boolean(tr.global_enabled);
+      en.disabled = BRIDGE.busy === "global";
+      en.textContent = BRIDGE.busy === "global" ? "正在处理…" : "恢复全局交易";
+    }
+  }
+
+  function bridgeJsonBrief(value, limit = 240) {
+    try {
+      const text = JSON.stringify(value ?? {});
+      const s = typeof text === "string" ? text : String(text);
+      return s.length > limit ? `${s.slice(0, limit)}…` : s;
+    } catch (_) { return "—"; }
+  }
+  function bridgeHttpTone(code) {
+    const n = Number(code);
+    if (!Number.isFinite(n)) return "off";
+    if (n < 400) return "ok";
+    if (500 > n) return "warn";
+    return "bad";
+  }
+  function renderBridgeAudit() {
+    const body = $("bridgeAuditBody"), meta = $("bridgeAuditMeta"); if (!body) return;
+    const audit = BRIDGE.audit;
+    if (meta) {
+      if (BRIDGE.auditLoading) meta.textContent = "正在读取审计…";
+      else if (BRIDGE.auditError && !audit) meta.textContent = `审计读取失败：${BRIDGE.auditError}`;
+      else if (audit) meta.textContent = `api_audit ${bridgeArr(audit.api_audit).length} 条 · bridge.* 事件 ${bridgeArr(audit.events).length} 条${audit.as_of ? ` · 数据截至 ${fmtDateTime(audit.as_of)}` : ""}`;
+      else meta.textContent = "展开后读取最近审计（limit=50）。";
+    }
+    if (!audit) {
+      body.innerHTML = `<div class="bridge-audit-empty">${BRIDGE.auditLoading ? "正在读取审计…" : (BRIDGE.auditError ? `审计读取失败：${esc(BRIDGE.auditError)}` : "尚未加载审计。")}</div>`;
+      return;
+    }
+    const chain = audit.audit_chain;
+    const chainHtml = chain && typeof chain === "object" && "ok" in chain
+      ? (chain.ok
+        ? `<div class="bridge-ok-banner"><b>哈希链校验通过</b>：共 ${esc(String(chain.count ?? "—"))} 条 audit_logs；api_audit 为普通 SQLite 表，不单独作为不可抵赖证据。</div>`
+        : `<div class="bridge-warn-banner"><b>哈希链校验失败</b>：broken_id=${esc(String(chain.broken_id ?? "—"))}，共 ${esc(String(chain.count ?? "—"))} 条；请管理员立即核查 audit_logs。</div>`)
+      : `<div class="bridge-warn-banner">服务端未返回哈希链校验结果。</div>`;
+    const apiRows = bridgeArr(audit.api_audit).map((row) => `<tr>
+      <td class="mono">${esc(fmtDateTime(row?.ts))}</td>
+      <td class="mono">${esc(String(row?.method || "—"))}</td>
+      <td class="mono">${esc(String(row?.path || "—"))}</td>
+      <td><span class="bridge-http is-${bridgeHttpTone(row?.status)}">${esc(String(row?.status ?? "—"))}</span></td>
+      <td class="mono">${esc(String(row?.ip || "—"))}</td>
+      <td class="mono">${row?.key_id ? esc(String(row.key_id)) : "会话"}</td>
+      <td class="mono bridge-json">${esc(bridgeJsonBrief(row?.detail))}</td>
+    </tr>`).join("");
+    const eventRows = bridgeArr(audit.events).map((row) => `<tr>
+      <td class="mono">${esc(fmtDateTime(row?.ts))}</td>
+      <td class="mono">${esc(String(row?.event || "—"))}</td>
+      <td class="mono">${esc(String(row?.account_id || "—"))}</td>
+      <td class="mono bridge-json">${esc(bridgeJsonBrief(row?.payload))}</td>
+    </tr>`).join("");
+    body.innerHTML = `${BRIDGE.auditError ? `<div class="bridge-warn-banner">审计刷新失败，显示上次数据：${esc(BRIDGE.auditError)}</div>` : ""}
+      ${chainHtml}
+      <div class="bridge-audit-block"><h4>api_audit · 最近 ${bridgeArr(audit.api_audit).length} 条</h4><div class="bridge-table-wrap"><table class="bridge-table"><thead><tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>来源 IP</th><th>Key/会话</th><th>详情（截断）</th></tr></thead><tbody>${apiRows || `<tr><td colspan="7" class="bridge-audit-empty">暂无 api_audit 记录。</td></tr>`}</tbody></table></div></div>
+      <div class="bridge-audit-block"><h4>audit_logs 哈希链 · bridge.* 事件（最近 ${bridgeArr(audit.events).length} 条）</h4><div class="bridge-table-wrap"><table class="bridge-table"><thead><tr><th>时间</th><th>事件</th><th>账户</th><th>载荷（截断）</th></tr></thead><tbody>${eventRows || `<tr><td colspan="4" class="bridge-audit-empty">暂无 bridge.* 哈希链事件。</td></tr>`}</tbody></table></div></div>`;
+  }
+  async function loadBridgeAudit(force = false) {
+    if (BRIDGE.auditLoading) return;
+    if (!force && BRIDGE.auditLoadedAt && Date.now() - BRIDGE.auditLoadedAt < 8000) { renderBridgeAudit(); return; }
+    BRIDGE.auditLoading = true; BRIDGE.auditError = "";
+    renderBridgeAudit();
+    try {
+      const res = await api("/api/bridge/audit?limit=50");
+      if (res && res.ok !== false) BRIDGE.audit = res;
+      else BRIDGE.auditError = "审计接口返回了无法识别的数据。";
+      BRIDGE.auditLoadedAt = Date.now();
+    } catch (error) {
+      BRIDGE.auditError = error?.message || "审计读取失败";
+    } finally {
+      BRIDGE.auditLoading = false;
+      renderBridgeAudit();
+    }
+  }
+
+  function updateBridgeScopeHint() {
+    const hint = $("bridgeScopeHint"); if (!hint) return;
+    const read = Boolean($("bridgeScopeRead")?.checked), trade = Boolean($("bridgeScopeTrade")?.checked);
+    const tr = bridgeTrading();
+    let text, tone = "";
+    if (!read && !trade) {
+      text = "尚未选择权限范围：至少需要 read 或 trade 之一；后端会拒绝空或未知 scope。"; tone = "error";
+    } else if (trade && !bridgeStatus()) {
+      text = "你已选择 trade（下单/撤单）权限：请先刷新状态并确认当前风险声明；trade Key 只放在可信服务端/脚本，不要放进浏览器前端或不可信脚本。"; tone = "warn";
+    } else if (trade && !tr.risk_ack_current) {
+      text = `你已选择 trade（下单/撤单）权限，但当前尚未确认风险声明${tr.required_risk_ack_version ? `（${tr.required_risk_ack_version}）` : ""}。可以创建 Key，但外部下单/撤单会被后端拒绝，直到你确认风险声明并开启个人交易。建议先完成上方风险确认；不要把 trade Key 放进浏览器前端或不可信脚本。`; tone = "warn";
+    } else if (trade) {
+      text = "已选择 trade 权限：请仅用于可信服务端/脚本，并与只读 Key 分开创建；不要放在浏览器前端、移动端或代码仓库。建议先 dry_run，再用小仓单验证。"; tone = "warn";
+    } else {
+      text = "当前为只读 Key（read）：可查询账户/订单/信号与触发同步，不能下单/撤单。建议为只读程序与交易程序分别创建独立 Key。";
+    }
+    hint.textContent = text;
+    hint.className = `bridge-hint${tone === "error" ? " is-error" : tone === "warn" ? " is-warn" : ""}`;
+  }
+
+  function setBridgeFormError(text) {
+    const el = $("bridgeKeyFormError"); if (!el) return;
+    el.hidden = !text; el.textContent = text || "";
+  }
+
+  async function onBridgeAck() {
+    if (BRIDGE.busy) return;
+    const { required } = bridgeRiskState();
+    const check = $("bridgeAckCheck");
+    if (!required) {
+      setBridgeRiskHint("尚未读取到风险声明版本，请先刷新状态后再确认。", "error");
+      toast("尚未读取到风险声明版本，请先刷新状态。", "error", 4200);
+      return;
+    }
+    if (!check || !check.checked) {
+      setBridgeRiskHint("请先勾选“我已完整阅读并理解风险声明”确认框；未勾选不会提交确认。", "error");
+      toast("请先勾选确认已阅读并理解风险声明。", "error", 4200);
+      return;
+    }
+    BRIDGE.busy = "ack"; renderBridgeRisk();
+    let failure = "";
+    try {
+      const res = await api("/api/bridge/trading/ack", { method: "POST", body: JSON.stringify({ ack_version: required, confirm: true }) });
+      applyBridgeStatus(res);
+      if (check) check.checked = false;
+      toast(res?.message || "已记录风险知情确认；外部交易仍需显式开启。", "success", 6200);
+    } catch (error) {
+      failure = error?.message || "确认失败";
+      toast(`风险声明确认失败：${failure}`, "error", 5600);
+    } finally {
+      BRIDGE.busy = ""; renderBridge();
+      if (failure) setBridgeRiskHint(`风险声明确认失败：${failure}`, "error");
+    }
+  }
+
+  async function onBridgeEnable() {
+    if (BRIDGE.busy) return;
+    const tr = bridgeTrading();
+    if (!tr.risk_ack_current) {
+      const required = tr.required_risk_ack_version || bridgeStatus()?.risk?.version || "当前版本";
+      setBridgeRiskHint(`开启失败：必须先确认当前版本风险声明（${required}）。本次未调用开启接口。`, "error");
+      toast("请先完成当前版本风险声明确认，再开启个人交易。", "error", 4600);
+      return;
+    }
+    BRIDGE.busy = "enable"; renderBridgeRisk();
+    let failure = "";
+    try {
+      const res = await api("/api/bridge/trading/enable", { method: "POST" });
+      applyBridgeStatus(res);
+      const reasons = bridgeArr(res?.block_reasons).map((code) => bridgeBlockReasonInfo(code).label);
+      if (res?.effective) toast("个人交易开关已开启，开关层全部满足；仍需账户绑定、trade Key、限额与券商校验，实际成交以券商回报为准。", "success", 6600);
+      else if (res?.trading_enabled) toast(`个人交易开关已开启，但尚未生效：${reasons.join("、") || "仍有服务端阻断条件"}。请查看页面“当前阻断原因”。`, "info", 6800);
+      else toast(res?.message || "已提交开启请求，但服务端未确认开启；请查看状态与阻断原因。", "info", 6200);
+    } catch (error) {
+      failure = error?.message || "开启失败";
+      toast(`开启个人交易失败：${failure}`, "error", 5600);
+    } finally {
+      BRIDGE.busy = ""; renderBridge();
+      if (failure) setBridgeRiskHint(`开启个人交易失败：${failure}`, "error");
+    }
+  }
+
+  async function onBridgeDisable() {
+    if (BRIDGE.busy) return;
+    if (!bridgeTrading().user_enabled) { toast("个人交易开关当前未开启，无需停用。", "info", 3200); return; }
+    BRIDGE.busy = "disable"; renderBridgeRisk();
+    let failure = "";
+    try {
+      const res = await api("/api/bridge/trading/disable", { method: "POST" });
+      applyBridgeStatus(res);
+      toast("已一键停用个人外部交易：后续开放 API 下单/撤单将被拒绝（trading_disabled）。已存在券商委托/持仓不会自动撤销，请到 QMT/券商官方终端处理；只读/同步仍可用。", "success", 7000);
+    } catch (error) {
+      failure = error?.message || "停用失败";
+      toast(`一键停用失败：${failure}`, "error", 5800);
+    } finally {
+      BRIDGE.busy = ""; renderBridge();
+      if (failure) setBridgeRiskHint(`一键停用失败：${failure}`, "error");
+    }
+  }
+
+  async function onBridgeGlobalToggle(enabled) {
+    if (BRIDGE.busy) return;
+    if (!isAdmin()) { toast("需要管理员权限：全局交易开关仅管理员可操作。", "error", 4200); return; }
+    const confirmText = enabled
+      ? "确认恢复管理员全局交易开关？\n\n恢复后，各用户仍需自身风险确认、个人开关、账户绑定、有效 trade Key 与限额校验，且服务端环境变量必须开启，外部委托才可能生效。"
+      : "确认启用全局紧急停用？\n\n这会立即拒绝所有用户的开放 API 下单与撤单（bridge_trading_kill_switch），但不会撤销、平仓或修改已发送到券商的委托；已存在委托请到 QMT/券商官方终端或 QuantDesk 界面处理。\n\n仅影响开放 API，不影响既有登录界面手动下单、人工确认账本或 QMT 终端自身操作。";
+    if (!window.confirm(confirmText)) return;
+    BRIDGE.busy = "global"; renderBridgeAdmin();
+    let failure = "";
+    try {
+      const res = await api("/api/admin/bridge/trading", { method: "POST", body: JSON.stringify({ enabled: Boolean(enabled) }) });
+      toast(res?.message || (enabled ? "已请求恢复全局交易。" : "全局紧急停用已启用；已存在券商委托不会自动撤销。"), enabled ? "info" : "success", 6800);
+    } catch (error) {
+      failure = error?.message || "操作失败";
+    } finally {
+      await loadBridge({ force: true });
+      BRIDGE.busy = ""; renderBridge();
+      if (failure) toast(`全局交易开关操作失败：${failure}`, "error", 5800);
+    }
+  }
+
+  async function onBridgeCreateKey(event) {
+    event.preventDefault();
+    if (BRIDGE.busy) return;
+    setBridgeFormError("");
+    const labelEl = $("bridgeKeyLabel"), daysEl = $("bridgeKeyDays"), ipsEl = $("bridgeKeyIps");
+    const read = Boolean($("bridgeScopeRead")?.checked), trade = Boolean($("bridgeScopeTrade")?.checked);
+    if (!read && !trade) {
+      setBridgeFormError("至少选择 read 或 trade 之一；默认最小权限为 read。");
+      toast("请至少选择一个 API Key 权限范围。", "error", 4200);
+      return;
+    }
+    const scopes = [];
+    if (read) scopes.push("read");
+    if (trade) scopes.push("trade");
+    const kd = BRIDGE.keysData || {};
+    const maxDays = Math.min(Number(kd.max_ttl_days) || 365, 365);
+    let days;
+    if (daysEl && String(daysEl.value || "").trim() !== "") {
+      days = Number(daysEl.value);
+      if (!Number.isInteger(days) || days < 1 || days > maxDays) {
+        setBridgeFormError(`有效期需为 1–${maxDays} 天的整数。`);
+        toast(`有效期需为 1–${maxDays} 天的整数。`, "error", 4200);
+        daysEl.focus();
+        return;
+      }
+    }
+    const ipsRaw = String(ipsEl?.value || "").trim();
+    const ips = ipsRaw ? ipsRaw.split(/[\s,;，；]+/).map((s) => s.trim()).filter(Boolean) : [];
+    if (ips.length > 20) {
+      setBridgeFormError("allowed_ips 最多 20 条，请精简后重试。");
+      toast("allowed_ips 最多 20 条。", "error", 4200);
+      return;
+    }
+    const label = String(labelEl?.value || "").trim();
+    const tr = bridgeTrading();
+    if (trade && !tr.risk_ack_current) {
+      const ok = window.confirm(`风险声明尚未确认当前版本（${tr.required_risk_ack_version || "—"}）。\n\n后端仍允许创建 trade Key，但在你确认风险声明并开启个人交易之前，任何外部下单/撤单都会被拒绝（risk_ack_required / trading_disabled）。\n\n建议先完成风险声明确认。是否仍要创建含 trade 权限的 Key？`);
+      if (!ok) return;
+    }
+    const payload = { label, scopes, allowed_ips: ips };
+    if (days !== undefined) payload.expires_in_days = days;
+    BRIDGE.busy = "create";
+    const btn = $("bridgeKeyCreateBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "正在创建…"; }
+    let failure = "";
+    try {
+      const res = await api("/api/bridge/keys", { method: "POST", body: JSON.stringify(payload) });
+      if (!res || !res.api_key) throw new Error("服务端未返回 API Key 明文，请刷新列表确认是否已创建。");
+      BRIDGE.secret = {
+        value: String(res.api_key),
+        keyId: String(res.key?.id || ""),
+        prefix: String(res.key?.key_prefix || ""),
+        label: String(res.key?.label || label || "未命名密钥"),
+        action: "创建",
+      };
+      const form = $("bridgeKeyForm");
+      if (form) form.reset();
+      if (daysEl) { delete daysEl.dataset.touched; daysEl.value = String(Number(kd.default_ttl_days) || 30); }
+      if ($("bridgeScopeRead")) $("bridgeScopeRead").checked = true;
+      if ($("bridgeScopeTrade")) $("bridgeScopeTrade").checked = false;
+      setBridgeFormError("");
+      toast("API Key 已创建。明文只显示这一次，请立即保存；列表只显示前缀。", "success", 5600);
+    } catch (error) {
+      failure = error?.message || "创建失败";
+      setBridgeFormError(`创建 API Key 失败：${failure}`);
+      toast(`创建 API Key 失败：${failure}`, "error", 5600);
+    } finally {
+      await loadBridge({ force: true });
+      BRIDGE.busy = "";
+      if (btn) { btn.disabled = false; btn.textContent = "创建 API Key"; }
+      renderBridge();
+      if (failure) setBridgeFormError(`创建 API Key 失败：${failure}`);
+    }
+  }
+
+  function bridgeKeyById(id) {
+    const ks = bridgeArr(BRIDGE.keysData?.keys);
+    return ks.find((k) => k && String(k.id || "") === String(id || "")) || null;
+  }
+  async function onBridgeRotate(id) {
+    if (BRIDGE.busy) return;
+    const key = bridgeKeyById(id);
+    if (!key) { toast("未找到该 API Key，请刷新列表后重试。", "error", 4200); return; }
+    if (key.status === "revoked") { toast("已吊销的 API Key 不能轮换，请创建新 Key。", "info", 4200); return; }
+    const ok = window.confirm(`确认轮换 API Key「${key.label || "未命名密钥"}」？\n\n旧 Key（前缀 ${key.key_prefix || "—"}…）会立即失效，正在使用旧 Key 的程序将立即无法访问；新明文只返回这一次，请立即保存。`);
+    if (!ok) return;
+    BRIDGE.busy = `rotate:${id}`; renderBridgeKeys();
+    let failure = "";
+    try {
+      const res = await api(`/api/bridge/keys/${encodeURIComponent(id)}/rotate`, { method: "POST", body: JSON.stringify({}) });
+      if (!res || !res.api_key) throw new Error("服务端未返回新的 API Key 明文，请刷新列表并检查 Key 状态。");
+      BRIDGE.secret = {
+        value: String(res.api_key),
+        keyId: String(res.key?.id || id),
+        prefix: String(res.key?.key_prefix || ""),
+        label: String(res.key?.label || key.label || "未命名密钥"),
+        action: "轮换",
+      };
+      toast("API Key 已轮换：旧 Key 立即失效；新明文只显示这一次，请立即保存。", "success", 5600);
+    } catch (error) {
+      failure = error?.message || "轮换失败";
+      toast(`轮换 API Key 失败：${failure}`, "error", 5600);
+    } finally {
+      await loadBridge({ force: true });
+      BRIDGE.busy = ""; renderBridge();
+    }
+  }
+  async function onBridgeRevoke(id) {
+    if (BRIDGE.busy) return;
+    const key = bridgeKeyById(id);
+    if (!key) { toast("未找到该 API Key，请刷新列表后重试。", "error", 4200); return; }
+    if (key.status === "revoked") { toast("该 API Key 已吊销，无需重复操作。", "info", 3800); return; }
+    const ok = window.confirm(`确认吊销 API Key「${key.label || "未命名密钥"}」？\n\n吊销后使用该 Key 的外部请求会立即返回 401 api_key_revoked，且不可恢复（可重新创建）。此操作不会撤销已有券商委托。`);
+    if (!ok) return;
+    BRIDGE.busy = `revoke:${id}`; renderBridgeKeys();
+    let failure = "";
+    try {
+      const res = await api(`/api/bridge/keys/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (BRIDGE.secret && BRIDGE.secret.keyId === String(id)) BRIDGE.secret = null;
+      toast(res?.message || "API Key 已吊销，立即失效。", "success", 4800);
+    } catch (error) {
+      failure = error?.message || "吊销失败";
+      toast(`吊销 API Key 失败：${failure}`, "error", 5200);
+    } finally {
+      await loadBridge({ force: true });
+      BRIDGE.busy = ""; renderBridge();
+    }
+  }
+  async function onBridgeCopySecret() {
+    const sec = BRIDGE.secret;
+    if (!sec || !sec.value) { toast("没有可复制的 API Key 明文（明文只显示一次）。", "info", 3600); return; }
+    const ok = await copyText(sec.value);
+    toast(ok ? "API Key 已复制。请立即保存到可信密钥管理器；关闭或隐藏后不可再查看。" : "复制失败：请手动选中上方明文复制。", ok ? "success" : "error", 4800);
+  }
+  function setBridgeExample(name) {
+    const which = name === "python" ? "python" : "curl";
+    $$("#bridgeExampleTabs [data-bridge-example]").forEach((b) => {
+      const on = b.dataset.bridgeExample === which;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    const curlEl = $("bridgeExampleCurl"), pyEl = $("bridgeExamplePython");
+    if (curlEl) curlEl.hidden = which !== "curl";
+    if (pyEl) pyEl.hidden = which !== "python";
+  }
+  function bridgeDocumentClick(event) {
+    const t = event.target instanceof Element ? event.target : null;
+    if (!t) return;
+    const ex = t.closest("[data-bridge-example]");
+    if (ex) { setBridgeExample(ex.dataset.bridgeExample); return; }
+    const rot = t.closest("[data-bridge-key-rotate]");
+    if (rot) { onBridgeRotate(rot.dataset.bridgeKeyRotate); return; }
+    const rev = t.closest("[data-bridge-key-revoke]");
+    if (rev) { onBridgeRevoke(rev.dataset.bridgeKeyRevoke); return; }
+    if (t.closest("[data-bridge-copy-secret]")) { onBridgeCopySecret(); return; }
+    if (t.closest("[data-bridge-dismiss-secret]")) {
+      BRIDGE.secret = null; renderBridgeSecret();
+      toast("已隐藏 API Key 明文；如未保存只能重新创建/轮换。", "info", 4200);
+      return;
+    }
+  }
+  function bindBridgeEvents() {
+    const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+    on("bridgeRefreshBtn", "click", () => loadBridge({ force: true, notify: true }));
+    on("bridgeAckBtn", "click", onBridgeAck);
+    on("bridgeEnableBtn", "click", onBridgeEnable);
+    on("bridgeDisableBtn", "click", onBridgeDisable);
+    on("bridgeGlobalDisableBtn", "click", () => onBridgeGlobalToggle(false));
+    on("bridgeGlobalEnableBtn", "click", () => onBridgeGlobalToggle(true));
+    on("bridgeKeyForm", "submit", onBridgeCreateKey);
+    on("bridgeKeyDays", "input", () => { const el = $("bridgeKeyDays"); if (el) el.dataset.touched = "1"; });
+    on("bridgeScopeRead", "change", updateBridgeScopeHint);
+    on("bridgeScopeTrade", "change", updateBridgeScopeHint);
+    on("bridgeAuditRefreshBtn", "click", () => loadBridgeAudit(true));
+    const details = $("bridgeAuditDetails");
+    if (details) details.addEventListener("toggle", () => { if (details.open) loadBridgeAudit(); });
+    document.addEventListener("click", bridgeDocumentClick);
+  }
+
+  // Logout / session expiry: never leave the previous user's bridge status, audit, bound accounts or
+  // one-time plaintext API Key in memory/DOM for the next login on this page.
+  function resetBridgeClientState() {
+    BRIDGE.loaded = false; BRIDGE.loadedAt = 0; BRIDGE.loading = false; BRIDGE.loadPromise = null; BRIDGE.error = "";
+    BRIDGE.status = null; BRIDGE.keysData = null; BRIDGE.keysError = "";
+    BRIDGE.health = null; BRIDGE.healthError = ""; BRIDGE.qmtHealth = null; BRIDGE.qmtHealthError = "";
+    BRIDGE.busy = ""; BRIDGE.secret = null;
+    BRIDGE.audit = null; BRIDGE.auditLoading = false; BRIDGE.auditLoadedAt = 0; BRIDGE.auditError = "";
+    try { renderBridgeSecret(); } catch (_) { /* ignore */ }
+    try {
+      const setHtml = (id, html) => { const el = $(id); if (el) el.innerHTML = html; };
+      setHtml("bridgeTopChips", `<span class="bridge-chip off"><i aria-hidden="true"></i>正在读取开放接口状态…</span>`);
+      setHtml("bridgeGateGrid", `<div class="bridge-loading">正在读取开放接口状态…</div>`);
+      setHtml("bridgeBlockReasons", "");
+      setHtml("bridgeUsageLimits", "");
+      setHtml("bridgeKeyList", `<div class="bridge-loading">正在读取 API Key…</div>`);
+      setHtml("bridgeBoundAccounts", `<div class="bridge-loading">正在读取绑定账户…</div>`);
+      setHtml("bridgeQmtRuntime", "");
+      setHtml("bridgeAuditBody", "");
+      const loadError = $("bridgeLoadError"); if (loadError) { loadError.hidden = true; loadError.textContent = ""; }
+      const meta = $("bridgeStatusMeta"); if (meta) meta.textContent = "—";
+      const keyMeta = $("bridgeKeyMeta"); if (keyMeta) keyMeta.textContent = "—";
+      const auditMeta = $("bridgeAuditMeta"); if (auditMeta) auditMeta.textContent = "展开后读取最近审计…";
+      const details = $("bridgeAuditDetails"); if (details) details.open = false;
+      const riskSummary = $("bridgeRiskSummary"); if (riskSummary) riskSummary.textContent = "正在读取风险声明摘要…";
+      const riskDoc = $("bridgeRiskDoc"); if (riskDoc) riskDoc.textContent = "docs/RISK_DISCLAIMER.md";
+      const riskVersion = $("bridgeRiskVersion"); if (riskVersion) riskVersion.textContent = "—";
+      setBridgeBadge($("bridgeRiskBadge"), "读取中", "off");
+      setBridgeBadge($("bridgeAccountBadge"), "读取中", "off");
+      setBridgeBadge($("bridgeAdminBadge"), "读取中", "off");
+      setBridgeRiskHint("正在读取风险声明与个人开关状态…", "");
+      const switchText = $("bridgeMySwitchText"); if (switchText) switchText.textContent = "正在读取状态…";
+      const ackBtn = $("bridgeAckBtn"); if (ackBtn) { ackBtn.hidden = true; ackBtn.disabled = true; }
+      const enableBtn = $("bridgeEnableBtn"); if (enableBtn) enableBtn.hidden = true;
+      const disableBtn = $("bridgeDisableBtn"); if (disableBtn) disableBtn.hidden = true;
+      const adminPanel = $("bridgeAdminPanel"); if (adminPanel) adminPanel.hidden = true;
+      const openAdmin = $("bridgeOpenAdminBtn"); if (openAdmin) openAdmin.hidden = true;
+      const adminStatus = $("bridgeAdminStatus"); if (adminStatus) adminStatus.textContent = "—";
+      const form = $("bridgeKeyForm"); if (form) form.reset();
+      const daysEl = $("bridgeKeyDays"); if (daysEl) { delete daysEl.dataset.touched; daysEl.value = "30"; }
+      if ($("bridgeScopeRead")) $("bridgeScopeRead").checked = true;
+      if ($("bridgeScopeTrade")) $("bridgeScopeTrade").checked = false;
+      setBridgeFormError("");
+      setBridgeExample("curl");
+      updateBridgeScopeHint();
+    } catch (_) { /* ignore */ }
   }
 
   function bindEvents() {
@@ -5973,6 +7012,7 @@ const APP_VERSION_CODE = 46;
         }
       }, 180);
     });
+    bindBridgeEvents();
     bindAuthEvents();
     window.setInterval(updateClock, 1000);
     window.setInterval(pollMarket, 10000);
@@ -6099,6 +7139,7 @@ const APP_VERSION_CODE = 46;
     try { hideSwipeGuardHint(true); clearSwipeEdgeFlash(); resetSwipePreview(true); resetSwipeTracking(); } catch (_) { /* ignore */ }
     try { resetKlineChart(); } catch (_) { /* ignore */ }
     try { $("searchDropdown").hidden = true; } catch (_) { /* ignore */ }
+    try { resetBridgeClientState(); } catch (_) { /* ignore */ }
   }
   function userRoleLabel(user = CURRENT_USER) {
     if (user?.role === "admin") return user?.is_super ? "超级管理员" : "管理员";
@@ -7527,6 +8568,7 @@ const APP_VERSION_CODE = 46;
           setTradeTab("rules"); return "handled";
         }
         if (S.tradeTab === "review") { setTradeTab("rules"); return "handled"; }
+        if (S.tradeTab === "bridge") { setTradeTab("rules"); return "handled"; }
         if (S.tradeTab === "paper") {
           if (isAdmin() && S.execMode === "accounts") {
             if (S.accounts.length && !S.paperListOnly) {

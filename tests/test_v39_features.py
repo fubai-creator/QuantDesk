@@ -48,7 +48,7 @@ def test_schema13_device_id_column_and_old_db_migration(tmp_path, monkeypatch):
     with db.read_conn() as conn:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_sessions)").fetchall()}
         assert "device_id" in cols
-        assert db.db_stats()["schema_version"] == db.SCHEMA_VERSION == 13
+        assert db.db_stats()["schema_version"] == db.SCHEMA_VERSION >= 13
     # Simulate an old (schema 11) user_sessions table without device_id, then migrate.
     raw = sqlite3.connect(str(legacy))
     try:
@@ -62,7 +62,7 @@ def test_schema13_device_id_column_and_old_db_migration(tmp_path, monkeypatch):
     with db.read_conn() as conn:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_sessions)").fetchall()}
         versions = [r["version"] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()]
-    assert "device_id" in cols and 13 in versions
+    assert "device_id" in cols and db.SCHEMA_VERSION in versions
 
 
 def test_device_sessions_replace_same_device_and_legacy_ua(tmp_path, monkeypatch):
@@ -142,7 +142,7 @@ def test_market_lite_and_meta_endpoints(tmp_path, monkeypatch):
         assert sw.status_code == 200
         assert sw.headers.get("service-worker-allowed") == "/"
         assert "no-cache" in sw.headers.get("cache-control", "")
-        assert "quantdesk-shell-v3.9.6" in sw.text
+        assert "quantdesk-shell-v3.10.0" in sw.text
         # Full payload (used in background / on data change) fills the universe and clears the flag.
         full = client.get("/api/market", headers=headers).json()
         assert full["meta"]["universe_omitted"] is False

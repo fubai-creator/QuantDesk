@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -29,8 +30,10 @@ from . import broker_qmt as qmt
 from . import broker_service
 from . import conditional_orders
 from . import db as db_module
+from . import open_bridge
 from . import simulation as sim_engine
 from . import review as review_engine
+from . import research_playbooks
 from . import signal_review as signal_review_engine
 from . import strategy_lab
 from . import trade_rules
@@ -138,44 +141,74 @@ def _sim_review_worker(stop_event: threading.Event) -> None:
     if not stop_event.wait(25):
         pass
     last_attempt_date = ""
+    retry_date = ""
+    retry_count = 0
+    last_forward_at = 0.0
     while not stop_event.is_set():
         try:
             now_dt = now_cn()
             target = _auto_sim_target_date(now_dt)
-            if target != last_attempt_date and _auto_sim_market_ready(target):
-                accounts = sim_engine.list_accounts()
-                # Use the last completed signal/equity session, NOT last_run_at: run_account also
-                # bumps last_run_at when it only generates pre-close signals.  Keying due on
-                # last_run_at made a pre-15:05 run skip the same day's close replay (one day late).
-                due = _sim_due_accounts(accounts, target)
-                active = [row.get("account") or {} for row in accounts if (row.get("account") or {}).get("status", "active") == "active"]
+            market_ready = _auto_sim_market_ready(target)
+            due_sim = market_ready and target != last_attempt_date
+            if target != retry_date:
+                retry_date = target
+                retry_count = 0
+                last_forward_at = 0.0
+            # V3.10: the 15:07 close refresh can see only 1/60 of the high-score
+            # pool because the public Tencent/Sina history endpoints publish
+            # after-close bars hours later.  Meanwhile the market snapshot is the
+            # next trading session's plan, and the prior day's forward stats must
+            # not treat one +18.68% stock as a complete day.  Retry force-refresh
+            # (with bounded backoff and a cap) until the cache is complete.
+            needs_retry = market_ready and signal_review_engine.forward_cache_needs_retry(target)
+            retry_forward = bool(
+                not due_sim and needs_retry and retry_count < 8
+                and (time.time() - last_forward_at >= 1200)
+            )
+            if due_sim or retry_forward:
                 ran: list[str] = []
                 errors: list[str] = []
-                for acc in due:
-                    aid = acc.get("id")
-                    if not aid:
-                        continue
-                    try:
-                        sim_engine.run_account(aid)
-                        ran.append(str(acc.get("name") or aid))
-                    except Exception as exc:  # noqa: BLE001
-                        errors.append(f"{aid}: {type(exc).__name__}: {exc}")
-                        LOG.warning("Auto simulation replay failed %s: %s", aid, exc)
-                if active:
-                    try:
-                        review_engine.run_review(None, replay=False)
-                    except Exception as exc:  # noqa: BLE001
-                        errors.append(f"review: {type(exc).__name__}: {exc}")
-                        LOG.warning("Auto review after simulation failed: %s", exc)
-                # Independent of simulation accounts: refresh the candidate forward check and
-                # cache the heavier high-score snapshot study once per completed session.
+                if due_sim:
+                    accounts = sim_engine.list_accounts()
+                    # Use the last completed signal/equity session, NOT last_run_at: run_account also
+                    # bumps last_run_at when it only generates pre-close signals.  Keying due on
+                    # last_run_at made a pre-15:05 run skip the same day's close replay (one day late).
+                    due = _sim_due_accounts(accounts, target)
+                    active = [row.get("account") or {} for row in accounts if (row.get("account") or {}).get("status", "active") == "active"]
+                    for acc in due:
+                        aid = acc.get("id")
+                        if not aid:
+                            continue
+                        try:
+                            sim_engine.run_account(aid)
+                            ran.append(str(acc.get("name") or aid))
+                        except Exception as exc:  # noqa: BLE001
+                            errors.append(f"{aid}: {type(exc).__name__}: {exc}")
+                            LOG.warning("Auto simulation replay failed %s: %s", aid, exc)
+                    if active:
+                        try:
+                            review_engine.run_review(None, replay=False)
+                        except Exception as exc:  # noqa: BLE001
+                            errors.append(f"review: {type(exc).__name__}: {exc}")
+                            LOG.warning("Auto review after simulation failed: %s", exc)
+                    last_attempt_date = target
+                # Independent of simulation accounts: force-refresh the candidate
+                # forward check (and high-score study) after the close; 15:07 may
+                # only have partial bars, so retry above until it is complete.
                 try:
-                    signal_review_engine.refresh_forward_cache()
+                    signal_review_engine.refresh_forward_cache(force=True)
+                    last_forward_at = time.time()
                 except Exception as exc:  # noqa: BLE001
                     errors.append(f"signal_review: {type(exc).__name__}: {exc}")
                     LOG.warning("Auto signal review refresh failed: %s", exc)
-                last_attempt_date = target
-                LOG.info("Auto forward record target=%s sims=%s errors=%s", target, ran, errors[:3])
+                    last_forward_at = time.time()
+                still_pending = signal_review_engine.forward_cache_needs_retry(target)
+                if retry_forward or still_pending:
+                    retry_count += 1
+                LOG.info(
+                    "Auto forward record target=%s sims=%s forward_retry=%s/8 pending=%s errors=%s",
+                    target, ran, retry_count, still_pending, errors[:3],
+                )
         except Exception:  # noqa: BLE001
             LOG.exception("Auto simulation/review worker failed")
         if stop_event.wait(120):
@@ -185,6 +218,12 @@ def _sim_review_worker(stop_event: threading.Event) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     stop_event = threading.Event()
+    try:
+        # V3.10: migrate to schema 14 and log the open-bridge safety defaults at startup.
+        db_module.init_db()
+        open_bridge.log_startup_state()
+    except Exception:  # noqa: BLE001
+        LOG.exception("Startup database/open-bridge check failed")
     market_worker = threading.Thread(target=_bg_worker, args=(stop_event,), name="quantdesk-market-poller", daemon=True)
     auto_worker = threading.Thread(target=_automation_worker, args=(stop_event,), name="quantdesk-automation", daemon=True)
     sim_worker = threading.Thread(target=_sim_review_worker, args=(stop_event,), name="quantdesk-forward-record", daemon=True)
@@ -201,6 +240,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="量策 QuantDesk", version=__version__, lifespan=lifespan)
+app.add_exception_handler(open_bridge.BridgeError, open_bridge.handle_bridge_error)
+app.add_exception_handler(RequestValidationError, open_bridge.handle_validation_error)
+app.include_router(open_bridge.router)
 
 
 def _required_access_token() -> str:
@@ -243,6 +285,11 @@ async def _access_guard(request: Request, call_next):
 
     if request.method == "OPTIONS" or not request.url.path.startswith("/api/"):
         return await call_next(request)
+    # V3.10 external open API: /api/bridge/v1/* authenticates exclusively with API keys
+    # (plus optional IP allowlist) in the bridge router — never with browser sessions.
+    # Management routes (/api/bridge/* without /v1) still require a login session.
+    if request.url.path.startswith("/api/bridge/v1/"):
+        return await call_next(request)
     if request.url.path in PUBLIC_UPDATE_PATHS:
         return await call_next(request)
     token = _required_access_token()
@@ -281,6 +328,26 @@ async def _security_headers(request: Request, call_next):
     proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
     if request.url.scheme == "https" or proto == "https":
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
+
+
+@app.middleware("http")
+async def _bridge_api_audit(request: Request, call_next):
+    """V3.10: attribute every bridge management/external call to a user/key in api_audit."""
+
+    try:
+        response = await call_next(request)
+    except Exception:
+        try:
+            open_bridge.record_http_audit(request, 500)
+        except Exception:  # noqa: BLE001
+            LOG.exception("Bridge API audit logging failed")
+        raise
+    if request.url.path.startswith(("/api/bridge/", "/api/admin/bridge/")):
+        try:
+            open_bridge.record_http_audit(request, response.status_code)
+        except Exception:  # noqa: BLE001
+            LOG.exception("Bridge API audit logging failed")
     return response
 
 
@@ -1800,12 +1867,24 @@ def strategies_get() -> JSONResponse:
         uni = {"items": [], "method": "", "as_of": None}
     return JSONResponse({
         "strategies": _strategy_index(),
+        "research_playbooks": research_playbooks.public_playbooks(),
         "universe": {"count": len(uni.get("items", [])), "method": uni.get("method", ""), "as_of": uni.get("as_of")},
         "windows": {"full": [strategy_lab.FULL_START, strategy_lab.OOS_END], "train": [strategy_lab.TRAIN_START, strategy_lab.TRAIN_END], "oos": [strategy_lab.OOS_START, strategy_lab.OOS_END]},
         "conventions": "信号T日收盘生成，T+1开盘成交；默认按10万元资金、最多5只、每只约20%前收权益；100股整数倍；佣金0.03%(最低5元/笔)、卖出印花税0.05%、滑点双边0.07%；涨跌停开盘不可成交；不含杠杆/做空/盘中择时。基准=同一116只流动性池等权每日再平衡（该池为2026-12-26成交额前120筛出、含2025–2026强势区间，存在明显幸存者偏差；它不等于沪深300/中证500，也不代表全市场）。",
         "disclaimer": "回测为历史仿真，不预示未来收益。报告按10万元资金测算；1万元小账户因最低5元佣金，成本后收益会明显更低（如追高/打板候选120日验证段+43.61%→约+17.27%，按默认仓位估算）。样本外也用于候选筛选，不是完全盲测；短线候选仅约120日、收益集中在少数交易日/少数交易，去掉最好5天后大幅缩水。当前没有足够证据支持自动买入推荐；真实前瞻验证以模拟盘与“系统候选·前瞻核对”为准。",
         "research_doc": "docs/STRATEGY_RESEARCH.md",
+        "research_playbooks_doc": "docs/V310_RESEARCH.md",
     })
+
+
+@app.get("/api/research/playbooks")
+def research_playbooks_get() -> JSONResponse:
+    """V3.10: distilled master schools, youzi review and honest local evidence.
+
+    Research hypotheses only; never an automatic live-trading authorization.
+    """
+
+    return JSONResponse(research_playbooks.public_playbooks(), headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/strategies/backtest")

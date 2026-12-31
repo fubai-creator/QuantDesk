@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="description" content="量策 QuantDesk V3：沪深A股+场内基金多因子研究、大单成本获利、流式AI与真实QMT券商网关">
   <meta name="theme-color" content="#08111d">
-<title>量策 QuantDesk V3.9.6 · 抓板复盘 · 高分前瞻核对 · 流畅切换 · 多用户前瞻隔离 · 股票基金分区 · 自动更新</title>
+<title>量策 QuantDesk V3.10.0 · 研究门派 · 资金流时效 · 高分池前瞻修复 · 开放接口（默认关闭） · 自动更新</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="/assets/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/assets/icon-192.png">
@@ -21,7 +21,7 @@
 <link rel="stylesheet" href="/assets/v10.css">
   <link rel="stylesheet" href="/assets/v11.css">
   <link rel="stylesheet" href="/assets/v12.css?v=3.9.3">
-<link rel="stylesheet" href="/assets/v13.css?v=3.9.6">
+<link rel="stylesheet" href="/assets/v13.css?v=3.10.0">
 </head>
 <body>
   <!-- ======================= V3.6 AUTH GATE · first-run setup / login / register ======================= -->
@@ -32,7 +32,7 @@
           <span class="auth-brand-glyph" aria-hidden="true">
             <svg viewBox="0 0 40 40"><path d="M8 8h18a7 7 0 0 1 7 7v10a7 7 0 0 1-7 7H15a7 7 0 0 1-7-7V8Z" fill="none" stroke="currentColor" stroke-width="2.3"/><path d="m23 23 9 9" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><path d="M12 20v-3m4 3v-6m4 6v-9m4 9v-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           </span>
-<span class="auth-brand-word"><strong>量策 QuantDesk</strong><small>V3.9.6 · RESEARCH → RULE TRADE</small></span>
+<span class="auth-brand-word"><strong>量策 QuantDesk</strong><small>V3.10.0 · RESEARCH → RULE TRADE</small></span>
         </div>
         <div class="auth-hero-copy">
           <span class="panel-eyebrow">RESEARCH · STRATEGY · DISCIPLINE</span>
@@ -94,7 +94,7 @@
         <p class="auth-server-note">默认自动连接固定服务器，无需填写服务器地址或访问口令；输入个人账号密码登录一次，之后由设备会话自动保持登录。仅私有部署启用访问口令时，才需要在“服务器连接（高级）”填写；忘记密码请联系管理员重置。</p>
       </section>
     </div>
-<p class="auth-copyright">量策 QuantDesk V3.9.6 · 本地优先 · 仅供研究与纪律辅助，不构成投资建议</p>
+<p class="auth-copyright">量策 QuantDesk V3.10.0 · 本地优先 · 仅供研究与纪律辅助，不构成投资建议</p>
   </div>
 
   <div id="app" class="app-shell">
@@ -137,7 +137,7 @@
       <button class="sidebar-gear" id="openStrategySettingsSide" type="button" aria-label="策略参数" title="策略参数">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Zm8.1 4.8.1-.9-.1-1 .1-.3 1.9-1.5-1.9-3.3-2.3.9c-.5-.4-1.1-.8-1.7-1l-.4-2.5h-3.8l-.4 2.5c-.6.2-1.2.6-1.7 1l-2.3-.9-1.9 3.3L7.7 11l.1.3-.1 1 .1.9-.1.3-1.9 1.5 1.9 3.3 2.3-.9c.5.4 1.1.8 1.7 1l.4 2.5h3.8l.4-2.5c.6-.2 1.2-.6 1.7-1l2.3.9 1.9-3.3-1.9-1.5Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" transform="translate(0 -.8) scale(.95)"/></svg>
       </button>
-<div class="sidebar-version">v3.9.6 · RELEASE SIGNED</div>
+<div class="sidebar-version">v3.10.0 · RELEASE SIGNED</div>
     </aside>
 
     <div class="workspace">
@@ -434,7 +434,7 @@
             </aside>
           </div>
         </section>
-<!-- ======================= 交易（规则交易 / 策略库 / 影子盘 / 复盘 / 条件单·实盘） ======================= -->
+<!-- ======================= 交易（规则交易 / 策略库 / 影子盘 / 复盘 / 条件单·实盘 / 开放接口） ======================= -->
         <section class="view" id="view-trade">
           <div class="module-tabs trade-tabs" id="tradeTabs" role="tablist" aria-label="交易模块导航">
             <button type="button" class="module-tab active" data-trade-tab="rules" role="tab" aria-selected="true">规则交易</button>
@@ -442,6 +442,7 @@
             <button type="button" class="module-tab" data-trade-tab="sim" role="tab" aria-selected="false">影子盘 <em id="labSimCount">—</em></button>
             <button type="button" class="module-tab" data-trade-tab="review" role="tab" aria-selected="false">复盘 <em id="labReviewBadge">—</em></button>
             <button type="button" class="module-tab" data-trade-tab="paper" role="tab" aria-selected="false">条件单·实盘</button>
+            <button type="button" class="module-tab" data-trade-tab="bridge" role="tab" aria-selected="false">开放接口</button>
           </div>
 
           <!-- ============ 规则交易（默认）：股票+策略 → 同花顺口令+风控清单 → 我的规则计划 ============ -->
@@ -616,6 +617,7 @@
             <div class="lab-disclaimer" id="labDisclaimer">—</div>
 </div>
 
+
 <div class="lab-pane trade-pane" data-lab-pane="sim" data-trade-pane="sim" hidden>
             <div id="simAccountTabs" class="sim-account-tabs"></div>
             <div id="simAccountDetail"><div class="panel lab-loading">正在加载模拟账户…</div></div>
@@ -740,6 +742,239 @@
             </div>
           </div>
 </div>
+          <!-- ============ V3.10 开放接口 / QMT 自动化（风险确认、个人开关、API Key、绑定状态、审计与示例） ============ -->
+          <div class="trade-pane bridge-pane" data-trade-pane="bridge" id="tradePaneBridge" hidden>
+            <div class="bridge-hero panel">
+              <div class="bridge-hero-main">
+                <span class="panel-eyebrow">OPEN BRIDGE · QMT AUTOMATION · V3.10 · 默认关闭</span>
+                <h2>开放接口 / QMT 自动化 <span class="bridge-version-chip">研究 / 执行中介</span></h2>
+                <p>QuantDesk 仅为<strong>本地研究工具与向券商转交委托的执行中介</strong>：<strong>不构成投资建议、不承诺收益、不代客理财、不接受或管理你的资金</strong>；不替你选择证券、方向、数量或价格。<strong>不保证</strong>委托被券商接受、成交、部分成交、撤单成功，也不保证软件或网络异常时自动撤单/平仓。<strong>所有委托、成交、费用、税费、损失与合规后果由你自行承担，最终状态以券商回报为准。</strong>历史回测、模拟盘与前瞻核对不代表未来。启用前请完整阅读 <code>docs/RISK_DISCLAIMER.md</code> 与 <code>docs/OPEN_API_QMT.md</code>。</p>
+                <div class="bridge-hero-chips" id="bridgeTopChips" aria-live="polite"><span class="bridge-chip off"><i aria-hidden="true"></i>正在读取开放接口状态…</span></div>
+              </div>
+              <div class="bridge-hero-side">
+                <div class="bridge-warn"><strong>外部 API 默认关闭 · 外部交易默认关闭</strong><span>只读/同步需服务端设置 <code>QUANTDESK_OPEN_BRIDGE=1</code> 并重启；交易还需 <code>QUANTDESK_BRIDGE_TRADING=1</code>、管理员全局开关、你的风险确认与个人开关、账户绑定、Key 的 trade scope 与限额全部满足。</span></div>
+                <div class="bridge-warn"><strong>停用不等于撤单</strong><span>关闭个人/全局开关、关闭环境变量或吊销 Key 只拒绝后续开放 API 下单/撤单，<b>不会自动撤销、平仓或修改已经发送到券商的委托</b>；请到 QMT/券商官方终端或 QuantDesk 界面处理。</span></div>
+                <div class="bridge-warn"><strong>先只读 → 再 dry_run → 再小仓验证</strong><span>真实下单前必须先完成券商 QMT 授权、联调与小仓单验证；不保证成交或撤单成功，不自动重试。QMT/miniQMT 由你本人向券商申请并登录官方终端。</span></div>
+              </div>
+            </div>
+
+            <div id="bridgeLoadError" class="account-msg error" role="alert" hidden></div>
+
+            <!-- 状态 / 阻断 / 用量与限额 -->
+            <section class="panel bridge-section" id="bridgeStatusPanel" aria-labelledby="bridgeStatusTitle">
+              <div class="panel-head mini">
+                <div><span class="panel-eyebrow">STATUS · 多层安全开关 · 只读展示</span><h2 id="bridgeStatusTitle">当前状态与限制 <small id="bridgeStatusMeta" class="tiny-muted">—</small></h2></div>
+                <button type="button" id="bridgeRefreshBtn" class="btn btn-outline btn-small">刷新状态</button>
+              </div>
+              <div id="bridgeGateGrid" class="bridge-gate-grid"><div class="bridge-loading">正在读取开放接口状态…</div></div>
+              <div id="bridgeBlockReasons" class="bridge-reasons" aria-live="polite"></div>
+              <div id="bridgeUsageLimits" class="bridge-usage-wrap"></div>
+              <details class="bridge-details">
+                <summary>外部 API 为什么默认关闭？开启步骤与限制（需管理员/运维在服务端操作）</summary>
+                <div class="bridge-details-body">
+                  <p><b>安全原因：</b>生产/测试机可能通过公网隧道或反向代理访问，开放 API 会扩大攻击面；默认关闭、默认不暴露是安全默认。<code>QUANTDESK_OPEN_BRIDGE=0</code> 时除健康检查外均返回 <code>403 bridge_disabled</code>，健康检查仍返回 <code>200</code> 且 <code>enabled=false</code>，便于监控。</p>
+                  <ol class="bridge-steps">
+                    <li><b>先只开外部只读/同步：</b>在启动 QuantDesk 的同一进程环境设置 <code>QUANTDESK_OPEN_BRIDGE=1</code>、<code>QUANTDESK_BRIDGE_TRADING=0</code> 并重启；本页面不会替你修改环境变量。</li>
+                    <li><b>管理员绑定 QMT 实盘账户：</b>账户须先登记为 <code>qmt_real</code> 并成功同步；管理员在管理后台把账户绑定到你的账号，本页“QMT 账户绑定状态”会显示脱敏结果。</li>
+                    <li><b>你确认风险声明并创建只读 Key：</b>阅读并勾选确认后创建 <code>read</code> Key；用 <code>GET /api/bridge/v1/health</code> 确认 <code>enabled=true</code>，再验证账户查询/同步。health 的 <code>trading.available</code> 只表示进程级交易门满足，仍需用户确认/开关/账户绑定/Key 权限。</li>
+                    <li><b>再开外部交易：</b>完成风险审阅、QMT 测试与券商确认后，管理员设置 <code>QUANTDESK_BRIDGE_TRADING=1</code> 并重启；你在本页显式开启个人交易。按需创建独立 <code>trade</code> Key，先 <code>dry_run=true</code>，再用极低风险的小仓限价单验证。</li>
+                    <li><b>紧急处置：</b>你可在本页“一键停用”个人开关；管理员可全局紧急停用，或设置 <code>QUANTDESK_BRIDGE_TRADING=0</code>/<code>QUANTDESK_OPEN_BRIDGE=0</code> 并重启。任何停用都不会撤销已有券商委托。</li>
+                  </ol>
+                  <p><b>当前限制：</b>仅支持 <code>LIMIT</code> 限价单；仅限管理员绑定到本人且已完成券商同步的 <code>qmt_real</code> 账户；不支持市价单、改单、自动重试、北交所/B 股/港股通/可转债等。当前交付环境没有真实 QMT 终端/资金账号，真实券商联调与真实下单验收必须由你本人在券商授权环境完成。</p>
+                </div>
+              </details>
+            </section>
+
+            <!-- 风险确认 + 个人交易开关 -->
+            <section class="panel bridge-section" id="bridgeRiskPanel" aria-labelledby="bridgeRiskTitle">
+              <div class="panel-head mini">
+                <div><span class="panel-eyebrow">RISK ACK · 风险知情确认与个人开关</span><h2 id="bridgeRiskTitle">风险声明与个人交易开关</h2></div>
+                <span id="bridgeRiskBadge" class="bridge-badge is-off">读取中</span>
+              </div>
+              <p class="bridge-risk-summary" id="bridgeRiskSummary">正在读取风险声明摘要…</p>
+              <ul class="bridge-risk-points">
+                <li><b>定位：</b>QuantDesk 是本地研究工具与执行中介，不提供投资建议、不代客理财、不接受或管理资金、不承诺任何收益，也不保证任何委托能够成交；软件按“现状”提供，法律允许范围内不承担因使用或无法使用产生的损失。</li>
+                <li><b>执行边界：</b>仅把你明确给出的限价委托经本机已登录的官方 QMT/miniQMT 与 xtquant 转交券商柜台；不替你选择证券/方向/数量/价格，不代表券商/交易所或金融机构，不保证委托到达、被接受、全部/部分成交或撤单成功。</li>
+                <li><b>市场/数据/策略风险：</b>价格可能大幅波动甚至损失全部或超过本金；T+1、涨跌停、停牌、流动性、费用税费、策略模型失效、数据延迟/错误、第三方 QMT/网络异常均可能造成损失；历史回测、模拟盘与前瞻核对不代表未来。</li>
+                <li><b>你的合规与核对责任：</b>自行向券商申请 QMT/程序化/外接权限并确认报备、异常交易监控、适当性、数据/算法合规与税费申报；自行核对券商回报、成交、持仓、资金与费用；软件不采集券商密码/验证码、不自动登录 QMT 终端。</li>
+                <li><b>API Key 与外部程序：</b>Key 泄露后他人可能以你的名义读取/下单/撤单；外部程序的错误、死循环、重复提交、超时重试由你负责；不要把 trade Key 放进浏览器前端或不可信脚本；出现“状态未知”先向券商核对，不得盲目重试。</li>
+                <li><b>停用不等于撤单：</b>关闭个人/全局开关、关闭环境变量或吊销 Key 仅拒绝后续开放 API 请求，不会撤销、平仓或修改已在券商的委托、持仓与资金；风控/限额/幂等/限流只降低部分风险，不构成收益或损失保证。</li>
+              </ul>
+              <p class="bridge-hint">完整声明：<code id="bridgeRiskDoc">docs/RISK_DISCLAIMER.md</code> · 当前确认版本：<b id="bridgeRiskVersion">—</b> · 确认仅表示你已阅读并理解当前声明，不构成对责任的放弃，也不等于开启交易；版本更新后旧确认失效，需重新确认。</p>
+              <div class="bridge-risk-ack-row">
+                <label class="bridge-check" for="bridgeAckCheck"><input type="checkbox" id="bridgeAckCheck"><span>我已完整阅读并理解《QuantDesk 风险免责声明》及上述要点，知悉软件仅为研究与执行中介、<b>不构成投资建议、不保证成交或收益</b>，并自愿承担全部交易、费用、税费与合规责任。</span></label>
+                <button type="button" id="bridgeAckBtn" class="btn btn-outline" disabled>确认风险声明</button>
+              </div>
+              <p class="bridge-hint" id="bridgeAckHint">正在读取风险声明与确认状态…</p>
+              <div class="bridge-switch-row">
+                <div><strong>我的外部交易开关</strong><span id="bridgeMySwitchText">正在读取状态…</span></div>
+                <div class="bridge-switch-actions">
+                  <button type="button" id="bridgeEnableBtn" class="btn btn-primary" hidden>开启个人交易</button>
+                  <button type="button" id="bridgeDisableBtn" class="btn btn-danger" hidden>一键停用个人交易</button>
+                </div>
+              </div>
+              <p class="bridge-hint">开启个人交易前必须先确认当前风险声明；开启后若仍有服务端/管理员阻断，页面会明确显示“开启但未生效”的原因，绝不会误报为可交易。停用立即拒绝后续开放 API 下单/撤单，但不会撤销已有券商委托。</p>
+            </section>
+
+            <!-- API Key 管理 -->
+            <section class="panel bridge-section" id="bridgeKeysPanel" aria-labelledby="bridgeKeysTitle">
+              <div class="panel-head mini">
+                <div><span class="panel-eyebrow">API KEYS · 只显示前缀 · 明文仅一次</span><h2 id="bridgeKeysTitle">API Key 管理 <small id="bridgeKeyMeta" class="tiny-muted">—</small></h2></div>
+              </div>
+              <p class="bridge-hint">API Key 用于外部程序访问 <code>/api/bridge/v1/*</code>；本页管理接口使用登录会话，不接受 API Key。列表只显示前缀与元数据；服务器只保存 SHA-256 哈希与前缀，明文只在创建/轮换时返回一次且无法找回。</p>
+              <div id="bridgeKeySecret" class="bridge-secret" aria-live="polite" hidden></div>
+              <div id="bridgeKeyList" class="bridge-key-list"><div class="bridge-loading">正在读取 API Key…</div></div>
+              <form id="bridgeKeyForm" class="bridge-key-form" autocomplete="off" novalidate>
+                <h3 class="bridge-subtitle">创建新的 API Key</h3>
+                <div class="bridge-form-grid">
+                  <label><span>标签 label（可选，≤64 字符）</span><input id="bridgeKeyLabel" name="label" type="text" maxlength="64" placeholder="例如：只读监控 / 交易机器人" autocomplete="off" spellcheck="false"></label>
+                  <label><span>过期天数（1–365，留空用默认）</span><input id="bridgeKeyDays" name="expires_in_days" type="number" min="1" max="365" step="1" value="30" inputmode="numeric"></label>
+                  <label class="bridge-field-wide"><span>允许来源 IP allowed_ips（可选；IPv4/IPv6/CIDR，最多 20 条，用换行或逗号分隔）</span><textarea id="bridgeKeyIps" name="allowed_ips" rows="2" placeholder="留空 = 不限制来源 IP；例如 127.0.0.1 或 203.0.113.0/24" spellcheck="false"></textarea></label>
+                </div>
+                <div class="bridge-scope-row" role="group" aria-label="API Key 权限范围">
+                  <label class="bridge-check"><input type="checkbox" id="bridgeScopeRead" checked><span><b>read</b> · 只读/同步<br><small>账户/持仓查询、订单查询、signals/latest、触发同步</small></span></label>
+                  <label class="bridge-check"><input type="checkbox" id="bridgeScopeTrade"><span><b>trade</b> · 下单/撤单<br><small>限价下单（含 dry_run）与撤单；风险显著更高</small></span></label>
+                </div>
+                <p class="bridge-hint" id="bridgeScopeHint">建议为只读程序与交易程序分别创建独立 Key；trade Key 只放在可信服务端/脚本，不要放进浏览器前端或不可信脚本。未确认当前风险声明时创建 trade Key，外部下单仍会被后端拒绝。</p>
+                <div id="bridgeKeyFormError" class="account-msg error" role="alert" hidden></div>
+                <button type="submit" id="bridgeKeyCreateBtn" class="btn btn-primary">创建 API Key</button>
+              </form>
+            </section>
+
+            <!-- QMT 账户绑定状态 -->
+            <section class="panel bridge-section" id="bridgeAccountsPanel" aria-labelledby="bridgeAccountsTitle">
+              <div class="panel-head mini">
+                <div><span class="panel-eyebrow">QMT BOUND ACCOUNTS · 脱敏展示</span><h2 id="bridgeAccountsTitle">QMT 账户绑定状态</h2></div>
+                <span id="bridgeAccountBadge" class="bridge-badge is-off">读取中</span>
+              </div>
+              <div id="bridgeBoundAccounts" class="bridge-accounts"><div class="bridge-loading">正在读取绑定账户…</div></div>
+              <div id="bridgeQmtRuntime"></div>
+              <div class="bridge-callout">QMT/miniQMT 必须由你本人向券商申请开通，并自行安装、登录官方 QMT 终端；QuantDesk 不代替券商、不采集券商密码/验证码、不自动登录终端、不保证 QMT 权限获批或接口可用。账户须先在 QuantDesk 登记为 QMT 实盘账户（<code>qmt_real</code>）并成功同步，再由管理员绑定到你的账号；未绑定账户对开放 API 完全不可见。绑定/解绑只能由管理员在管理后台完成（<code>PATCH /api/admin/bridge/accounts/{account_id}</code>），本页不提供绑定入口。<button type="button" id="bridgeOpenAdminBtn" class="btn btn-outline btn-small" data-open-admin hidden>进入管理后台</button></div>
+            </section>
+
+            <!-- 管理员：全局开关（仅 isAdmin 可见） -->
+            <section class="panel bridge-section bridge-admin-panel" id="bridgeAdminPanel" hidden>
+              <div class="panel-head mini">
+                <div><span class="panel-eyebrow">ADMIN · GLOBAL KILL SWITCH</span><h2>管理员：全局交易开关</h2></div>
+                <span id="bridgeAdminBadge" class="bridge-badge is-off">读取中</span>
+              </div>
+              <div id="bridgeAdminStatus" class="bridge-admin-status">—</div>
+              <p class="bridge-hint">仅管理员可见/可用；普通账号不会看到此面板，也不会请求管理接口。全局紧急停用会立即拒绝所有用户的开放 API 下单/撤单（<code>bridge_trading_kill_switch</code>），但不会撤销已有券商委托；账户绑定、限额调整等请到管理后台的开放接口面板完成。</p>
+              <div class="bridge-btn-row">
+                <button type="button" id="bridgeGlobalDisableBtn" class="btn btn-danger">全局紧急停用（开放 API 交易）</button>
+                <button type="button" id="bridgeGlobalEnableBtn" class="btn btn-outline" hidden>恢复全局交易</button>
+              </div>
+            </section>
+
+            <!-- 对接示例 -->
+            <section class="panel bridge-section" id="bridgeExamplesPanel" aria-labelledby="bridgeExamplesTitle">
+              <div class="panel-head mini">
+                <div><span class="panel-eyebrow">INTEGRATION · 健康检查 → 账户查询 → dry_run → 小仓限价 → 撤单</span><h2 id="bridgeExamplesTitle">对接示例</h2></div>
+              </div>
+              <div class="bridge-example-tabs" id="bridgeExampleTabs" role="tablist" aria-label="对接示例语言">
+                <button type="button" class="bridge-example-tab active" role="tab" aria-selected="true" data-bridge-example="curl">curl</button>
+                <button type="button" class="bridge-example-tab" role="tab" aria-selected="false" data-bridge-example="python">Python（标准库）</button>
+              </div>
+              <pre class="bridge-code" id="bridgeExampleCurl"># 0) 健康检查：无需 API Key；外部接口关闭时仍返回 200 / enabled=false
+curl -s http://127.0.0.1:8765/api/bridge/v1/health
+
+# 1) 只读：本人已绑定的 QMT 实盘账户列表（需要 read scope）
+curl -s http://127.0.0.1:8765/api/bridge/v1/accounts \
+  -H "Authorization: Bearer $API_KEY"
+
+# 2) 先 dry_run 校验限价单：不写订单、不占幂等键、不计当日用量
+#    仍需 trade scope + 全部交易开关 + 本人已绑定并同步的 QMT 实盘账户
+curl -s -X POST http://127.0.0.1:8765/api/bridge/v1/orders \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "client_order_id": "bot-20261231-0001",
+    "account_id": "qmt_xxxxxxxx",
+    "symbol": "sh600000",
+    "side": "buy",
+    "shares": 100,
+    "price": 5.00,
+    "order_type": "LIMIT",
+    "reason": "dry run",
+    "dry_run": true
+  }'
+
+# 3) 撤单（仅示意；先 GET /api/bridge/v1/orders/{order_id} 核对状态与归属）
+curl -s -X POST http://127.0.0.1:8765/api/bridge/v1/orders/qord_xxxxxxxx/cancel \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"reason":"策略撤单"}'
+
+# 真实下单：把同一个 body 的 dry_run 去掉或设为 false，并使用新的 client_order_id
+# （例如 bot-20261231-0002）；先小仓验证，不保证成交或撤单成功，不自动重试。</pre>
+              <pre class="bridge-code" id="bridgeExamplePython" hidden>import json
+import os
+import urllib.request
+
+BASE = "http://127.0.0.1:8765"               # 按实际部署替换
+KEY = os.environ["QUANTDESK_BRIDGE_API_KEY"]  # 只从环境变量读取，别写进代码仓库
+
+
+def call(path, body=None, method=None, auth=True):
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(BASE + path, data=data, method=method or ("POST" if data else "GET"))
+    if auth:
+        req.add_header("Authorization", "Bearer " + KEY)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+# 0) 健康检查（公开；关闭时 enabled=false，仍返回 200）
+print(call("/api/bridge/v1/health", auth=False))
+
+# 1) 只读：本人已绑定的 QMT 实盘账户
+print(json.dumps(call("/api/bridge/v1/accounts"), ensure_ascii=False, indent=2))
+
+# 2) 先 dry_run：仍需 trade scope + 全部交易开关 + 账户绑定/同步
+dry = call("/api/bridge/v1/orders", {
+    "client_order_id": "bot-20261231-0001",
+    "account_id": "qmt_xxxxxxxx",
+    "symbol": "sh600000",
+    "side": "buy",
+    "shares": 100,
+    "price": 5.00,
+    "order_type": "LIMIT",
+    "reason": "dry run",
+    "dry_run": True,
+})
+print(json.dumps(dry, ensure_ascii=False, indent=2))
+
+# 3) 撤单（仅示意；订单号必须来自本人已绑定账户，先核对状态）
+# print(call("/api/bridge/v1/orders/qord_xxxxxxxx/cancel", {"reason": "策略撤单"}))
+
+# 4) 真实下单：改用新的 client_order_id，并去掉 dry_run 或设为 False；
+#    先小仓、低频验证，不保证成交，不自动重试。</pre>
+              <ul class="bridge-points">
+                <li><b>先 dry_run：</b><code>dry_run: true</code> 会执行与真实下单相同的本地校验，但不创建订单、不占幂等键、不计入当日用量；仍需 trade scope 与全部交易开关。</li>
+                <li><b>再小仓真实单：</b>dry_run 通过后去掉 <code>dry_run</code> 或设为 <code>false</code>，并使用新的 <code>client_order_id</code>；真实下单前先用小仓、低频验证。不保证成交，不保证撤单成功。</li>
+                <li><b>幂等：</b>相同用户 + 相同 <code>client_order_id</code> + 相同请求体只会处理一次（重放不再次调用券商）；冲突返回 <code>409 idempotency_conflict</code>；超时/状态未知先用 GET 或同步核对，不要换新 ID 盲目重试。</li>
+                <li><b>撤单：</b>仅可撤本人绑定账户下状态为 submitted/partial/pending_submit/unknown 且存在券商委托号的订单；撤单成功仅表示请求已发送，最终以券商回报为准。</li>
+                <li><b>认证与网络：</b>健康检查无需 Key，外部接口关闭时仍返回 <code>200</code>/<code>enabled=false</code>；其余 v1 接口使用 <code>Authorization: Bearer &lt;API Key&gt;</code> 或 <code>X-API-Key</code>。管理接口只用登录会话，不接受 API Key；不要把 API Key 放在浏览器前端。示例地址 <code>http://127.0.0.1:8765</code> 请按实际部署替换；Windows 下建议用 <code>curl.exe</code> 并注意引号，或直接参考 Python 示例。</li>
+              </ul>
+              <div class="bridge-callout">文档位置：<code>docs/OPEN_API_QMT.md</code>（§3 启用/关闭、§5 端点、§6 快速开始、§8 错误码、§12 QMT 联调验收）、<code>docs/RISK_DISCLAIMER.md</code>、<code>docs/BROKER_QMT.md</code>。请先只读验证，再在完成 QMT 测试与小仓验证后开启交易；接口默认关闭。</div>
+            </section>
+
+            <!-- 个人审计 -->
+            <section class="panel bridge-section" id="bridgeAuditPanel" aria-labelledby="bridgeAuditTitle">
+              <details id="bridgeAuditDetails" class="bridge-details bridge-audit-details">
+                <summary><span class="panel-eyebrow">AUDIT · 最近 50 条</span><strong id="bridgeAuditTitle">我的开放接口审计</strong></summary>
+                <div class="bridge-audit-head">
+                  <span id="bridgeAuditMeta" class="tiny-muted">展开后读取最近审计…</span>
+                  <button type="button" id="bridgeAuditRefreshBtn" class="btn btn-outline btn-small">刷新审计</button>
+                </div>
+                <div id="bridgeAuditBody" class="bridge-audit-body"></div>
+              </details>
+              <p class="bridge-hint">来源：<code>GET /api/bridge/audit?limit=50</code>，返回本人的 <code>api_audit</code>（普通 SQLite 表，不单独作为不可抵赖证据）与 <code>bridge.*</code> 哈希链审计事件（<code>audit_logs</code>，可用 <code>audit_chain</code> 校验）。审计响应不包含 Key 明文/哈希、完整资金账号或终端路径。</p>
+            </section>
+          </div>
+
 </section>
         <!-- ======================= V3.9.2 "我的" 主视图（与决策/选股/AI策略/交易统一） ======================= -->
         <section class="view" id="view-profile" aria-labelledby="mobileProfileTitle">
@@ -881,7 +1116,7 @@
         <div class="profile-list">
           <button type="button" class="profile-item" data-mobile-action="about">
             <span class="profile-item-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 10.8v5.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="7.8" r="1.1" fill="currentColor"/></svg></span>
-<span class="profile-item-text"><b>关于 QuantDesk</b><small>版本 3.9.6 · SQLite schema 13 · 更新说明</small></span>
+<span class="profile-item-text"><b>关于 QuantDesk</b><small>版本 3.10.0 · SQLite schema 14 · 更新说明</small></span>
             <span class="profile-chevron" aria-hidden="true">›</span>
           </button>
           <button type="button" class="profile-item" data-mobile-action="tips">
@@ -891,7 +1126,7 @@
           </button>
         </div>
       </div>
-<p class="mobile-menu-note">量策 QuantDesk V3.9.6 · 高分池与系统候选前瞻核对 · 多用户前瞻隔离 · 模拟盘/复盘自动推进 · 首板与追高护栏 · 流畅切页与选股加速 · 股票/基金分区 · 下拉刷新 · 自动更新 · 两步验证 TOTP。仅供研究与纪律辅助，不构成投资建议。</p>
+<p class="mobile-menu-note">量策 QuantDesk V3.10.0 · 研究门派与游资量化 · 资金流时效透明 · 高分池可执行前瞻修复 · 开放接口/QMT（默认关闭） · 休市日历 · 股票/基金分区 · 自动更新。仅供研究与纪律辅助，不构成投资建议。</p>
             </article>
             
           </div>
@@ -1123,6 +1358,6 @@
     <span class="swipe-hint-chevrons" aria-hidden="true"><svg viewBox="0 0 26 14" width="24" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2 2 7l5 5M14 2 9 7l5 5"/></svg></span>
     <span id="swipeGuardText">再滑一次 · 切换板块</span>
   </div>
-<script src="/assets/app.js?v=3.9.6"></script>
+<script src="/assets/app.js?v=3.10.0"></script>
 </body>
 </html>

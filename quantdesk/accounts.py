@@ -36,6 +36,7 @@ SOURCE_LABEL = {
     "auto_trailing": "移动止损",
     "broker_external": "券商外部委托",
     "broker_sync": "券商同步",
+    "bridge_api": "开放 API 委托",
 }
 
 

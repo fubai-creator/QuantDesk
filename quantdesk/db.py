@@ -15,7 +15,7 @@ from .config import DB_PATH
 from .market import iso_now
 
 WRITE_LOCK = threading.RLock()
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 
 def _connect() -> sqlite3.Connection:
@@ -568,6 +568,71 @@ CREATE TABLE IF NOT EXISTS rule_trade_plans (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_rule_trade_plans_user ON rule_trade_plans(user_id, created_at DESC);
+-- ------------------------- V3.10 Open API bridge: API keys, risk gates, idempotency & API audit -------------------------
+CREATE TABLE IF NOT EXISTS api_keys (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    label TEXT NOT NULL DEFAULT '',
+    key_prefix TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    scopes_json TEXT NOT NULL DEFAULT '["read"]',
+    allowed_ips_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    last_used_at TEXT,
+    last_used_ip TEXT NOT NULL DEFAULT '',
+    rotated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS bridge_settings (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    trading_enabled INTEGER NOT NULL DEFAULT 0,
+    risk_ack_version TEXT NOT NULL DEFAULT '',
+    risk_ack_at TEXT,
+    risk_ack_source TEXT NOT NULL DEFAULT '',
+    risk_ack_ip TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bridge_accounts (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    bound_by TEXT,
+    bound_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bridge_accounts_user ON bridge_accounts(user_id);
+CREATE TABLE IF NOT EXISTS bridge_idempotency (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_order_id TEXT NOT NULL,
+    endpoint TEXT NOT NULL DEFAULT 'orders',
+    account_id TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    amount REAL NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'in_progress' CHECK(status IN ('in_progress','succeeded','failed')),
+    http_status INTEGER,
+    order_id TEXT,
+    broker_order_id TEXT,
+    response_json TEXT NOT NULL DEFAULT '{}',
+    error_code TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(user_id, client_order_id)
+);
+CREATE INDEX IF NOT EXISTS idx_bridge_idempotency_user_time ON bridge_idempotency(user_id, created_at);
+CREATE TABLE IF NOT EXISTS api_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    user_id TEXT,
+    key_id TEXT,
+    method TEXT NOT NULL DEFAULT '',
+    path TEXT NOT NULL DEFAULT '',
+    status INTEGER,
+    ip TEXT NOT NULL DEFAULT '',
+    detail_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_api_audit_user_time ON api_audit(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_api_audit_time ON api_audit(id DESC);
 """
 
 
@@ -706,7 +771,7 @@ def list_audit(account_id: str | None = None, limit: int = 80) -> list[dict[str,
 def db_stats() -> dict[str, Any]:
     with read_conn() as conn:
         counts = {}
-        for table in ["accounts", "orders", "fills", "lots", "brackets", "audit_logs", "fund_flow_daily", "minute_bars", "news_items", "research_reports", "factor_snapshots", "signals", "broker_account_snapshots", "broker_positions", "broker_orders", "broker_trades", "broker_connections", "ai_conversations", "ai_messages", "conditional_rules", "strategy_reports", "sim_accounts", "sim_positions", "sim_trades", "sim_pending_orders", "sim_equity", "sim_signals", "review_snapshots"]:
+        for table in ["accounts", "orders", "fills", "lots", "brackets", "audit_logs", "fund_flow_daily", "minute_bars", "news_items", "research_reports", "factor_snapshots", "signals", "broker_account_snapshots", "broker_positions", "broker_orders", "broker_trades", "broker_connections", "ai_conversations", "ai_messages", "conditional_rules", "strategy_reports", "sim_accounts", "sim_positions", "sim_trades", "sim_pending_orders", "sim_equity", "sim_signals", "review_snapshots", "api_keys", "bridge_settings", "bridge_accounts", "bridge_idempotency", "api_audit"]:
             counts[table] = conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"]
     size = DB_PATH.stat().st_size if DB_PATH.exists() else 0
     return {"path": str(DB_PATH), "size_bytes": size, "engine": "SQLite", "journal_mode": "WAL", "schema_version": SCHEMA_VERSION, "counts": counts}

@@ -64,7 +64,7 @@ MSG_ONLY_SUPER_MANAGE = "只有超级管理员可以管理管理员账号。"
 MSG_ONLY_SUPER_CREATE = "只有超级管理员可以创建或设置管理员账号。"
 MSG_ONLY_SUPER_SETTINGS = "只有超级管理员可以修改系统设置。"
 
-EXPECTED_SCHEMA = 13  # schema at V3.9.2 (TOTP); the V3.7 behaviours below still apply on top of it
+EXPECTED_SCHEMA = 14  # V3.10 open-bridge tables; the V3.7 behaviours below still apply on top of it
 DEFAULT_MAX_USERS = 20
 DEFAULT_MAX_SESSIONS = 3
 

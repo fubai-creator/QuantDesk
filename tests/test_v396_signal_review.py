@@ -163,7 +163,7 @@ def test_high_score_review_uses_last_daily_snapshot_and_top5(review_db, monkeypa
         with db.write_conn() as conn:
             conn.execute(
                 "INSERT INTO factor_snapshots(snapshot_at,symbol,final_rank,name,quant_score,technical_score,order_flow_score,chip_score,news_score,final_score,execution_ok,selected,factors_json,deep_json,block_reasons_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (ts, sym, rank, sym, 50.0, 50.0, 50.0, 50.0, 50.0, score, 1, 1, "{}", "{}", "[]"),
+                (ts, sym, rank, sym, 50.0, 50.0, 50.0, 50.0, 50.0, score, 1 if rank <= 4 else 0, 1, "{}", "{}", "[]"),
             )
     # An earlier intraday snapshot must not be pooled into the top-60 pool.
     add_snap("2026-12-28T13:00:00+08:00", "sh600000", 1, 99.0)
@@ -188,8 +188,100 @@ def test_high_score_review_uses_last_daily_snapshot_and_top5(review_db, monkeypa
     assert hs["summary"]["rank_ic_by_day"]["2026-12-29"] == pytest.approx(-1.0, abs=0.01)
     assert s["rank_ic_mean"] == pytest.approx(0.0, abs=0.01)
     assert s["tone"] == "insufficient_sample" and s["sufficient_for_conclusion"] is False
+    # Executable subset is smaller (4/6 per day) and has its own Top5 stats.
+    assert s["execution_ok"]["n"] == 8 and s["exec_top5"]["n"] == 8
+    assert cov["execution_ok_events"] == 8 and cov["blocked_events"] == 4
+    # Earliest sellable exit is entry open -> next session close (T+2):
+    # day-2 returns [-1%, 0, +1, +2, +3, +4] -> mean +1.5% gross, +1.2% net @10万, +0.9% @1万.
+    assert s["t2"]["n"] == 6 and s["t2"]["avg_pct"] == pytest.approx(1.5, abs=0.02)
+    assert s["t2_net_10w"]["avg_pct"] == pytest.approx(1.2, abs=0.02)
+    assert s["t2_net_1w"]["avg_pct"] == pytest.approx(0.9, abs=0.02)
     # The intraday sh600000 snapshot never enters the review.
     assert all(x["symbol"] != "sh600000" for x in hs["rows"])
+
+
+def test_high_score_review_excludes_partial_entry_day_and_flags_it(review_db, monkeypatch):
+    """A single early-refreshed +18.68% stock must not impersonate a whole day."""
+
+    sessions = ["2026-12-28", "2026-12-29", "2026-12-30"]
+    symbols = [f"sz00000{i}" for i in range(1, 7)]
+    scores = [90.0, 80.0, 70.0, 60.0, 50.0, 40.0]
+    # Entry day 12-29 is complete (6/6); its score order matches small positive/negative returns.
+    ret_day1 = [0.02, 0.01, 0.0, -0.01, -0.02, -0.03]
+    bars: dict[str, list[list]] = {}
+    for i, sym in enumerate(symbols):
+        rows = [_row("2026-12-28", 10.0, 10.0), _row("2026-12-29", 10.0, 10.0 * (1 + ret_day1[i]))]
+        if i == 0:
+            # Only one stock has an early 12-30 bar: +18.68%. That is 1/6, below
+            # the 80% coverage threshold and must be excluded from all summaries.
+            rows.append(_row("2026-12-30", 10.0, 11.868))
+        bars[sym] = rows
+    monkeypatch.setattr(signal_review, "get_kline", _fake_kline(lambda s: bars.get(s, [])))
+
+    def add_last_snap(ts, rank, score):
+        with db.write_conn() as conn:
+            conn.execute(
+                "INSERT INTO factor_snapshots(snapshot_at,symbol,final_rank,name,quant_score,technical_score,order_flow_score,chip_score,news_score,final_score,execution_ok,selected,factors_json,deep_json,block_reasons_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (ts, symbols[rank - 1], rank, symbols[rank - 1], 50.0, 50.0, 50.0, 50.0, 50.0, score, 1, 1, "{}", "{}", "[]"),
+            )
+
+    for rank, score in enumerate(scores, start=1):
+        add_last_snap("2026-12-28T23:00:00+08:00", rank, score)  # entry 12-29 settled
+        add_last_snap("2026-12-29T23:00:00+08:00", rank, score)  # entry 12-30 partial
+
+    hs = signal_review.build_high_score_review(sessions=sessions, now="2026-12-30T19:00:00+08:00")
+    assert hs["available"] is True
+    cov = hs["coverage"]
+    assert cov["evaluated_t1"] == 6 and cov["entry_days"] == 1
+    assert cov["partial_entry_days"] == ["2026-12-30"]
+    assert cov["pending"] == 6 and cov["pending_data"] == 5
+
+    # Only the complete day contributes: average = (+2 +1 +0 -1 -2 -3)/6 = -0.5%.
+    t1 = hs["summary"]["t1"]
+    assert t1["n"] == 6 and t1["avg_pct"] == pytest.approx(-0.5, abs=0.01)
+    top5s = hs["summary"]["top5_score"]
+    assert top5s["n"] == 5
+    assert top5s["avg_pct"] == pytest.approx(0.0, abs=0.02)
+    # The executable Top5 must pick five executable names even when the pool has six.
+    assert hs["summary"]["exec_top5"]["n"] == 5
+    assert "2026-12-30" not in (hs["summary"].get("rank_ic_by_day") or {})
+    assert "18.68" not in hs["summary"]["verdict"]
+    assert "数据不完整" in hs["summary"]["verdict"] or "未计入统计" in hs["summary"]["verdict"]
+
+    day2 = next(d for d in hs["by_entry_date"] if d["entry_date"] == "2026-12-30")
+    assert day2["status"] == "partial" and day2["included_in_summary"] is False
+    assert day2["raw_n"] == 1 and day2["n"] == 0 and day2["all_rows"] == 6 and day2["pending"] == 6
+    # The raw row stays available for diagnostics, clearly under a partial day.
+    raw = next(x for x in hs["rows"] if x["entry_date"] == "2026-12-30" and x["status"] == "done")
+    assert raw["symbol"] == "sz000001" and raw["t1_pct"] == pytest.approx(18.68, abs=0.02)
+
+
+def test_signal_review_gap7_hard_guard_and_net_t2(review_db, monkeypatch):
+    sessions = ["2026-12-28", "2026-12-29", "2026-12-30"]
+    index_rows = [_row(d, 100, 100) for d in sessions]
+    bars = {
+        # +8% gap on 12-29: conservative >5% and hard >7% guard both trigger.
+        "sz000001": [_row("2026-12-28", 10.0, 10.0), _row("2026-12-29", 10.8, 11.0), _row("2026-12-30", 11.0, 11.2)],
+        # In-range +2% gap entry; +0.98% T+1 open->close, 0.0% open->next close.
+        "sz000002": [_row("2026-12-28", 10.0, 10.0), _row("2026-12-29", 10.2, 10.3), _row("2026-12-30", 10.3, 10.2)],
+    }
+    monkeypatch.setattr(signal_review, "get_kline", _fake_kline(lambda s: index_rows if s == "sh000300" else bars.get(s, [])))
+    monkeypatch.setattr(signal_review, "now_cn", lambda: datetime(2026, 12, 30, 19, 0, tzinfo=CN))
+    plan = {"entry_low": 9.8, "entry_high": 10.4, "reference_price": 10.0}
+    _insert_signal("2026-12-28T22:00:00+08:00", "sz000001", "高开样本", 80.0, plan)
+    _insert_signal("2026-12-28T22:00:00+08:00", "sz000002", "正常样本", 78.0, plan)
+    r = signal_review.build_signal_review(_skip_high_score=True)
+    high = next(x for x in r["rows"] if x["symbol"] == "sz000001")
+    assert high["gap_gt7"] is True and high["gap_too_high"] is True and high["disciplined"] is False
+    ok = next(x for x in r["rows"] if x["symbol"] == "sz000002")
+    assert ok["gap_gt7"] is False and ok["disciplined"] is True
+    assert r["coverage"]["gap_gt7_skipped"] == 1 and r["coverage"]["gap_skipped"] == 1
+    t2 = r["summary"]["t2"]
+    assert t2["n"] == 1 and t2["avg_pct"] == pytest.approx(0.0, abs=0.02)
+    assert r["summary"]["t2_net_10w"]["avg_pct"] == pytest.approx(-0.30, abs=0.02)
+    assert r["summary"]["t2_net_1w"]["avg_pct"] == pytest.approx(-0.60, abs=0.02)
+    # Verdict now leads with the earliest sellable (T+2 close) figures, not T+1 open->close.
+    assert "最早可实现" in r["summary"]["verdict"] and "不可当日卖" not in r["summary"]["verdict"]
 
 
 def test_signal_review_separates_per_user_records_from_legacy_mixed_rows(review_db, monkeypatch):
@@ -231,3 +323,65 @@ def test_signal_review_separates_per_user_records_from_legacy_mixed_rows(review_
     assert c["available"] is False and c["scope"] == "user"
     assert c["legacy"]["available"] is True
     assert "尚无专属" in c["reason"]
+
+
+def test_forward_cache_retry_detects_partial_or_missing_bars(review_db):
+    assert signal_review.forward_cache_needs_retry() is False
+    clean = {
+        "as_of": "2026-12-31",
+        "rows": [{"entry_date": "2026-12-31", "status": "done"}],
+        "high_score": {"coverage": {"partial_entry_days": [], "pending_data": 0}},
+    }
+    signal_review._write_forward_cache(clean)
+    assert signal_review.forward_cache_needs_retry() is False
+    assert signal_review.forward_cache_needs_retry("2027-01-04") is True  # stale day must retry
+
+    partial = {
+        "as_of": "2026-12-31",
+        "rows": [{"entry_date": "2026-12-31", "status": "done"}],
+        "high_score": {"coverage": {"partial_entry_days": ["2026-12-31"], "pending_data": 59}},
+    }
+    signal_review._write_forward_cache(partial)
+    assert signal_review.forward_cache_needs_retry() is True
+
+    pending_data = {
+        "as_of": "2026-12-31",
+        "rows": [{"entry_date": "2026-12-31", "status": "pending_data"}],
+        "high_score": {"coverage": {"partial_entry_days": [], "pending_data": 0}},
+    }
+    signal_review._write_forward_cache(pending_data)
+    assert signal_review.forward_cache_needs_retry() is True
+
+
+def test_get_high_score_retries_stale_partial_cache_but_reuses_fresh_one(review_db, monkeypatch):
+    sessions = ["2026-12-29", "2026-12-30", "2026-12-31"]
+    calls = []
+    monkeypatch.setattr(
+        signal_review, "build_high_score_review",
+        lambda **kw: (calls.append(kw) or {"available": True, "rebuilt": True}),
+    )
+    cached = {
+        "as_of": "2026-12-31",
+        "high_score": {
+            "available": True, "as_of": "2026-12-31", "version": signal_review.HIGH_SCORE_VERSION,
+            "generated_at": "2026-12-31T15:07:00+08:00",
+            "coverage": {"partial_entry_days": ["2026-12-31"], "pending_data": 59},
+        },
+    }
+    signal_review._write_forward_cache(cached)
+    out = signal_review._get_high_score(False, sessions, "2026-12-31T20:00:00+08:00")
+    assert out.get("rebuilt") is True
+    assert calls and calls[0]["force_fetch"] is True
+    # A recent partial result is still served quickly; the worker retries later.
+    calls.clear()
+    cached["high_score"]["generated_at"] = "2026-12-31T19:55:00+08:00"
+    signal_review._write_forward_cache(cached)
+    out2 = signal_review._get_high_score(False, sessions, "2026-12-31T20:00:00+08:00")
+    assert out2["coverage"]["partial_entry_days"] == ["2026-12-31"]
+    assert calls == []
+    # A complete cache is always reused without a network rebuild.
+    cached["high_score"]["coverage"] = {"partial_entry_days": [], "pending_data": 0}
+    cached["high_score"]["generated_at"] = "2026-12-31T15:07:00+08:00"
+    signal_review._write_forward_cache(cached)
+    out3 = signal_review._get_high_score(False, sessions, "2026-12-31T20:00:00+08:00")
+    assert out3["coverage"]["partial_entry_days"] == [] and calls == []
