@@ -137,8 +137,8 @@
   // public HTTPS endpoint and only needs an explicit URL for a private/LAN deployment.
   const DEFAULT_REMOTE_BASE = "https://quantai.dpdns.org";
   const LEGACY_QUICK_TUNNEL_RE = /\.trycloudflare\.com$/i;
-const APP_VERSION = "3.11.0";
-const APP_VERSION_CODE = 48;
+const APP_VERSION = "3.12.0";
+const APP_VERSION_CODE = 49;
   // ---------------- V3.9.4 device UI preferences (local to this browser / APK install) ----------------
   const UI_PREFS_KEY = "quantdesk_ui_prefs_v1";
   const UI_MOTION_VALUES = ["soft", "lite", "off"];
@@ -3297,6 +3297,8 @@ const APP_VERSION_CODE = 48;
       const hot = hk !== null && hk >= (num(hbHeat.k_min) || 54);
       const ev = hb.evidence || {};
       const p10 = ev.portfolio_10w || {}, p1 = ev.portfolio_1w || {};
+      const hp = hb.paper || {}, hp10 = hp.net_10w || {}, hp1 = hp.net_1w || {};
+      const hpStates = hp.states || {};
       const hbPct = (v) => (v === null || v === undefined ? "—" : fmtSignedPct(v, 2));
       const planHtml = hbPlans.map((p) => `<div class="hb-plan"><b>${esc(p.name || p.symbol || "")}</b><small>${esc(p.symbol || "")} · ${esc(p.source_label || p.source || "")} · ${num(p.boards) ?? "—"}板</small></div>`).join("");
       const caveats = (ev.caveats || []).map((x) => `<li>${esc(x)}</li>`).join("");
@@ -3305,6 +3307,7 @@ const APP_VERSION_CODE = 48;
         <div class="hb-head"><div><span class="panel-eyebrow">V3.11 · HIGH-BOARD HEAT · PAPER CANDIDATE</span><h3>${esc(hb.name || "C2 高标极热 + 卡位新龙头")} <em>paper only</em></h3></div><span class="hb-chip ${hot ? "hot" : ""}">热度 ${hk === null ? "—" : hk}/60 · ${hot ? "极热" : "未达极热"}</span></div>
         <p class="hb-rule">${esc(ev.rule || "")}</p>
         <div class="hb-stats"><span>10万 训练 <b>${hbPct(p10.train_net_pct)}</b></span><span>10万 OOS <b>${hbPct(p10.oos_net_pct)}</b></span><span>OOS 回撤 <b>${hbPct(p10.oos_dd_pct)}</b></span><span>1万 OOS <b>${hbPct(p1.oos_net_pct)}</b></span><span>ex-top5 <b>${hbPct(p10.oos_ex_top5_pct)}</b></span></div>
+        <div class="hb-paper">前瞻 paper（逐笔事件，非复利组合）：已记录 <b>${num(hp.total) ?? 0}</b> 笔 · 已平仓 <b>${num(hp.closed_n) ?? 0}</b> 笔${(num(hpStates.entered) || 0) ? ` · 已入场跟踪 ${num(hpStates.entered)}` : ""}${(num(hpStates.pending_entry) || 0) ? ` · 待入场 ${num(hpStates.pending_entry)}` : ""} · 10万净均 <b>${hbPct(hp10.avg_pct)}</b> · 1万净均 <b>${hbPct(hp1.avg_pct)}</b></div>
         <div class="hb-plans">${planHtml || `<div class="hb-empty">${esc(emptyTxt)}</div>`}</div>
         <details class="hb-more"><summary>研究证据、失败场景与实盘边界（点击展开）</summary><ul>${caveats}</ul><p class="hb-note">${esc(hb.disclaimer || "")} ${esc(hb.data_note || "")}</p></details>
       </div>`;
@@ -4946,7 +4949,7 @@ const APP_VERSION_CODE = 48;
       return;
     }
     if (action === "about") {
-    toast(`量策 QuantDesk V${APP_VERSION} · 自动更新 · 两步验证 TOTP · 账号会话 30 天滑动续期 · 五项导航 · 研究门派 · 高标极热paper · 真实QMT验收 · SQLite schema 14`, "info", 6600);
+    toast(`量策 QuantDesk V${APP_VERSION} · 自动更新 · 两步验证 TOTP · 账号会话 30 天滑动续期 · 五项导航 · 研究门派 · 高标极热paper · 前瞻paper账本 · 真实QMT验收 · SQLite schema 14`, "info", 6600);
       return;
     }
   }

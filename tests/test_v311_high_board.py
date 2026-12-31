@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from quantdesk import config, high_board
 
 
@@ -85,3 +87,56 @@ def test_intraday_does_not_overwrite_closed_signal(tmp_path, monkeypatch):
     state = high_board.update_from_market([], st)
     assert state["plans"] == []
     assert "盘中不更新" in state.get("intraday_note", "")
+
+
+def test_paper_trade_lifecycle_entry_exit_and_cost(monkeypatch):
+    state = {
+        "paper_trades": [
+            {
+                "id": "2026-12-31:sh600001:W1",
+                "symbol": "sh600001",
+                "name": "高标A",
+                "source": "W1",
+                "signal_date": "2026-12-31",
+                "entry_session": "2027-01-04",
+                "exit_session": "2027-01-05",
+                "status": "pending_entry",
+            }
+        ]
+    }
+    rows = [
+        ["2026-12-31", 9.8, 10.0, 10.1, 9.7, 1000.0],
+        ["2027-01-04", 10.2, 10.4, 10.5, 10.0, 1000.0],
+        ["2027-01-05", 10.5, 11.0, 11.2, 10.4, 1000.0],
+    ]
+    monkeypatch.setattr(high_board, "_paper_kline", lambda symbol, force=True: rows)
+    high_board.update_paper_trades(state, "2027-01-04")
+    t = state["paper_trades"][0]
+    assert t["status"] == "entered" and t["entry_open"] == 10.2 and t.get("exit_price") is None
+    high_board.update_paper_trades(state, "2027-01-05")
+    assert t["status"] == "closed" and t["exit_price"] == 11.0
+    assert t["gross_pct"] == pytest.approx((11.0 / 10.2 - 1) * 100, abs=0.01)
+    assert t["net_10w_pct"] == pytest.approx(t["gross_pct"] - 0.302, abs=0.01)
+    assert t["net_1w_pct"] == pytest.approx(t["gross_pct"] - 0.752, abs=0.01)
+    pub = high_board.paper_summary(state)
+    assert pub["closed_n"] == 1 and pub["net_10w"]["n"] == 1 and pub["net_1w"]["n"] == 1
+
+
+def test_paper_blocks_limit_up_open(monkeypatch):
+    state = {
+        "paper_trades": [
+            {
+                "id": "x", "symbol": "sh600001", "name": "高标A", "source": "W1",
+                "signal_date": "2026-12-31", "entry_session": "2027-01-04", "exit_session": "2027-01-05",
+                "status": "pending_entry",
+            }
+        ]
+    }
+    rows = [
+        ["2026-12-31", 9.8, 10.0, 10.1, 9.7, 1000.0],
+        ["2027-01-04", 11.0, 11.0, 11.0, 11.0, 1000.0],
+    ]
+    monkeypatch.setattr(high_board, "_paper_kline", lambda symbol, force=True: rows)
+    high_board.update_paper_trades(state, "2027-01-04")
+    t = state["paper_trades"][0]
+    assert t["status"] == "blocked" and "limit_up" in t["blocked_reason"]

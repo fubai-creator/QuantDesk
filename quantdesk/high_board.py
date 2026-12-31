@@ -27,6 +27,8 @@ MODEL_VERSION = "v311-c2-paper-1"
 HEAT_MIN_K = 54  # 54/60 = 0.90; do not compare float32 0.9 directly.
 MAX_PLANS = 5
 HISTORY_KEEP = 130
+PAPER_MAX_TRADES = 500
+_UNIVERSE_BY_SYMBOL = {x["symbol"]: x for x in seed.UNIVERSE}
 
 DISCLAIMER = (
     "高标极热/卡位新龙头 C2 是高风险研究候选，当前只做 paper/观察，不自动下单、不保证收益。"
@@ -164,6 +166,10 @@ def _recompute(state: dict[str, Any]) -> None:
     w2 = [r for r in w2 if r["symbol"] not in {x["symbol"] for x in w1}]
     w2.sort(key=lambda x: (-float(x.get("amount_yi") or 0.0), x["symbol"]))
     plans: list[dict[str, Any]] = []
+    state["signals"] = [
+        {"symbol": r["symbol"], "name": r.get("name") or "", "boards": int(r.get("boards") or 0), "amount_yi": r.get("amount_yi"), "source": r.get("source")}
+        for r in (w1 + w2)
+    ]
     sig_date = str(snap.get("date") or (history[-1].get("date") if history else ""))
     next_session = next_trading_day(sig_date) if sig_date else None
     for r in (w1 + w2)[:MAX_PLANS]:
@@ -177,7 +183,7 @@ def _recompute(state: dict[str, Any]) -> None:
                 "source_label": r.get("source_label"),
                 "signal_date": sig_date,
                 "entry_session": next_session,
-                "entry_rule": "T+1 开盘买入（开盘涨停/一字/停牌不买；高开>7%硬不追）",
+                "entry_rule": "T+1 开盘买入（开盘涨停/一字/停牌不买；本 C2 候选不额外设高开阈值；仅 paper/人工执行）",
                 "exit_rule": "最早 T+2 收盘卖出；T+2 收盘跌停/停牌顺延至次日开盘；T+1 当日不可卖",
                 "risk": "连板高位波动极大；单票≤20%、最多5仓、不加杠杆；仅 paper/人工执行",
             }
@@ -195,6 +201,38 @@ def _recompute(state: dict[str, Any]) -> None:
     state["w1_count"] = len(w1)
     state["w2_count"] = len(w2)
     state["plans"] = plans
+    paper_trades = state.setdefault("paper_trades", [])
+    seen_ids = {t.get("id") for t in paper_trades if isinstance(t, dict)}
+    for p in plans:
+        pid = f"{p.get('signal_date')}:{p.get('symbol')}:{p.get('source')}"
+        if pid in seen_ids:
+            continue
+        seen_ids.add(pid)
+        entry_session = p.get("entry_session")
+        paper_trades.append(
+            {
+                "id": pid,
+                "symbol": p.get("symbol"),
+                "name": p.get("name") or "",
+                "source": p.get("source"),
+                "boards": p.get("boards"),
+                "signal_date": p.get("signal_date"),
+                "entry_session": entry_session,
+                "exit_session": next_trading_day(entry_session) if entry_session else None,
+                "status": "pending_entry",
+                "entry_open": None,
+                "entry_prev_close": None,
+                "exit_price": None,
+                "exit_date": None,
+                "gross_pct": None,
+                "net_10w_pct": None,
+                "net_1w_pct": None,
+                "blocked_reason": None,
+                "data_error": None,
+                "created_at": state.get("updated_at"),
+            }
+        )
+    state["paper_trades"] = paper_trades[-PAPER_MAX_TRADES:]
     state["max_streak"] = max_streak
     state["prev_max_streak"] = prev_max
     state["history_tail"] = [
@@ -220,6 +258,145 @@ def save_state(state: dict[str, Any]) -> None:
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1, default=str), "utf-8")
     tmp.replace(path)
+
+
+def _paper_kline(symbol: str, *, force: bool = True) -> list[list[Any]]:
+    """K-line fetch seam (monkeypatched in tests)."""
+
+    from .market import get_kline
+
+    return get_kline(symbol, days=40, force=force)
+
+
+def _limit_pct_for(symbol: str) -> float:
+    row = _UNIVERSE_BY_SYMBOL.get(symbol) or {}
+    return _limit_pct(row)
+
+
+def _paper_stats(trades: list[dict[str, Any]], key: str) -> dict[str, Any]:
+    vals: list[float] = []
+    for t in trades:
+        if t.get("status") == "closed" and t.get(key) is not None:
+            try:
+                vals.append(float(t[key]))
+            except (TypeError, ValueError):
+                pass
+    if not vals:
+        return {"n": 0, "avg_pct": None, "win_rate_pct": None, "worst_pct": None}
+    return {
+        "n": len(vals),
+        "avg_pct": round(sum(vals) / len(vals), 3),
+        "win_rate_pct": round(100.0 * sum(1 for v in vals if v > 0) / len(vals), 1),
+        "worst_pct": round(min(vals), 3),
+    }
+
+
+def paper_summary(state: dict[str, Any]) -> dict[str, Any]:
+    trades = [t for t in (state.get("paper_trades") or []) if isinstance(t, dict)]
+    closed = [t for t in trades if t.get("status") == "closed"]
+    by = {s: sum(1 for t in trades if t.get("status") == s) for s in ("pending_entry", "entered", "closed", "blocked")}
+    return {
+        "kind": "event_level_forward_paper",
+        "note": "前瞻信号逐笔记账（非复利、非完整组合净值）；entry=T+1开盘、exit=T+2收盘/跌停次开；未成交按blocked处理。",
+        "total": len(trades),
+        "states": by,
+        "closed_n": len(closed),
+        "net_10w": _paper_stats(trades, "net_10w_pct"),
+        "net_1w": _paper_stats(trades, "net_1w_pct"),
+        "gross": _paper_stats(trades, "gross_pct"),
+        "recent": [
+            {k: t.get(k) for k in ("id", "symbol", "name", "source", "signal_date", "entry_session", "exit_session", "status", "entry_open", "exit_price", "gross_pct", "net_10w_pct", "blocked_reason")}
+            for t in trades[-15:]
+        ],
+    }
+
+
+def update_paper_trades(state: dict[str, Any], trade_date: str) -> None:
+    """Update open forward-paper signals from completed K-lines. Never sends orders."""
+
+    trades = [t for t in (state.get("paper_trades") or []) if isinstance(t, dict)]
+    if not trades:
+        return
+    kline_cache: dict[str, list[list[Any]]] = {}
+    for t in trades:
+        if t.get("status") not in {"pending_entry", "entered"}:
+            continue
+        entry_session = str(t.get("entry_session") or "")
+        exit_session = str(t.get("exit_session") or "")
+        if not entry_session or trade_date < entry_session:
+            continue
+        sym = str(t.get("symbol") or "")
+        if not sym:
+            continue
+        try:
+            if sym not in kline_cache:
+                kline_cache[sym] = _paper_kline(sym, force=True)
+            rows = kline_cache[sym]
+        except Exception as exc:  # noqa: BLE001
+            t["data_error"] = f"{type(exc).__name__}: {str(exc)[:180]}"
+            continue
+        by_date = {str(r[0])[:10]: r for r in rows if len(r) >= 6}
+        dates = sorted(by_date)
+        if t.get("status") == "pending_entry":
+            er = by_date.get(entry_session)
+            if er is None:
+                if trade_date > entry_session:
+                    t["status"] = "blocked"
+                    t["blocked_reason"] = "entry_bar_missing_or_suspended"
+                continue
+            idx = dates.index(entry_session)
+            if idx == 0:
+                t["data_error"] = "missing_prev_close_for_entry"
+                continue
+            prev_close = float(by_date[dates[idx - 1]][2] or 0)
+            entry_open = float(er[1] or 0)
+            volume = float(er[5] or 0)
+            if entry_open <= 0 or volume <= 0:
+                t["status"] = "blocked"
+                t["blocked_reason"] = "no_trade_or_suspended_open"
+                continue
+            limit = _limit_pct_for(sym)
+            if prev_close > 0 and entry_open >= prev_close * (1.0 + limit / 100.0 - 0.002):
+                t["status"] = "blocked"
+                t["blocked_reason"] = "open_limit_up_unbuyable"
+                continue
+            t["status"] = "entered"
+            t["entry_open"] = round(entry_open, 3)
+            t["entry_prev_close"] = round(prev_close, 3)
+        if t.get("status") == "entered" and exit_session and trade_date >= exit_session:
+            xr = by_date.get(exit_session)
+            if xr is None:
+                continue
+            idx = dates.index(exit_session)
+            if idx == 0:
+                t["data_error"] = "missing_prev_close_for_exit"
+                continue
+            prev_exit_close = float(by_date[dates[idx - 1]][2] or 0)
+            exit_close = float(xr[2] or 0)
+            exit_price = exit_close
+            exit_date = exit_session
+            limit = _limit_pct_for(sym)
+            if prev_exit_close > 0 and exit_close <= prev_exit_close * (1.0 - limit / 100.0 + 0.002):
+                # sealed limit-down at T+2 close -> defer to next available open (research r_oc1)
+                if idx + 1 >= len(dates):
+                    continue
+                next_row = by_date[dates[idx + 1]]
+                exit_price = float(next_row[1] or 0)
+                exit_date = dates[idx + 1]
+                if exit_price <= 0:
+                    continue
+            entry_open = float(t.get("entry_open") or 0)
+            if entry_open <= 0:
+                continue
+            gross = (exit_price / entry_open - 1.0) * 100.0
+            t["status"] = "closed"
+            t["exit_price"] = round(exit_price, 3)
+            t["exit_date"] = exit_date
+            t["gross_pct"] = round(gross, 3)
+            t["net_10w_pct"] = round(gross - 0.302, 3)
+            t["net_1w_pct"] = round(gross - 0.752, 3) if entry_open * 100.0 <= 2000.0 else None
+            t["closed_at"] = trade_date
+    state["paper_trades"] = trades[-PAPER_MAX_TRADES:]
 
 
 def update_from_market(universe: list[dict[str, Any]], short_term: dict[str, Any]) -> dict[str, Any]:
@@ -268,6 +445,11 @@ def update_from_market(universe: list[dict[str, Any]], short_term: dict[str, Any
     state["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
     _recompute(state)
     try:
+        update_paper_trades(state, trade_date)
+    except Exception as exc:  # noqa: BLE001
+        LOG.warning("high_board paper update skipped: %s", exc)
+        state["paper_error"] = f"{type(exc).__name__}: {str(exc)[:180]}"
+    try:
         save_state(state)
     except Exception as exc:  # noqa: BLE001
         LOG.warning("high_board state save failed: %s", exc)
@@ -289,6 +471,7 @@ def public_status(state: dict[str, Any] | None = None) -> dict[str, Any]:
         "w1_count": state.get("w1_count", 0),
         "w2_count": state.get("w2_count", 0),
         "plans": state.get("plans") or [],
+        "paper": paper_summary(state),
         "evidence": seed.EVIDENCE,
         "history_tail": state.get("history_tail") or [],
         "updated_at": state.get("updated_at"),

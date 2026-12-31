@@ -764,6 +764,8 @@ html.auth-locked .pull-refresh { display: none !important; }
 .hb-stats { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0 8px; }
 .hb-stats span { font-size: 10px; color: #8fa5b8; background: rgba(14, 28, 43, .62); border: 1px solid rgba(74, 102, 128, .22); border-radius: 6px; padding: 3px 7px; white-space: nowrap; }
 .hb-stats b { color: #f2d28c; font-weight: 700; margin-left: 2px; }
+.hb-paper { margin: 4px 0 7px; padding: 5px 8px; border-radius: 5px; background: rgba(20, 38, 52, .62); border: 1px solid rgba(90, 130, 150, .22); color: #a9bfd0; font-size: 9.5px; line-height: 1.65; }
+.hb-paper b { color: #efd18e; font-weight: 700; }
 .hb-plans { display: grid; gap: 5px; margin: 4px 0 6px; }
 .hb-plan { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 8px; border-left: 2px solid #e4b85e; background: rgba(26, 42, 58, .58); border-radius: 4px; }
 .hb-plan b { font-size: 12px; color: #f2e7cf; }

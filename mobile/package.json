@@ -1,6 +1,6 @@
 {
   "name": "quantdesk-mobile",
-  "version": "3.11.0",
+  "version": "3.12.0",
   "private": true,
   "description": "量策 QuantDesk Android companion shell (Capacitor). Bundles the terminal UI and connects to the PC QuantDesk server over trusted LAN.",
   "scripts": {
