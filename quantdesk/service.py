@@ -44,6 +44,7 @@ from . import db as db_module
 from . import deep as deep_engine
 from . import funds as fund_engine
 from . import high_board as high_board_engine
+from . import limitup_watch as limitup_watch_engine
 from . import short_term as short_term_engine
 from .trading_calendar import is_trading_day, next_trading_day
 from .factors import breadth_from_market, compute_technicals, extract_history, prepare_market, score_market
@@ -759,6 +760,12 @@ class QuantService:
                 except Exception as exc:  # noqa: BLE001
                     LOG.warning("high_board update skipped: %s", exc)
                     high_board_data = {}
+                try:
+                    limitup_watch_data = limitup_watch_engine.public_snapshot(universe, short_term_data)
+                except Exception as exc:  # noqa: BLE001
+                    LOG.warning("limitup watch skipped: %s", exc)
+                    limitup_watch_data = limitup_watch_engine.public_snapshot([], short_term_data)
+                    limitup_watch_data["error"] = f"{type(exc).__name__}: {exc}"
                 cache = {
                     "schema": 4,
                     "version": __version__,
@@ -788,6 +795,7 @@ class QuantService:
                     "fund_advanced": fund_advanced,
                     "short_term": short_term_data,
                     "high_board": high_board_data,
+                    "limitup_watch": limitup_watch_data,
                     "fund_model": {
                         "name": "场内基金动量/流动性/盘口轮动",
                         "weights": fund_engine.FUND_FINAL_WEIGHTS,
@@ -984,6 +992,10 @@ class QuantService:
                     "advanced": advanced,
                     "short_term": cache.get("short_term") or {},
                     "high_board": cache.get("high_board") or high_board_engine.public_status(),
+                    "limitup_watch": cache.get("limitup_watch")
+                    or limitup_watch_engine.public_snapshot(
+                        cache.get("universe") or [], cache.get("short_term") or {}
+                    ),
                     "fund_advanced": cache.get("fund_advanced") or [],
                     "fund_model": cache.get("fund_model") or {},
                     "universe": cache["universe"] if include_universe else [],

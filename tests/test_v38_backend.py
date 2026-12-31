@@ -637,9 +637,14 @@ def test_refresh_applies_overheat_action_score_none_safe_reasons_and_risk_fields
     assert action_scores == sorted(action_scores, reverse=True)
     assert [x["final_rank"] for x in cache["advanced"]] == list(range(1, len(cache["advanced"]) + 1))
     assert cache["short_term"] == {"meta": {"model": "stub-short"}, "limit_up": [], "momentum": []}
+    assert cache["limitup_watch"]["model"] == "snapshot_logit_S0"
+    assert cache["limitup_watch"]["auto_order"] is False
+    assert isinstance(cache["limitup_watch"]["top20"], list)
+    assert len(cache["limitup_watch"]["top20"]) <= 20
     # Cache written to the temp path, not the project data dir.
     assert v38_env.market_cache.exists()
     assert json.loads(v38_env.market_cache.read_text(encoding="utf-8"))["short_term"]["meta"]["model"] == "stub-short"
+    assert json.loads(v38_env.market_cache.read_text(encoding="utf-8"))["limitup_watch"]["auto_order"] is False
 
 
 # ===========================================================================
@@ -749,6 +754,9 @@ def _assert_action_payload(payload: dict) -> None:
 
     # short_term passes through unchanged; the scoring explanation documents both scores.
     assert payload["short_term"] == _short_term_stub()
+    assert payload["limitup_watch"]["model"] == "snapshot_logit_S0"
+    assert payload["limitup_watch"]["auto_order"] is False
+    assert isinstance(payload["limitup_watch"]["top20"], list)
     formula = payload["strategy"]["action_score_formula"]
     assert "action_score" in formula and "final_score" in formula and "过热" in formula
     assert payload["strategy"].get("overheat_policy") == "soft_penalty_only"

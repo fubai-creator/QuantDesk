@@ -51,6 +51,7 @@ from . import accounts as acct
 from . import auth
 from . import broker_service
 from . import db
+from . import high_board
 from .broker_qmt import qmt_runtime_status, qmt_unavailable_message
 from .market import iso_now, now_cn
 
@@ -2355,6 +2356,29 @@ def bridge_signals_latest(request: Request, limit: int = 20) -> JSONResponse:
             "count": len(plans),
             "plans": plans,
             "disclaimer": "仅返回当前账号自己的规则交易研究计划，不构成投资建议、不保证收益、不会自动下单；开放 API 委托必须另行显式调用下单端点。",
+            "risk": _risk_info(),
+            "as_of": _as_of(),
+        }
+    )
+
+
+@router.get("/api/bridge/v1/research/high-board", dependencies=[Depends(require_scope("read"))])
+def bridge_research_high_board(request: Request) -> JSONResponse:
+    """Read-only C2 high-board paper feed for external research/execution programs.
+
+    It is a research signal only: this endpoint never places orders, and the caller must
+    explicitly call POST /orders after its own checks.
+    """
+
+    hb = high_board.public_status()
+    return _json_response(
+        {
+            "ok": True,
+            "scope": "research_only_public_high_board",
+            "status": "paper_only",
+            "auto_order": False,
+            "high_board": hb,
+            "disclaimer": "高标极热/卡位新龙头 C2 为高风险研究候选；本接口只读、只做 paper，不构成投资建议、不保证收益、不会自动下单。开放 API 委托必须另行显式调用 POST /orders。",
             "risk": _risk_info(),
             "as_of": _as_of(),
         }

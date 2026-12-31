@@ -342,6 +342,7 @@ def test_default_off_health_and_management_status(bridge_env):
         ("/api/bridge/v1/accounts/" + created["key"]["id"], "get"),
         ("/api/bridge/v1/orders", "post"),
         ("/api/bridge/v1/signals/latest", "get"),
+        ("/api/bridge/v1/research/high-board", "get"),
     ):
         resp = getattr(client, method)(path, headers=key_headers) if method == "get" else client.post(path, headers=key_headers, json={})
         _assert_error(resp, 403, "bridge_disabled")
@@ -1021,6 +1022,24 @@ def test_signals_latest_only_returns_own_plans(trading):
     assert body["plans"][0]["plan"]["stop_pct"] == 5 and body["plans"][0]["status"] == "planned"
     assert "不构成投资建议" in body["disclaimer"] and "不会自动下单" in body["disclaimer"]
     assert "plan-other" not in resp.text
+
+
+def test_high_board_research_feed_is_read_only(trading):
+    client = trading.client
+    before = _orders_count()
+    resp = client.get("/api/bridge/v1/research/high-board", headers=trading.trade_headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True and body["status"] == "paper_only" and body["auto_order"] is False
+    assert body["scope"] == "research_only_public_high_board"
+    assert "不会自动下单" in body["disclaimer"]
+    hb = body["high_board"]
+    assert hb["version"] and hb["auto_order"] is False and isinstance(hb["plans"], list)
+    assert hb["paper"]["kind"] == "event_level_forward_paper"
+    assert hb["evidence"]["portfolio_10w"]["oos_net_pct"] == 82.71
+    # Polling a research feed must never create an order.
+    assert _orders_count() == before
+    assert client.post("/api/bridge/v1/research/high-board", headers=trading.trade_headers).status_code == 405
 
 
 def test_bridge_v1_uses_api_key_not_shared_access_token(trading, monkeypatch):

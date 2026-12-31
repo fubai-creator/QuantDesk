@@ -137,8 +137,8 @@
   // public HTTPS endpoint and only needs an explicit URL for a private/LAN deployment.
   const DEFAULT_REMOTE_BASE = "https://quantai.dpdns.org";
   const LEGACY_QUICK_TUNNEL_RE = /\.trycloudflare\.com$/i;
-const APP_VERSION = "3.12.0";
-const APP_VERSION_CODE = 49;
+const APP_VERSION = "3.13.0";
+const APP_VERSION_CODE = 50;
   // ---------------- V3.9.4 device UI preferences (local to this browser / APK install) ----------------
   const UI_PREFS_KEY = "quantdesk_ui_prefs_v1";
   const UI_MOTION_VALUES = ["soft", "lite", "off"];
@@ -3183,7 +3183,7 @@ const APP_VERSION_CODE = 49;
       </div>`;
       return;
     }
-    const shortKey = `${marketDataSignature()}|${S.shortTab}|${st.meta?.generated_at || ""}|${st.meta?.trade_date || ""}|${(st.momentum || []).length}|${(st.limit_up || []).length}|${(d.high_board?.plans || []).length}|${d.high_board?.heat?.k_step ?? ""}`;
+    const shortKey = `${marketDataSignature()}|${S.shortTab}|${st.meta?.generated_at || ""}|${st.meta?.trade_date || ""}|${(st.momentum || []).length}|${(st.limit_up || []).length}|${(d.high_board?.plans || []).length}|${d.high_board?.heat?.k_step ?? ""}|${(d.limitup_watch?.top20 || []).length}|${d.limitup_watch?.generated_at || ""}`;
     if (S.shortRenderedKey === shortKey && root.children.length) return;
     S.shortRenderedKey = shortKey;
     const meta = st.meta || {}, zt = meta.zt_stats || {}, bt = meta.first_board_backtest || {};
@@ -3240,6 +3240,40 @@ const APP_VERSION_CODE = 49;
     if (S.shortTab === "limit-up") {
       const both = `近13日全市场首板：均值 ${fb.avg_oc_pct == null ? "—" : fmtSignedPct(fb.avg_oc_pct, 2)} / 胜率 ${fb.win_rate_pct == null ? "—" : fmtPct(fb.win_rate_pct, 1)}%（n=${fb.n ?? "—"}）；116只流动性池2年：均值 ${liqFb.avg_oc_pct == null ? "—" : fmtSignedPct(liqFb.avg_oc_pct, 2)} / 胜率 ${liqFb.win_rate_pct == null ? "—" : fmtPct(liqFb.win_rate_pct, 1)}%（n=${liqFb.n ?? "—"}）——方向相反，结论高度依赖股票池/区间（幸存者偏差+强势区间）。`;
       const warn = `<div class="short-warn-banner" role="note"><strong>观察 / 复盘，不是自动买入推荐。</strong><span>${esc(both)}涨停/连板次日波动极大，可能单日大幅回撤；本页不构成买入信号，也不进入系统自动买入计划。首板优先展示，供复盘连板结构与封板质量。即使后续参考，次日开盘涨停或高开 >7% 不追；5%–7% 为保守观察区。</span></div>`;
+      const lw = d.limitup_watch || {};
+      const lwRows = Array.isArray(lw.top20) ? lw.top20 : [];
+      const lwResearch = lw.research || {};
+      let lwBlock = "";
+      if (lw.version) {
+        const lwTableRows = lwRows.map((x) => {
+          const sym = String(x.symbol || "");
+          const tags = (Array.isArray(x.watch_tags) ? x.watch_tags : []).filter((t) => t !== "高分观察").slice(0, 3);
+          const score = num(x.model_score);
+          return `<tr class="lw-row" data-short-symbol="${esc(sym)}" tabindex="0" role="button" aria-label="查看 ${esc(x.name || "")} 详情">
+            <td class="lw-rank">${num(x.rank) ?? ""}</td>
+            <td class="lw-name"><b>${esc(x.name || "—")}</b><small>${esc(x.code || "")} · ${esc(x.board || "")}</small>${tags.length ? `<div class="lw-tags">${tags.map((t) => `<span class="lw-tag">${esc(t)}</span>`).join("")}</div>` : ""}</td>
+            <td class="num lw-score" title="未校准模型分，仅用于同池排序，不是真实涨停概率">${score === null ? "—" : fmtNum(score * 100, 1)}</td>
+            <td class="num ${pctClass(x.change_pct)}">${fmtSignedPct(x.change_pct, 2)}</td>
+            <td class="num lw-col-turn">${x.turnover_rate == null ? "—" : fmtNum(x.turnover_rate, 1) + "%"}</td>
+            <td class="num ${pctClass(x.zdf_d5)}">${fmtSignedPct(x.zdf_d5, 1)}</td>
+          </tr>`;
+        }).join("");
+        const lwStats = `<div class="lw-stats">
+          <span>研究OOS：Top5 <b>${fmtNum(lwResearch.oos_top5_hit_pct, 2)}%</b> / Top20 <b>${fmtNum(lwResearch.oos_top20_hit_pct, 2)}%</b>（基准 ${fmtNum(lwResearch.oos_base_rate_pct, 2)}%）</span>
+          <span>全A代理OOS：Top20 <b>${fmtNum(lwResearch.prod_proxy_top20_hit_pct, 2)}%</b>（基数 ${fmtNum(lwResearch.prod_proxy_base_rate_pct, 2)}%）</span>
+          <span class="lw-bad">可执行组合OOS未赚钱</span>
+        </div>`;
+        lwBlock = `<div class="panel lw-panel">
+          <div class="lw-head"><div><span class="panel-eyebrow">V3.13 · NEXT-DAY LIMIT-UP WATCH · SNAPSHOT MODEL</span><h3>抓板 Top20 观察 <em>模型 · 仅观察</em></h3></div><span class="lw-chip">${lw.as_of ? `T日 ${esc(lw.as_of)}` : "T日快照"} · 候选 ${num(lw.candidate_count) ?? 0} 只</span></div>
+          <p class="lw-rule">仅用T日收盘的12个快照特征（价格、涨幅、换手、量比、5/10/20/60日涨幅、振幅、流通市值、成交额、板别），按模型估计次日涨停的相对强弱。模型分未校准，只用于同池排序；点击任一行可查看详情。</p>
+          ${lwStats}
+          ${lwRows.length ? `<div class="lw-table-wrap"><table class="lw-table">
+            <thead><tr><th>#</th><th>股票</th><th class="num">模型分</th><th class="num">今涨</th><th class="num lw-col-turn">换手</th><th class="num">5日</th></tr></thead>
+            <tbody>${lwTableRows}</tbody>
+          </table></div>` : `<div class="lw-empty">当前没有满足条件的非涨停可交易股票；可能尚未刷新或快照数据暂不可用。</div>`}
+          <p class="lw-warn"><b>只做观察，不自动下单、不进入计划。</b>${esc(lwResearch.portfolio_warning || "快照模型可执行组合OOS为负，只做命中率观察，不是交易策略。")} ${esc(lwResearch.probability_note || "")} T+1涨停命中不等于买得到或赚钱。${esc(lw.data_note || "")}${lw.generated_at ? ` 生成于 ${esc(fmtDateTime(lw.generated_at))}。` : ""}</p>
+        </div>`;
+      }
       const cards = limitUp.map((x, i) => {
         const flags = Array.isArray(x.risk_flags) ? x.risk_flags : [];
         const sym = x.symbol || "";
@@ -3262,7 +3296,7 @@ const APP_VERSION_CODE = 49;
           <div class="short-card-foot"><span class="short-disclaimer-mini">观察 / 复盘 · 不是买入推荐</span>${footBtns(sym, x.name)}</div>
         </article>`;
       }).join("");
-      pane = `${warn}${cards ? `<div class="short-cards">${cards}</div>` : `<div class="short-empty-inline">今日暂无涨停池数据（可能尚未刷新或数据源暂不可用）。</div>`}`;
+      pane = `${warn}${lwBlock}${cards ? `<div class="short-cards">${cards}</div>` : `<div class="short-empty-inline">今日暂无涨停池数据（可能尚未刷新或数据源暂不可用）。</div>`}`;
     } else {
       const note = `<div class="short-pane-note"><b>池子口径：</b>非涨停、非ST/新股、可交易；成交额≥1.5亿、价格≥2元、流通市值≥20亿；明显过热/极端者剔除或降权。<b>short_score</b> 仅用于观察排序，不是预期收益；短线 1–3 日高风险。跨样本证据显示开盘涨停或高开 >7% 追进为稳定负期望；5%–7% 证据较弱，按保守观察处理。</div>`;
       const cards = momentum.map((x, i) => {

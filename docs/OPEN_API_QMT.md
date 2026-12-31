@@ -1,6 +1,6 @@
 # QuantDesk 开放 API（QMT 执行中介）使用与安全说明
 
-**文档版本：2026-12-31（V3.10 功能，SQLite schema 14，开放 API v1）**
+**文档版本：2026-12-31（V3.10 功能，V3.12/V3.13 增加只读 research 端点；SQLite schema 14，开放 API v1）**
 **风险声明版本：`2026-12-31-v1`（见 [RISK_DISCLAIMER.md](RISK_DISCLAIMER.md)）**
 **适用代码：`quantdesk/open_bridge.py`、`quantdesk/broker_service.py`、`quantdesk/broker_qmt.py`、`quantdesk/main.py`、`quantdesk/db.py`**
 
@@ -240,7 +240,7 @@ Content-Type: application/json
 
 | scope | 允许的外部端点 |
 |---|---|
-| `read` | 账户列表/详情、触发同步、订单查询、`signals/latest` |
+| `read` | 账户列表/详情、触发同步、订单查询、`signals/latest`、`research/high-board` |
 | `trade` | `POST /orders`（含 `dry_run`）、`POST /orders/{id}/cancel` |
 
 - 只读 Key 调下单/撤单 → `403 insufficient_scope`；仅有 `trade` 的 Key 调 GET 查询 → `403 insufficient_scope`。
@@ -287,6 +287,7 @@ Content-Type: application/json
 | GET | `/api/bridge/v1/orders/{order_id}` | `read` | 查询本人已绑定账户的订单及券商状态（脱敏） |
 | POST | `/api/bridge/v1/orders/{order_id}/cancel` | `trade` | 撤单；校验订单归属与可撤状态；不自动重试 |
 | GET | `/api/bridge/v1/signals/latest` | `read` | 仅返回当前用户自己的 `rule_trade_plans` 研究计划（**非投资建议，不会自动执行**） |
+| GET | `/api/bridge/v1/research/high-board` | `read` | 只读 C2 高标极热/卡位新龙头 paper 信号（热度 k/60、计划、前瞻 paper 汇总、研究证据/风险）；`auto_order=false`，不构成投资建议、不会自动下单；需另行显式调用 `POST /orders` |
 
 ### 5.2 用户管理接口（登录会话）
 

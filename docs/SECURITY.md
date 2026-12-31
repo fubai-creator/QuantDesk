@@ -1,10 +1,11 @@
-# QuantDesk 安全模型（V3.12.0，2026-12-31）
+# QuantDesk 安全模型（V3.13.0，2026-12-31）
 
 > 面向“正式发布、打开不要求每次输入共享口令”的安全方案说明。
 > 结论先说：**共享访问口令只是部署层的门禁，不是用户身份系统。** 正式软件应使用
 > **HTTPS + 个人账号登录 + 设备级长效会话（可续期/可撤销）+ 登录限流 + 最小权限**；
 > 共享口令仅保留为私有部署的可选附加层。V3.9.2 在此基础上加入 **TOTP 两步验证、恢复码、
 > 两步验证登录审计、管理员重置和签名校验的应用内更新**，并明确列出仍待补齐的能力。
+> **V3.13 安全相关改动**：版本 3.13.0/Android versionCode 50/schema 14（无新迁移）；新增只读抓板 Top20 快照观察（服务端计算、`auto_order=false`、不写交易表、不产生委托）；开放接口新增只读 `GET /api/bridge/v1/research/high-board`（需 API Key + read scope，默认关闭）；QMT 真机/交易默认关闭、风险声明与五层门控不变。
 > **V3.12 安全相关改动**：版本 3.12.0/Android versionCode 49/schema 14（无新迁移）；仅新增 C2 前瞻 paper 账本（读取 K 线计算模拟记账，不下单、不写券商账户）与信号页面；QMT 真实执行/默认关闭/风险声明/五层门控不变。
 > **V3.11 安全相关改动**：版本 3.11.0/Android versionCode 48/schema 14（无新迁移）；QMT 真实适配增加连接阶段、import 检查、order_stock 返回码>0 才接受、连接失败/传输异常 failed/unknown 分类（不自动重试）、每账户 RLock、跨日成交 upsert 保留、只读探针 `POST /api/bridge/accounts/{id}/probe` 与管理员 probe；错误统一 qmt_unavailable/qmt_order_status_unknown；默认关闭、风险确认与五层门控不变。
 > **V3.10 安全相关改动**：SQLite schema 升至 **14**，新增开放接口 API Key（`api_keys`，只存 SHA-256 哈希+前缀，明文仅创建/轮换返回一次）、`bridge_settings`（风险确认版本/时间、个人交易开关）、`bridge_accounts`（仅管理员可把 `qmt_real` 账户绑定到用户）、`bridge_idempotency`、`api_audit`。外部 `/api/bridge/v1/*` **只认 API Key**（read/trade scope、可选 IP 白名单/CIDR、速率限制、默认关闭），不叠加共享口令/会话；管理接口 `/api/bridge/*` 仍需登录会话，`/api/admin/bridge/*` 需管理员。外部交易需五层同时满足（`QUANTDESK_OPEN_BRIDGE=1`、`QUANTDESK_BRIDGE_TRADING=1`、管理员全局开关、用户风险确认+个人开关、账户绑定+有效 trade scope），并有单笔/单日/单票限额与幂等键；紧急停用不会自动撤销已有券商委托。完整风险免责声明见 [RISK_DISCLAIMER.md](RISK_DISCLAIMER.md)，接口/安全细节见 [OPEN_API_QMT.md](OPEN_API_QMT.md)。未做真实 QMT 联调，全部测试用 FakeQmtClient/临时库。
@@ -24,7 +25,7 @@
 | 设备上限 | 生产 `max_sessions_per_user=5`（后台可调 1–10） |
 | 两步验证 | TOTP（RFC 6238，SHA-1/6 位/30 秒，±1 窗口），可选开启；8 个一次性恢复码；新设备登录需动态码/恢复码 |
 | 应用更新 | Android 3.9.2+ 自动检查/后台下载/哈希校验/系统安装确认（不能静默安装） |
-| 版本 | 3.12.0 / Android versionCode 49 / SQLite schema 14 / 前端 `app.js?v=3.12.0` |
+| 版本 | 3.13.0 / Android versionCode 50 / SQLite schema 14 / 前端 `app.js?v=3.13.0` |
 
 ## 2. 为什么不再要求每次输入访问口令
 

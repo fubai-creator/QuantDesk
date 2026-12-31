@@ -2128,14 +2128,14 @@ def test_app_update_manifest_download_and_public_access(api_env, monkeypatch):
     assert client.get("/api/app/download").status_code == 404
 
     apk = b"PK\x03\x04 fake quantdesk apk payload for updater contract tests"
-    apk_path = updates / "QuantDesk-3.12.0.apk"
+    apk_path = updates / "QuantDesk-3.13.0.apk"
     apk_path.write_bytes(apk)
     digest = hashlib.sha256(apk).hexdigest()
     manifest = {
         "platform": "android",
-        "version": "3.12.0",
-        "versionCode": 49,
-        "fileName": "QuantDesk-3.12.0.apk",
+        "version": "3.13.0",
+        "versionCode": 50,
+        "fileName": "QuantDesk-3.13.0.apk",
         "size": len(apk),
         "sha256": digest,
         "publishedAt": "2026-12-28T20:45:00+08:00",
@@ -2152,17 +2152,17 @@ def test_app_update_manifest_download_and_public_access(api_env, monkeypatch):
     assert data["migration_required"] is True and data["reason"] == "signature_migration_required"
     assert "卸载" in data["message"]
     latest = data["latest"]
-    assert latest["version"] == "3.12.0" and latest["versionCode"] == 49
+    assert latest["version"] == "3.13.0" and latest["versionCode"] == 50
     assert latest["sha256"] == digest and latest["size"] == len(apk)
-    assert latest["downloadUrl"] == "/api/app/download?v=3.12.0"
+    assert latest["downloadUrl"] == "/api/app/download?v=3.13.0"
     assert latest["notes"] == "自动更新测试"
     old43 = client.get("/api/app/update?platform=android&version_code=43")
     assert old43.status_code == 200 and old43.json()["migration_required"] is True
-    # release-signed 3.11.0 (versionCode 48) can update in-app to 3.12.0; release 3.12.0 (49) is current.
-    release_old = client.get("/api/app/update?platform=android&version_code=48")
+    # release-signed 3.12.0 (versionCode 49) can update in-app to 3.13.0; release 3.13.0 (50) is current.
+    release_old = client.get("/api/app/update?platform=android&version_code=49")
     assert release_old.status_code == 200 and release_old.json()["update_available"] is True
     assert not release_old.json().get("migration_required")
-    current = client.get("/api/app/update?platform=android&version_code=49")
+    current = client.get("/api/app/update?platform=android&version_code=50")
     assert current.status_code == 200 and current.json()["update_available"] is False
     assert not current.json().get("migration_required")
 
@@ -2185,26 +2185,26 @@ def test_app_update_manifest_download_and_public_access(api_env, monkeypatch):
 
     # For release-signed clients (versionCode >= 45) normal in-app auto-update resumes.
     future = b"PK\x03\x04 future release-signed quantdesk apk payload"
-    future_path = updates / "QuantDesk-3.12.0.apk"
+    future_path = updates / "QuantDesk-3.13.0.apk"
     future_path.write_bytes(future)
     future_digest = hashlib.sha256(future).hexdigest()
     future_manifest = {
         "platform": "android",
-        "version": "3.12.0",
-        "versionCode": 49,
-        "fileName": "QuantDesk-3.12.0.apk",
+        "version": "3.13.0",
+        "versionCode": 50,
+        "fileName": "QuantDesk-3.13.0.apk",
         "size": len(future),
         "sha256": future_digest,
         "publishedAt": "2026-12-30T10:00:00+08:00",
         "notes": "release auto-update test",
     }
     (updates / "latest.json").write_text(json.dumps(future_manifest, ensure_ascii=False), encoding="utf-8")
-    signed_old = client.get("/api/app/update?platform=android&version_code=48")
+    signed_old = client.get("/api/app/update?platform=android&version_code=49")
     assert signed_old.status_code == 200
     signed_data = signed_old.json()
     assert signed_data["update_available"] is True and not signed_data.get("migration_required")
-    assert signed_data["latest"]["versionCode"] == 49 and signed_data["latest"]["downloadUrl"] == "/api/app/download?v=3.12.0"
-    signed_current = client.get("/api/app/update?platform=android&version_code=49")
+    assert signed_data["latest"]["versionCode"] == 50 and signed_data["latest"]["downloadUrl"] == "/api/app/download?v=3.13.0"
+    signed_current = client.get("/api/app/update?platform=android&version_code=50")
     assert signed_current.status_code == 200 and signed_current.json()["update_available"] is False
     future_dl = client.get(signed_data["latest"]["downloadUrl"])
     assert future_dl.status_code == 200 and future_dl.content == future

@@ -1,5 +1,12 @@
 # Changelog
 
+## V3.13.0 — 2026-12-31 晚 · 抓板Top20快照观察 · 短线组合研究结论 · 只读研究端点
+
+- **抓板Top20快照观察**：新增 `limitup_watch.py` + `limitup_watch_model.py`（纯 Python `snapshot_logit_S0`，12 个 T 日收盘字段），刷新时写入 `limitup_watch`、旧缓存 payload 回退；输出 Top20（模型分/涨幅/换手/5日/标签）、候选数与 `auto_order=false`。短线强势页新增“抓板 Top20 观察（模型）”面板，显示研究/代理命中率、未校准警示与可执行负结果，点击行可看详情，不进入计划/不自动下单。当前生产 2026-12-31 快照 1,265 只候选、Top20；OOS Top20 命中 9.664%（base 1.567%），生产代理 9.391%（base 1.624%）；快照可执行组合 OOS 为负（logit S0 -21.43%/-45.19%），只做观察。
+- **短线组合研究**：全特征抓板 ML Top5 OOS +124.94%/MDD -34.76%，但验证期 +1.16%、walk-forward +25.02%、1 万训练 -48.74%，只做 10 万高风险 paper；C2 仍是风险调整后最佳主 paper 候选；C2+R1j 不替换 C2；3C2+2ML（OOS +173.32%/MDD -22.19%/Sharpe 2.81）仅作 10 万进攻型 paper 候选，1 万只保留 C2。详见 `docs/V313_SHORT_TERM_RESEARCH.md`。
+- **开放接口**：新增只读 `GET /api/bridge/v1/research/high-board`（read scope，`auto_order=false`）；外部 API/交易仍默认关闭，公网无 Key 返回 403；QMT 真机验收按用户要求暂缓。
+- **验证/版本**：新增 `tests/test_v313_limitup_watch.py` 与服务/OpenAPI 断言；pytest **201 passed**；390px UI 冒烟 7/7；打包 EXE 与公网核验通过。版本 3.13.0 / Android versionCode 50 / schema 14（无迁移）；APK 3,434,955 字节（SHA-256 `ef810c77…28c756`）、EXE 87,246,458 字节（SHA-256 `277c9b76…4a9524`）；详见 `docs/V313_RELEASE.md`。
+
 ## V3.12.0 — 2026-12-31 晚 · C2 前瞻 paper 账本 · 信号回放校验 · 口径修正
 
 - **C2 前瞻 paper 账本**：`high_board.py` 持久化每期 C2 计划，后续收盘用真实 K 线核对 T+1 开盘可买性（开盘涨停/停牌 blocked）、T+2 收盘/跌停次开退出，逐笔计算毛/10万净（0.302%）/1万净（0.752%，整手可买才计），`paper` 字段提供 total/closed/pending/entered/blocked、净均值/胜率/最差/最近15笔；短线强势页 C2 卡片显示“前瞻 paper（逐笔事件，非复利组合）”。不自动下单；当前生产 0 计划、closed_n=0。
