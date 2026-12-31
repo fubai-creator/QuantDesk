@@ -201,7 +201,7 @@ V3.9.6 的旧前瞻缓存曾在 2026-12-31 只有 1/60 只个股 K 线时，把�
 
 > 原始报告：`build/research_v310/youzi_quant/report.md`、`results.json`、`candidate_rules.json`。研究使用 800 只市值分层样本（非全市场当前存续股）与 2024-11-11 至 2026-12-25 日线，训练 2024-11-11 至 2025-12-24、OOS 2026-01-05 至 12-25；T 日收盘信号 → T+1 开盘买（开盘涨停/停牌不可买）→ 最早 T+2（`r_oo1` T+2 开盘 / `r_oc1` T+2 收盘，均满足 T+1），10 万/1 万两种账户、整手、最低 5 元佣金、印花税、过户费、双边滑点 0.10%、跌停/停牌卖出顺延；共 **105 条规则 × 15 个收益标签 × 7 个区间 = 3,135 个规则-标签-区间检验**，组内 BH-FDR。
 
-**最终决定：`NO positive, robust, post-cost, OOS-validated rule`。** 没有推出任何 auto-buy/默认策略；`candidates=[]`。所有 4 个仅通过“train/OOS 净 10 万/净 1 万/H1/H2 均正、n≥30”初筛的规则（`tb_hot r_oc1`、`tb_hot r_oo2`、`sb_gap_le5 r_oc1`、`new_leader_qianwei r_oo1`）日度聚类 |t|<1.1、不过 BH，且在 2024 训练子段、1 万账户或去最好 5 日后失败。2026 OOS 个别亮眼结果（如 `tb_all r_oc1` 10 万 OOS +81.08%）对应训练 10 万 **−21.65%**，是周期/训练-样本外反转，不能上线；只进入 `research_watchlist`。
+**最终决定：`NO positive, robust, post-cost, OOS-validated rule`。** 没有推出任何 auto-buy/默认策略；`candidates=[]`。所有 4 个仅通过“train/OOS 净 10 万/净 1 万/H1/H2 均正、n≥30”初筛的规则（`tb_hot r_oc1`、`tb_hot r_oo2`、`sb_gap_le5 r_oc1`、`new_leader_qianwei r_oo1`）日度聚类 |t|<1.1、不过 BH，且在 2024 训练子段、1 万账户或去最好 5 日后失败。2026 OOS 个别亮眼结果（如 `tb_all r_oc1` 10 万 OOS +81.08%）对应训练 10 万 **−21.65%**，是周期/训练-样本外反转，不能上线；仅作 OOS-only 反例记录，不进入候选，也不进入 `research_watchlist`（该名单仅 W1–W4）。
 
 | 类别 | 验证结果 | 处理 |
 |---|---|---|
