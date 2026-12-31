@@ -1,7 +1,8 @@
-# 量策 QuantDesk V3.10.0 · 多源因子研究 · 资金流时效 · 大师/游资蒸馏 · 高分池可执行前瞻 · QMT 开放接口（默认关闭）
+# 量策 QuantDesk V3.11.0 · 高标极热 C2 paper 候选 · 真实 QMT 中间人链路与验收 · 资金流/开放接口
 > **QuantDesk (量策)** is a local-first A-share & on-exchange fund research terminal: multi-factor screening, deep order-flow/cost analytics, a streaming AI strategy hub with persistent multi-conversation memory, broker-native conditional-order worklists, QMT gateway, strategy backtest lab, virtual shadow portfolios, daily review, and a Capacitor Android app. Built with FastAPI + SQLite + vanilla JS; tested with pytest + Playwright.
 >
 > **GitHub 仓库：[fubai-creator/QuantDesk](https://github.com/fubai-creator/QuantDesk)**　｜　**运行地址：[http://127.0.0.1:8765](http://127.0.0.1:8765)**　｜　Python 3.13 / FastAPI / SQLite WAL / 原生前端 / Capacitor Android / PyInstaller
+> **V3.11.0 新增（2026-12-31 晚，聚焦“继续追求短期盈利 + QMT 只做真实中间人”）：** ① **短线研究给出可操作的 paper 候选 C2**：`W1_k54`（非ST、连板≥3、热度 `k_step≥54/60`）+ `W2`（卡位新龙头）并集，W1优先/去重，T+1开盘买→最早T+2收盘卖，5仓×20%，按成交额排序。10万：训练 +14.71%、2026 OOS **+82.71%**（回撤 -11.11%、Sharpe 3.17、去最好5日 +43.54%）；1万：训练 +8.00%、OOS **+49.37%**（回撤 -4.62%）。**但严格多重检验未过（k54 阈值族 BH q=0.529、C2 并集族 q=0.146），2024训练为负，W2单独训练为负且贡献约56% OOS毛利，生产前瞻验证未完成——只做 paper/影子盘，不直接小额实盘、不自动下单。** 详见 [V311_PROFIT_RESEARCH.md](docs/V311_PROFIT_RESEARCH.md)。② **高标候选进入产品**：`quantdesk/high_board.py` + 冻结800名单/历史种子，每日收盘按实时行情更新 n_lu/热度、W1/W2 计划，写入状态文件；短线强势页新增 C2 paper 卡片，显示热度、计划、成本/多重检验/缺口与“仅paper”。③ **真实 QMT 不是模拟**：生产链路 `open_bridge → broker_service → QmtClient(order_stock/xtquant)` 无 Fake 分支；本轮修复 order_stock 返回码收紧、连接/传输异常 failed/unknown 分类、每账户 RLock、跨日成交保留、真实只读探针；新增 `scripts/qmt_real_acceptance.py` 与 [QMT_REAL_ACCEPTANCE.md](docs/QMT_REAL_ACCEPTANCE.md)。本机真实 `XtQuantTrader.connect()` 返回 -1（无QMT终端）→ 失败闭锁、订单/成交全0；**真机下单/撤单/部成/费用仍未验收**，须用户自行验资/开户/报备后按 probe→read→小仓 order 验收。④ 版本 3.11.0 / Android versionCode 48 / schema 14（无新迁移）；pytest **195 passed**；详见 [V311_RELEASE.md](docs/V311_RELEASE.md)。
 > **V3.10.0 新增（2026-12-31 晚，针对“选股仍差/高分次日跌、特大单资金流滞后、大师与游资打法、QMT 开放接口、盈利能力”）：** ① **先给真结论**：本轮没有找到扣费后稳健可交易 alpha，没有为“通过”降低标准；4 个完整入场日/240 个高分事件 T+1 开→收 +1.20%、相对 800 等权仅 +0.30pp（t=0.44）；最早可实现 T+1 开→T+2 收毛 +1.90%、10 万净 +1.60%、1 万净 +1.30%，仍受 12-31 普涨与极短样本影响。② **修掉会误导的统计 bug**：12-31 旧缓存 1/60 覆盖把单只 +18.68% 当整日，现覆盖率 <80% 标 partial 并剔除，自动重试；修复后 60/60，12-31 14:59 快照正确映射 **2027-01-04**（元旦休市）。③ **高分池诊断**：它是高动量/高换手/偏高 beta 趋势篮子（名单日换手 72%–77%），T+1 平均低开 −0.53%、仅 27% 高开；12-31 当前池 34/60 不可执行，原始 Top5 有 3 只不可执行；产品新增可执行子集/action_score Top5/T+2 净/Rank IC 口径。唯一跨年稳定结论是开盘涨停/高开 >7% 不追，5%–7% 仅保守观察。④ **资金流时效**：新浪多档盘后数小时才生成、通常滞后 1 日，且腾讯/东财/新浪口径差异大；深研显示资金日期/滞后交易日/是否陈旧，修复 close/change_pct/净占比解析；不再把滞后历史当“当日超大单”。⑤ **大师与游资**：5 派 43 因子 17 个月（780 只）实证无稳健正 alpha（趋势模板扣费后≈等权、动量跑输、低波仅降回撤）；游资视频“亿级”为含融资总资产（净资产未过亿），打码/节选报单/费用未披露等审计红旗保留；12 个假设进入研究/paper，全部禁止自动实盘。⑥ **QMT 开放接口**：新增“开放接口”tab，API Key（只存哈希、明文仅一次）、read/trade scope、IP 白名单、轮换/吊销、限流/幂等/dry-run、单笔 ¥10,000/日 10 笔/日 ¥50,000/单票 25% 默认限额、用户风险确认与个人开关、管理员绑定 `qmt_real`、哈希链审计；外部 API 与交易默认全部关闭，五层门控。**没有真实 QMT 联调**，全部 FakeQmtClient/临时库验证。风险声明见 [RISK_DISCLAIMER.md](docs/RISK_DISCLAIMER.md)，接口见 [OPEN_API_QMT.md](docs/OPEN_API_QMT.md)，研究详见 [V310_RESEARCH.md](docs/V310_RESEARCH.md)。
 > **V3.7 新增（2026-12-27晚，针对本轮 6 项反馈）：** ① **管理后台↔客户端无缝切换**：浏览器端打开同源 `/admin`（不再拼 API 地址导致跨 origin 丢会话），进入后台/返回客户端均免重连免重登；跨标签同步登录/退出/服务器变更。② **超级管理员 + 登录数量限制**：首个账号自动为超级管理员（`is_super=true`），**不可被删除/停用/降级**；普通管理员只能管理普通成员；新增 `max_users`（默认20）与 `max_sessions_per_user`（默认3，第 N+1 台设备登录返回409），管理端“系统设置”可调。③ **K线近一年 + 可缩放**：日K由160根扩到 **300个交易日（约1年以上）**（实测 2025-09-29→2026-12-25），默认近一年，支持 3月/6月/1年/全部、双指捏合/拖动平移/滚轮/按钮缩放、全屏放大、十字光标与高清重绘。④ **Android 返回键逐级返回**：点击弹窗→关闭、抽屉→收起、策略/账户子页→上一级；一级导航模块或登录页按返回才回桌面（原生 `OnBackPressedDispatcher` 已编译进 APK）。⑤ **抽屉排版**：× 移入头部独立列，≥44px 点击区，320–430px/1440px 均不压股价。⑥ **“设置”改“我的”**：个人中心含资料/角色徽章/服务器/设备数、账号与安全/退出、设置（服务器/策略/AI模型/刷新/管理后台）、关于；普通成员隐藏管理员项。
 > **V3.6 新增（2026-12-27晚，账号体系/多用户/管理端）：** ① **SQLite 账号体系（schema v9）**：注册/登录/退出、PBKDF2-SHA256 密码（24万次迭代+随机盐）、30天会话（DB只存token哈希）、登录限流、改密/我的设备/管理员重置密码、本地管理员恢复脚本；首个账号自动为管理员并**认领 V3.5 旧 AI 对话与策略参数**。② **独立用户识别**：AI对话/消息与策略参数按用户隔离（跨用户404、不复制全局AI报告）；每台手机登录都是独立会话，可在账号/管理端逐设备撤销。③ **角色权限**：普通成员可用行情/选股/深研/AI/自己的参数与只读策略库/影子盘/复盘；实盘账户、条件单、审计、模型配置、刷新、回测/模拟写操作、管理端仅管理员（中间件403 + 前端锁定/隐藏）。④ **独立管理后台 `/admin`**：概览统计、用户管理（新增/编辑/重置密码/停用/删除/撤销会话）、在线会话/设备、自助注册开关、操作日志；APK内置 `/admin.html`。⑤ **公网地址/跨网连接**：免费隧道不保证永久固定地址；启动器优先保留 Cloudflare Quick Tunnel（无外网拦截页、跨网络更可靠；本机自检失败也不会丢弃已注册隧道），Cloudflare 不可用时才回退 LocalTunnel（固定子域名优先）/Serveo；重连期间保留原URL并显示新地址；永久固定需 ngrok静态域名/Cloudflare Named Tunnel/Tailscale Funnel/云主机（见[ACCOUNTS_AND_ADMIN.md](docs/ACCOUNTS_AND_ADMIN.md)）。⑥ V3.5 的手机安全区/底部7项导航/AI多对话与V3.0–V3.5策略/影子盘/复盘全部保留。
@@ -26,10 +27,28 @@
 ![量策 QuantDesk V3.8 · 手机短线强势：涨停·首板观察（双样本披露）](screenshots/v3/96-mobile-short-limitup-390.png)
 ![量策 QuantDesk V3.8 · 手机规则交易：同花顺口令含股票名+买入+卖出](screenshots/v3/98-mobile-rules-result-390.png)
 
-> 当前行情：**2026-12-31 周四收盘后快照**（V3.10 部署后自动刷新；交易时段约每 90 秒/收盘后补刷，以页面实时为准）。演示参数：**本金¥10,000 / 单票50% / 最多4只 / 单笔风险5% / 盈亏比2.5 / 最低分75**。
-> 生产库状态（2026-12-31 20:20 部署后，只读核验）：SQLite **schema 14**；`users=5`、`user_sessions=10`、`accounts=1`、`strategy_reports=14`、`factor_snapshots=10,019`、`signals=1,945`、`fund_flow_daily=52,069`；新增 `api_keys/bridge_settings/bridge_accounts/bridge_idempotency/api_audit` 均为 0（开放接口入口与交易默认关闭、无 Key、无绑定、无风险确认记录）。升级前生产 DB 备份在 `build/release_v310/quantdesk_pre_v310_backup.db`（119,484,416 字节）。真实 QMT/券商账户未联调，不保证收益。
+> 当前行情：**2026-12-31 周四收盘后快照**（V3.11 部署后自动刷新；交易时段约每 90 秒/收盘后补刷，以页面实时为准）。演示参数：**本金¥10,000 / 单票50% / 最多4只 / 单笔风险5% / 盈亏比2.5 / 最低分75**。
+> 生产库状态（2026-12-31 21:00 左右部署后，只读核验）：SQLite **schema 14（无新迁移）**；`users=5`、`user_sessions=10`、`accounts=1`、`strategy_reports=14`、`factor_snapshots=10,019`、`signals=1,945`、`fund_flow_daily=52,069`；`api_keys/bridge_settings/bridge_accounts/bridge_idempotency/api_audit` 均为 0（开放接口默认关闭、无 Key/绑定/确认）；高标状态 `high_board_state.json`：2026-12-31、热度 k=16/60、n_lu=22、plans=0（仅 paper）。升级前 DB 备份在 `build/release_v311/quantdesk_pre_v311_backup.db`（119,529,472 字节）。真实 QMT/券商账户未联调，不保证收益。
 
 ---
+
+## V3.11.0 交付（2026-12-31 晚）：高标极热 C2 paper 候选 · 真实 QMT 中间人执行与验收
+
+> 本轮主目标是“继续提高短期收益能力 + 把 QMT 做成真正的中间人接口”：用户自行开户/验资/程序化报备并确认风险声明，QuantDesk 只负责把限价委托转交本机 QMT/xtquant，不代客理财、不保证收益/成交/权限；C2 只做 paper，不是实盘授权。完整研究见 [V311_PROFIT_RESEARCH.md](docs/V311_PROFIT_RESEARCH.md)，QMT 真机验收见 [QMT_REAL_ACCEPTANCE.md](docs/QMT_REAL_ACCEPTANCE.md)，发布见 [V311_RELEASE.md](docs/V311_RELEASE.md)。
+
+### 1. 短线研究：C2（高标极热 + 卡位新龙头）成为 paper 主候选
+- `W1_k54`：非ST、连板≥3、热度 k_step≥54/60（0.90）；`W2`：连板≥2、当日样本最高板、低于昨日最高板、前日涨停；并集、W1优先去重、5仓×20%、T+1开盘买→最早T+2收盘卖。
+- 10万：训练 +14.71%、OOS +82.71%（回撤 -11.11%、Sharpe 3.17、去最好5日 +43.54%）；1万：训练 +8.00%、OOS +49.37%（回撤 -4.62%、去最好5日 +27.54%）；OOS H1/H2 10万 +44.14%/+25.96%，OOS 12个月全部为正。
+- 风险：2024训练 -4.88%/-3.13%；W2单独训练为负且贡献约56% OOS毛利；k54阈值族BH q=0.529、C2并集族q=0.146，严格多重检验未过；1万OOS仅成交57/120笔（高价股买不起1手）；800当前存续股/涨停代理/情绪历史存在偏差。**只可paper/影子盘，先≥50笔/≥30信号日，再谈小额人工实盘，不自动上线。**
+- 落地：`quantdesk/high_board.py` + `high_board_seed.py`（冻结800名单、130日种子、2026-12-31高标快照）；服务收盘刷新更新 n_lu/热度/W1/W2 计划，短线强势页展示 C2 卡片（auto_order=false）。
+
+### 2. 真实 QMT 中间人链路
+- `open_bridge → broker_service → QmtClient` 调真实 `xtquant`（无 Fake 生产分支）；本机真实 connect 返回 -1（无终端），临时库真实 sync/submit 均失败闭锁、orders/fills/positions=0。
+- 修复：order_stock 仅 >0 接受；connect/subscribe失败判 failed、order_stock 传输异常判 unknown（不自动重试）；按账户 RLock；跨日成交 upsert；新增真实只读探针与管理员/用户 probe 端点。
+- 验收脚本：`scripts\qmt_real_acceptance.py --stage probe|read|order`；默认 probe 只读；order 必须 `I_UNDERSTAND_REAL_ORDER_RISK`、有金额上限、先 probe。**真机下单/撤单/部成/废单/费用尚未验收**；用户自行验资/权限/报备。开放接口仍默认关闭、风险声明仍需确认。
+
+### 3. 验证
+- pytest **195 passed**（含真实适配器与高标模块）；`node --check` 通过；待/已完成 UI 冒烟与生产核验见 [V311_RELEASE.md](docs/V311_RELEASE.md)。
 
 ## V3.10.0 交付（2026-12-31 晚）：多源因子研究 · 资金流时效 · 大师/游资蒸馏 · 高分池可执行前瞻 · QMT 开放接口
 

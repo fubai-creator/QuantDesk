@@ -4,15 +4,32 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import threading
 import time
 from typing import Any
 
 from . import accounts as acct
 from . import db
-from .broker_qmt import ORDER_STATUS_LABEL_QMT, QMT_TO_LOCAL_STATUS, QmtClient, QmtError, epoch_to_iso, from_qmt_code
+from .broker_qmt import ORDER_STATUS_LABEL_QMT, QMT_TO_LOCAL_STATUS, QmtClient, QmtError, epoch_to_iso, from_qmt_code, probe_qmt_connection
 from .market import iso_now
 
 LOG = logging.getLogger("quantdesk.broker")
+
+# One live xtquant session per QMT account at a time.  A fresh session id is reused across
+# sync/order/cancel calls for the same account; overlapping XtQuantTrader sessions can fight
+# over the same account/session.  RLock is required because order/cancel call sync internally.
+_QMT_ACCOUNT_LOCKS: dict[str, threading.RLock] = {}
+_QMT_ACCOUNT_LOCKS_GUARD = threading.Lock()
+
+
+def _qmt_account_lock(account_id: str) -> threading.RLock:
+    with _QMT_ACCOUNT_LOCKS_GUARD:
+        lock = _QMT_ACCOUNT_LOCKS.get(account_id)
+        if lock is None:
+            lock = threading.RLock()
+            _QMT_ACCOUNT_LOCKS[account_id] = lock
+        return lock
 
 
 def _load_qmt_account(account_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -135,8 +152,9 @@ def _persist_sync(account_id: str, row: dict[str, Any], asset: dict[str, Any], r
                 )
                 conn.execute("UPDATE orders SET status=?,filled_shares=?,filled_price=?,broker_order_id=?,updated_at=?,filled_at=COALESCE(?,filled_at),error=? WHERE id=?", (mapped, o["traded_volume"], o["traded_price"] or o["price"], bid, now, filled_at, (o["status_msg"] or None) if mapped in {"rejected", "failed", "unknown"} else None, lid))
             local_id_for_broker[bid] = local["id"] if local else lid
-        # rebuild QMT fill mirrors from broker trades
-        conn.execute("DELETE FROM fills WHERE account_id=? AND id LIKE 'qfill_%'", (account_id,))
+        # Upsert QMT fills.  xtquant's query_stock_trades() only returns *today's* trades, so a
+        # DELETE-and-rebuild would erase every prior day's real execution history on the next
+        # sync.  Keep historical qfill_* rows and let the same broker_trade_id update in place.
         for t in trades:
             oid = local_id_for_broker.get(t["broker_order_id"])
             if not oid:
@@ -166,7 +184,7 @@ def _persist_sync(account_id: str, row: dict[str, Any], asset: dict[str, Any], r
         db.audit(conn, "broker.sync", account_id, {"broker": "QMT", "asset_total": total_asset, "positions": len(positions), "orders": len(orders), "trades": len(trades), "latency_ms": latency_ms})
 
 
-def sync_qmt_account(account_id: str) -> dict[str, Any]:
+def _sync_qmt_account(account_id: str) -> dict[str, Any]:
     """Connect to official QMT terminal, read real asset/positions/orders/trades and persist to SQLite."""
 
     acc, cfg = _load_qmt_account(account_id)
@@ -191,6 +209,13 @@ def sync_qmt_account(account_id: str) -> dict[str, Any]:
         client.close()
 
 
+def sync_qmt_account(account_id: str) -> dict[str, Any]:
+    """Sync real QMT asset/positions/orders/trades; serialized per account."""
+
+    with _qmt_account_lock(account_id):
+        return _sync_qmt_account(account_id)
+
+
 def _record_attempt_only(account_id: str, path: str, attempted: str) -> None:
     with db.write_conn() as conn:
         old = conn.execute("SELECT 1 FROM broker_connections WHERE account_id=?", (account_id,)).fetchone()
@@ -200,7 +225,7 @@ def _record_attempt_only(account_id: str, path: str, attempted: str) -> None:
             conn.execute("INSERT INTO broker_connections(account_id,last_attempt_at,terminal_path) VALUES (?,?,?)", (account_id, attempted, path))
 
 
-def submit_qmt_order(account_id: str, *, symbol: str, name: str, side: str, shares: int, price: float, order_type: str = "LIMIT", source: str = "manual", reason: str = "", plan: dict[str, Any] | None = None, risk: dict[str, Any] | None = None) -> dict[str, Any]:
+def _submit_qmt_order(account_id: str, *, symbol: str, name: str, side: str, shares: int, price: float, order_type: str = "LIMIT", source: str = "manual", reason: str = "", plan: dict[str, Any] | None = None, risk: dict[str, Any] | None = None) -> dict[str, Any]:
     """Send a real order through QMT. Fail-closed: never records a fill until broker sync confirms it."""
 
     if order_type != "LIMIT":
@@ -208,7 +233,7 @@ def submit_qmt_order(account_id: str, *, symbol: str, name: str, side: str, shar
     symbol = symbol.lower(); side = side.lower(); price = round(float(price), 3)
     if side not in {"buy", "sell"} or not isinstance(shares, int) or shares <= 0:
         raise ValueError("委托方向或股数无效")
-    if price <= 0 or price > 1_000_000:
+    if not math.isfinite(price) or price <= 0 or price > 1_000_000:
         raise ValueError("委托价无效")
     acc, cfg = _load_qmt_account(account_id)
     snap = acct.get_account(account_id)
@@ -249,25 +274,31 @@ def submit_qmt_order(account_id: str, *, symbol: str, name: str, side: str, shar
         db.audit(conn, "order.submitting", account_id, {"order_id": order_id, "symbol": symbol, "side": side, "shares": shares, "price": price, "broker": "QMT", "source": source, "reason": reason})
     client = QmtClient(cfg)
     broker_id: int | None = None
+    connected = False
     try:
         client.connect()
+        connected = True
         broker_id = client.submit_order(symbol=symbol, side=side, shares=shares, price=price, remark=order_id, order_type=order_type)
         with db.write_conn() as conn:
             conn.execute("UPDATE orders SET broker_order_id=?,status='submitted',updated_at=? WHERE id=?", (str(broker_id), iso_now(), order_id))
             db.audit(conn, "order.submitted", account_id, {"order_id": order_id, "broker_order_id": broker_id, "symbol": symbol, "side": side, "shares": shares, "price": price, "broker": "QMT"})
     except Exception as exc:  # noqa: BLE001
         msg = str(exc) if isinstance(exc, (QmtError, ValueError)) else f"{type(exc).__name__}: {str(exc)[:240]}"
-        status = "failed" if ("拒绝" in msg or "连接失败" in msg or "目录不存在" in msg or "未安装" in msg or "未连接" in msg or isinstance(exc, ValueError)) else "unknown"
+        qmt_stage = str(getattr(exc, "stage", "") or getattr(client, "stage", "") or "")
+        # If connect()/subscribe() failed, no order was ever sent -> failed. If order_stock returned
+        # an explicit rejection -> failed. A transport exception during order_stock is ambiguous
+        # (the request may have reached the broker) -> unknown, never auto-retried.
+        status = "failed" if (not connected or "拒绝" in msg or isinstance(exc, ValueError) or qmt_stage == "submit") else "unknown"
         with db.write_conn() as conn:
             conn.execute("UPDATE orders SET status=?,error=?,updated_at=? WHERE id=?", (status, msg[:500], iso_now(), order_id))
-            db.audit(conn, "order.failed", account_id, {"order_id": order_id, "symbol": symbol, "side": side, "shares": shares, "price": price, "status": status, "error": msg[:300]})
+            db.audit(conn, "order.failed", account_id, {"order_id": order_id, "symbol": symbol, "side": side, "shares": shares, "price": price, "status": status, "error": msg[:300], "qmt_stage": qmt_stage, "connected": connected})
         raise ValueError(f"QMT 实盘委托未成功（{status}）：{msg}" + ("。若不确定是否已到券商，请勿重复下单，先点击“同步券商”核对委托。" if status == "unknown" else "")) from exc
     finally:
         client.close()
     sync_ok = True
     sync_error = ""
     try:
-        sync_qmt_account(account_id)
+        _sync_qmt_account(account_id)
     except Exception as exc:  # noqa: BLE001
         sync_ok = False
         sync_error = str(exc)
@@ -275,7 +306,14 @@ def submit_qmt_order(account_id: str, *, symbol: str, name: str, side: str, shar
     return {"ok": True, "order_id": order_id, "broker_order_id": broker_id, "status": "submitted", "sync_ok": sync_ok, "sync_error": sync_error, "account": acct.get_account(account_id)}
 
 
-def cancel_qmt_order(order_id: str, reason: str = "") -> dict[str, Any]:
+def submit_qmt_order(account_id: str, *, symbol: str, name: str, side: str, shares: int, price: float, order_type: str = "LIMIT", source: str = "manual", reason: str = "", plan: dict[str, Any] | None = None, risk: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Send a real limit order through QMT; serialized per account with sync/cancel/probe."""
+
+    with _qmt_account_lock(account_id):
+        return _submit_qmt_order(account_id, symbol=symbol, name=name, side=side, shares=shares, price=price, order_type=order_type, source=source, reason=reason, plan=plan, risk=risk)
+
+
+def _cancel_qmt_order(order_id: str, reason: str = "") -> dict[str, Any]:
     with db.read_conn() as conn:
         order = conn.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
     if not order:
@@ -298,7 +336,29 @@ def cancel_qmt_order(order_id: str, reason: str = "") -> dict[str, Any]:
     finally:
         client.close()
     try:
-        sync_qmt_account(order["account_id"])
+        _sync_qmt_account(order["account_id"])
     except Exception:  # noqa: BLE001
         pass
     return {"ok": True, "order_id": order_id, "account": acct.get_account(order["account_id"])}
+
+
+def cancel_qmt_order(order_id: str, reason: str = "") -> dict[str, Any]:
+    """Cancel a real QMT order; serialized per account with sync/submit/probe."""
+
+    with db.read_conn() as conn:
+        order = conn.execute("SELECT account_id FROM orders WHERE id=?", (order_id,)).fetchone()
+    if not order:
+        raise ValueError("订单不存在")
+    with _qmt_account_lock(str(order["account_id"])):
+        return _cancel_qmt_order(order_id, reason=reason)
+
+
+def probe_qmt_account(account_id: str, *, timeout: float = 8.0, include_orders: bool = True) -> dict[str, Any]:
+    """Read-only real-QMT probe for a configured qmt_real account (never sends orders)."""
+
+    acc, cfg = _load_qmt_account(account_id)
+    with _qmt_account_lock(account_id):
+        result = probe_qmt_connection(cfg, timeout=timeout, include_orders=include_orders)
+    result["account_id"] = account_id
+    result["account_no_masked"] = acc.get("account_no_masked") or ""
+    return result

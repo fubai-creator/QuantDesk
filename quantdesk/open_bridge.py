@@ -51,6 +51,7 @@ from . import accounts as acct
 from . import auth
 from . import broker_service
 from . import db
+from .broker_qmt import qmt_runtime_status, qmt_unavailable_message
 from .market import iso_now, now_cn
 
 LOG = logging.getLogger("quantdesk.bridge")
@@ -156,6 +157,23 @@ def _disclaimer_block() -> dict[str, Any]:
 
 def _as_of() -> str:
     return iso_now()
+
+
+def _qmt_runtime_summary() -> dict[str, Any]:
+    """Safe runtime summary (no detected paths); an actual connect probe is a separate action."""
+
+    try:
+        rt = qmt_runtime_status()
+    except Exception as exc:  # noqa: BLE001
+        return {"installed": False, "version": None, "import_ok": False, "import_error": _safe_text(str(exc), 200), "terminal_detected": False, "ready_for_connection": False}
+    return {
+        "installed": bool(rt.get("installed")),
+        "version": rt.get("version"),
+        "import_ok": bool(rt.get("import_ok")),
+        "import_error": _safe_text(rt.get("import_error") or "", 200),
+        "terminal_detected": bool(rt.get("terminal_detected")),
+        "ready_for_connection": bool(rt.get("ready_for_connection")),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1701,7 +1719,7 @@ def _order_failure_payload(exc: Exception, order_row: dict[str, Any] | None, cli
     elif order_status == "unknown":
         code, status = "qmt_order_status_unknown", 502
         message = f"QMT 委托结果未知：{safe}。请勿重复下单；请先同步券商并查询订单，确认后再决定是否重新委托。"
-    elif any(key in raw for key in ("未安装", "未连接", "连接失败", "目录不存在", "终端连接失败", "未启动", "QMT 终端连接失败")):
+    elif qmt_unavailable_message(raw):
         code, status = "qmt_unavailable", 503
         message = f"QMT 暂不可用，委托未成功：{safe}"
     else:
@@ -2015,6 +2033,8 @@ def _admin_overview(limit: int = 50) -> dict[str, Any]:
         "recent_api_audit": audits,
         "recent_bridge_events": events,
         "risk": _risk_info(),
+        "qmt_runtime": _qmt_runtime_summary(),
+        "qmt_probe_endpoint": "/api/admin/bridge/accounts/{account_id}/probe",
         "default_policy": "外部 API 默认关闭（QUANTDESK_OPEN_BRIDGE=0）；外部交易默认关闭（QUANTDESK_BRIDGE_TRADING=0）；用户必须确认当前风险声明并显式开启个人开关。",
     }
 
@@ -2172,7 +2192,7 @@ def bridge_account_sync(account_id: str, request: Request) -> JSONResponse:
     except ValueError as exc:
         raw = str(exc)
         safe = _safe_text(raw, 260)
-        unavailable = any(key in raw for key in ("未安装", "未连接", "连接失败", "目录不存在", "终端连接失败", "未启动"))
+        unavailable = qmt_unavailable_message(raw)
         code = "qmt_unavailable" if unavailable else "qmt_sync_failed"
         _audit_order_event("bridge.sync_failed", account_id, ctx, {"code": code, "message": safe})
         raise BridgeError(
@@ -2276,11 +2296,16 @@ def bridge_order_cancel(order_id: str, request: Request, payload: BridgeCancelRe
         except ValueError as exc:
             raw = str(exc)
             safe = _safe_text(raw, 260)
-            code = "order_not_cancelable" if "不可撤单" in raw or "缺少券商委托编号" in raw else "qmt_cancel_failed"
+            if "不可撤单" in raw or "缺少券商委托编号" in raw:
+                code, http_status = "order_not_cancelable", 409
+            elif qmt_unavailable_message(raw):
+                code, http_status = "qmt_unavailable", 503
+            else:
+                code, http_status = "qmt_cancel_failed", 502
             _audit_order_event("bridge.cancel_failed", order["account_id"], ctx, {"order_id": order_id, "code": code, "message": safe})
-            raise BridgeError(code, f"QMT 撤单未成功：{safe}", 409 if code == "order_not_cancelable" else 502) from exc
+            raise BridgeError(code, f"QMT 撤单未成功：{safe}", http_status) from exc
     except BridgeError as exc:
-        if exc.code not in {"qmt_cancel_failed", "order_not_cancelable"}:
+        if exc.code not in {"qmt_cancel_failed", "order_not_cancelable", "qmt_unavailable"}:
             _audit_order_event("bridge.cancel_failed", order_id, ctx, {"order_id": order_id, "code": exc.code, "message": _safe_text(exc.message, 240)})
         raise
     latest = _owned_order_row(uid, order_id)
@@ -2353,6 +2378,79 @@ def _admin_user(request: Request) -> dict[str, Any]:
     return user
 
 
+def _public_probe_result(result: dict[str, Any]) -> dict[str, Any]:
+    xt = result.get("xtquant") if isinstance(result.get("xtquant"), dict) else {}
+    error = result.get("error") if isinstance(result.get("error"), dict) else None
+    asset = result.get("asset") if isinstance(result.get("asset"), dict) else None
+    return {
+        "ok": bool(result.get("ok")),
+        "read_only": True,
+        "orders_sent": 0,
+        "cancels_sent": 0,
+        "xtquant": {
+            "installed": bool(xt.get("installed")),
+            "version": xt.get("version"),
+            "import_ok": bool(xt.get("import_ok")),
+            "import_error": _safe_text(xt.get("import_error") or "", 240),
+        },
+        "stage": str(result.get("stage") or ""),
+        "connected": bool(result.get("connected")),
+        "subscribed": bool(result.get("subscribed")),
+        "asset_ok": bool(result.get("asset_ok")),
+        "asset": (
+            {
+                "cash": asset.get("cash"),
+                "available_cash": asset.get("available_cash"),
+                "frozen_cash": asset.get("frozen_cash"),
+                "market_value": asset.get("market_value"),
+                "total_asset": asset.get("total_asset"),
+            }
+            if asset
+            else None
+        ),
+        "positions_count": result.get("positions_count"),
+        "orders_count": result.get("orders_count"),
+        "trades_count": result.get("trades_count"),
+        "latency_ms": result.get("latency_ms"),
+        "timed_out": bool(result.get("timed_out")),
+        "error": (
+            {
+                "type": str(error.get("type") or "Error"),
+                "message": _safe_text(error.get("message") or "", 300),
+                "stage": str(error.get("stage") or ""),
+            }
+            if error
+            else None
+        ),
+    }
+
+
+def _probe_account_response(account_id: str) -> JSONResponse:
+    try:
+        result = broker_service.probe_qmt_account(account_id, timeout=8.0, include_orders=True)
+    except KeyError as exc:
+        raise BridgeError("account_not_found", "账户不存在。", 404) from exc
+    except ValueError as exc:
+        raise BridgeError("account_config_invalid", _safe_text(str(exc), 240), 409) from exc
+    probe = _public_probe_result(result)
+    digits = re.sub(r"\D", "", str(result.get("account_no_masked") or ""))
+    account_no_masked = ("****" + digits[-4:]) if digits else "****"
+    return _json_response(
+        {
+            "ok": bool(probe["ok"]),
+            "account_id": account_id,
+            "account_no_masked": account_no_masked,
+            "probe": probe,
+            "read_only": True,
+            "orders_sent": 0,
+            "cancels_sent": 0,
+            "notice": "只读探针：仅在真实 QMT 终端上执行连接/订阅/查询资产/持仓/委托/成交，不发送任何委托或撤单，不写入账户镜像；结果以 QMT 终端实际状态为准。QMT 未安装/终端未启动或未登录时 ok=false，不会伪装成功。",
+            "disclaimer": _disclaimer_block(),
+            "as_of": _as_of(),
+        }
+    )
+
+
 def _user_status_payload(user_id: str) -> dict[str, Any]:
     gates = trading_gates(user_id)
     settings = get_bridge_settings(user_id)
@@ -2396,6 +2494,8 @@ def _user_status_payload(user_id: str) -> dict[str, Any]:
             "max_ttl_days": MAX_KEY_TTL_DAYS,
         },
         "bound_accounts": _bound_accounts(user_id),
+        "qmt_runtime": _qmt_runtime_summary(),
+        "qmt_probe_endpoint": "/api/bridge/accounts/{account_id}/probe",
         "risk": _risk_info(),
         "policy": {
             "account_scope": "仅限管理员绑定到当前用户的 QMT 实盘账户（qmt_real）；不支持 manual_live、paper、sim；账户绑定由管理员在 /api/admin/bridge/accounts/{account_id} 完成。",
@@ -2410,6 +2510,15 @@ def _user_status_payload(user_id: str) -> dict[str, Any]:
 def bridge_status(request: Request) -> JSONResponse:
     user = _session_user(request)
     return _json_response(_user_status_payload(user["id"]))
+
+
+@router.post("/api/bridge/accounts/{account_id}/probe")
+def bridge_account_probe(account_id: str, request: Request) -> JSONResponse:
+    """Read-only real-QMT probe for the caller's bound account (never sends orders)."""
+
+    user = _session_user(request)
+    _owned_account_row(user["id"], account_id)
+    return _probe_account_response(account_id)
 
 
 @router.post("/api/bridge/trading/ack")
@@ -2511,6 +2620,19 @@ def bridge_own_audit(request: Request, limit: int = 50) -> JSONResponse:
 def admin_bridge_overview(request: Request, limit: int = 50) -> JSONResponse:
     _admin_user(request)
     return _json_response(_admin_overview(limit))
+
+
+@router.post("/api/admin/bridge/accounts/{account_id}/probe")
+def admin_bridge_account_probe(account_id: str, request: Request) -> JSONResponse:
+    """Read-only real-QMT probe for an administrator (never sends orders)."""
+
+    _admin_user(request)
+    row = _account_row(account_id)
+    if not row:
+        raise BridgeError("account_not_found", "账户不存在。", 404)
+    if row["account_type"] != "qmt_real":
+        raise BridgeError("account_type_not_allowed", "只读探针仅适用于 QMT 实盘账户（qmt_real）。", 400)
+    return _probe_account_response(account_id)
 
 
 @router.post("/api/admin/bridge/trading")

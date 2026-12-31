@@ -1,5 +1,7 @@
 # 真实券商接入（QMT / miniQMT · xtquant）
 
+> **V3.11 真实验收补充（2026-12-31）**：真实 `xtquant` 适配已增加连接阶段跟踪、import 检查、order_stock 返回码仅 >0 接受、连接失败/传输异常 failed/unknown 分类（不自动重试）、每账户 RLock、跨日成交 upsert 保留与只读探针。真机验收工具见 [QMT_REAL_ACCEPTANCE.md](QMT_REAL_ACCEPTANCE.md)（`scripts/qmt_real_acceptance.py --stage probe|read|order`）；用户自行向券商申请 QMT/miniQMT 权限、开户/验资/程序化报备并确认风险声明，QuantDesk 只做中间人转发；本机无 QMT 终端，真实 connect 失败闭锁，真机下单/撤单/部成/费用尚未验收。
+
 > **V3.10 更新（2026-12-31）**：V3.10 新增 **开放接口 `/api/bridge/v1/*`**：合格用户可在本机已登录官方 QMT/miniQMT 终端、并由管理员把 `qmt_real` 账户绑定到本人后，通过 API Key 读取账户/同步/提交限价委托/撤单（`client_order_id` 幂等 + `dry_run`），配额、限速、风险确认、个人开关、管理员全局熔断与审计见 [OPEN_API_QMT.md](OPEN_API_QMT.md)；软件仅作执行中介、不保证成交/收益、不承担交易责任，必须阅读 [RISK_DISCLAIMER.md](RISK_DISCLAIMER.md)。**内置 AutoTrader 对 QMT 真实账户仍未启用**；外部自动化由用户自有程序通过开放 API 完成。真实 QMT 终端连接/下单/撤单/部成/废单尚未实测（无真实 QMT 环境），当前验证为 FakeQmtClient 与临时库；本页 §5/§6 中“仅本机无鉴权/不暴露 API”等旧表述仅适用于 V3.9.6 之前的管理接口，开放 API 的安全边界以新文档为准。
 
 ## 1. 先明确边界

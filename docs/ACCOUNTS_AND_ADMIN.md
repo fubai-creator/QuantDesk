@@ -1,5 +1,7 @@
 # V3.9.2 账号体系、超级管理员、登录限制、设备级会话与管理端
 
+> **V3.11.0 继续适用（2026-12-31 晚）**：账号/密码/会话/TOTP/角色模型不变；schema 仍为 **14**（无新迁移）。新增 QMT 只读真实探针 `POST /api/bridge/accounts/{id}/probe`（本人已绑定 qmt_real）与 `POST /api/admin/bridge/accounts/{id}/probe`（管理员），只做 connect/查询、不发单不写库；`/api/bridge/status` 增加脱敏 `qmt_runtime`（installed/import_ok/terminal_detected）。开放接口/外部交易仍默认关闭，风险确认与五层门控不变；真机下单/撤单未验收。版本 3.11.0 / Android versionCode 48；3.9.5/3.9.6/3.10.0（45/46/47）可直接应用内更新。
+>
 > **V3.10.0 继续适用（2026-12-31）**：账号、密码、会话、TOTP 与角色模型不变；SQLite schema 升至 **14**，新增 `api_keys`（只存 SHA-256 哈希+前缀）、`bridge_settings`（风险声明确认版本/时间与个人交易开关）、`bridge_accounts`（仅管理员可绑定 `qmt_real` 账户到用户）、`bridge_idempotency`、`api_audit`。新增开放接口管理端点：用户会话 `/api/bridge/status|trading/ack|trading/enable|trading/disable|keys|keys/{id}/rotate|keys/{id}|audit`；管理员 `/api/admin/bridge/overview|trading|limits|accounts/{id}|keys/{id}`。外部程序 `/api/bridge/v1/*` **只认 API Key**，默认关闭；管理员需显式把已同步的 `qmt_real` 账户绑定给用户，用户需确认 `2026-12-31-v1` 风险声明并打开个人开关。风险声明见 [RISK_DISCLAIMER.md](RISK_DISCLAIMER.md)，接口与 curl 示例见 [OPEN_API_QMT.md](OPEN_API_QMT.md)。当前发布版本 3.10.0（Android versionCode 47）；3.9.5/3.9.6（45/46）可直接应用内更新，旧 debug（≤44）仍需卸载重装一次。
 >
 > **V3.9.6 继续适用**：当前版本 3.9.6 未改动账号、密码、会话、TOTP、角色或管理员接口；schema 仍为 13。V3.9.6 的改动为前瞻核对、多用户 `signals` 元数据隔离、模拟盘/复盘自动推进、UI 性能与策略披露；服务端账号/业务数据保留。**3.9.5（release 签名）可直接应用内更新到 3.9.6**；debug 旧版（≤44）仍按 V3.9.5 迁移说明需卸载重装一次，不改变服务端账号/授权模型。

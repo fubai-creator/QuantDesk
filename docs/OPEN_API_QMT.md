@@ -96,6 +96,8 @@ FastAPI  /api/bridge/v1/*            （main.py 挂载 open_bridge.router；仅 
 
 ## 3. 启用与关闭（操作步骤）
 
+> **资格与合规先于开关：** 用户必须自行向券商申请 QMT/miniQMT 权限、自行完成验资/适当性/程序化交易报备、使用自有真实资金账号，并阅读确认 [RISK_DISCLAIMER.md](RISK_DISCLAIMER.md)。QuantDesk 不代开账户、不代客理财、不接收资金、不保证 QMT 权限获批；开关默认关闭不代表建议启用。真实链路审计与真实验收步骤见 [QMT_REAL_ACCEPTANCE.md](QMT_REAL_ACCEPTANCE.md)。
+
 ### 3.1 启动服务端
 
 在**启动 QuantDesk 的同一进程环境**中设置变量（示例 PowerShell）：
@@ -291,6 +293,7 @@ Content-Type: application/json
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/bridge/status` | 返回外部接口/交易开关/块原因/限额/今日用量/Key 摘要/绑定账户/风险声明版本 |
+| POST | `/api/bridge/accounts/{account_id}/probe` | 只读真实 QMT 探针：真实连接/订阅/查询资产/持仓/委托/成交，**不发送委托/撤单、不写账户镜像**；仅本人已绑定且为 `qmt_real` 的账户；返回 `probe{ok,stage,connected,subscribed,asset,positions_count,orders_count,trades_count,error...}` |
 | POST | `/api/bridge/trading/ack` | 确认风险声明；`{"ack_version":"2026-12-31-v1","confirm":true}` |
 | POST | `/api/bridge/trading/enable` | 开启个人交易开关（需当前 ack） |
 | POST | `/api/bridge/trading/disable` | 一键停用个人交易开关 |
@@ -305,12 +308,13 @@ Content-Type: application/json
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/admin/bridge/overview` | 环境开关、限额、全部 Key 摘要、账户绑定、用户确认/开关状态、最近审计 |
+| POST | `/api/admin/bridge/accounts/{account_id}/probe` | 管理员只读真实 QMT 探针；仅 `qmt_real`，不发送委托/撤单、不写账户镜像 |
 | POST | `/api/admin/bridge/trading` | 全局交易开关（`{"enabled": false}` 紧急熔断） |
 | PATCH | `/api/admin/bridge/limits` | 调整风险限额（部分字段） |
 | PATCH | `/api/admin/bridge/accounts/{account_id}` | 绑定/解绑 QMT 账户到用户（`{"user_id": "usr_..."}` / `null`） |
 | DELETE | `/api/admin/bridge/keys/{key_id}` | 吊销任意用户 Key |
 
-> UI 集成注意：`GET /api/bridge/status` 已包含渲染“开放 API”面板所需的全部字段（`external_api.enabled`、`trading.effective/block_reasons/risk_ack_*`、`limits`、`usage_today`、`keys`、`bound_accounts`）。管理端还需要绑定账户入口（调用 `PATCH /api/admin/bridge/accounts/{id}`）；全局开关/限额在 `/api/admin/bridge/overview` 中。状态中的 `trading.block_reasons` 顺序即为下方错误码；UI 应展示中文映射并引导用户完成 ack → enable。
+> UI 集成注意：`GET /api/bridge/status` 已包含渲染“开放 API”面板所需的全部字段（`external_api.enabled`、`trading.effective/block_reasons/risk_ack_*`、`limits`、`usage_today`、`keys`、`bound_accounts`、`qmt_runtime{installed,version,import_ok,import_error,terminal_detected,ready_for_connection}`、`qmt_probe_endpoint`）。管理端还需要绑定账户入口（调用 `PATCH /api/admin/bridge/accounts/{id}`）和只读探针入口（`POST /api/admin/bridge/accounts/{id}/probe`）；全局开关/限额在 `/api/admin/bridge/overview` 中。状态中的 `trading.block_reasons` 顺序即为下方错误码；UI 应展示中文映射并引导用户完成 ack → enable。探针是实际连接测试，可能耗时数秒，失败时 HTTP 仍为 200 但 `ok=false`（`probe.error.stage/message` 说明真实原因，如未安装/路径不存在/终端未登录/订阅失败/超时）。
 
 ---
 
@@ -774,7 +778,7 @@ python -m pytest tests\test_v310_open_bridge.py -q
 
 ## 13. 当前限制、未完成项与风险点（诚实边界）
 
-1. **无真实 QMT 实测。** 交付环境没有真实 QMT 终端/资金账号；真实券商柜台上的连接、下单、撤单、部分成交、废单、回报时延、资金冻结、可用数量同步、费用精确值等尚未用真实资金验收。**上线真实交易前必须按 §12.3 自行联调。**
+1. **无真实 QMT 实盘验收（已做真实适配器失败验收）。** 当前环境 xtquant `250807.1.2` 已安装且可导入，但没有 QMT/miniQMT 终端/真实资金账号；真实 `XtQuantTrader.connect()` 返回 -1，验收脚本及真实 `broker_service.sync_qmt_account`/`submit_qmt_order` 在临时库均如实失败，0 委托/0 成交/0 持仓；生产路径没有 Fake 分支。真实券商柜台上的下单、撤单、部成/废单、回报时延、资金冻结、费用与 T+1 仍未用真实资金验收；上线前必须按 [QMT_REAL_ACCEPTANCE.md](QMT_REAL_ACCEPTANCE.md) 与 §12.3 联调，Fake 测试不能当实盘验收。
 2. **只支持 LIMIT。** 不支持市价单、条件单自动执行、算法拆单、批量下单、改单、融资融券自动、期权/期货、北交所/B股/港股通/可转债。
 3. **`signals/latest` 范围有限。** 只返回当前用户 `rule_trade_plans`；不返回全市场因子候选、`signal_review` 前瞻核对/高分散研究或 AI 对话内容。如需可后续扩展，但必须保持“非投资建议/不自动执行”标注与用户隔离。
 4. **无自动执行器。** QuantDesk 不因信号/计划自动向 QMT 发单；开放 API 只响应外部程序明确提交的限价单/撤单。既有真实 QMT 账户的自动规则不会自动发单（见 BROKER_QMT.md）。
@@ -831,7 +835,9 @@ python -m pytest tests\test_v3_enterprise.py tests\test_v36_auth_admin.py tests\
 ## 16. 相关文件与文档
 
 - 代码：`quantdesk/open_bridge.py`（新）、`quantdesk/db.py`（schema 14）、`quantdesk/main.py`（路由/中间件/启动检查接入）
-- 测试：`tests/test_v310_open_bridge.py`（新）
+- 测试：`tests/test_v310_open_bridge.py`（新）、`tests/test_v310_qmt_real_adapter.py`（真实适配器失败闭锁/探针/验收脚本/成交历史保留）
+- 真实 QMT 链路审计与验收：[docs/QMT_REAL_ACCEPTANCE.md](QMT_REAL_ACCEPTANCE.md)
+- 真实验收脚本：`scripts/qmt_real_acceptance.py`（`--stage probe` 只读；`read` 临时库同步；`order` 需显式确认短语与 `--symbol/--side/--shares/--price`，默认金额上限 5000，绝不会由本交付环境执行真实下单）
 - 风险声明：[docs/RISK_DISCLAIMER.md](RISK_DISCLAIMER.md)
 - 既有 QMT/券商：[docs/BROKER_QMT.md](BROKER_QMT.md)（其自动发单/纯本机等描述需发布负责人同步更新）
 - 既有安全模型：[docs/SECURITY.md](SECURITY.md)（需发布负责人补充开放 API/密钥/多层开关说明）

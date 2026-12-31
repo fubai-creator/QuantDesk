@@ -1,7 +1,9 @@
 """V3.10 open API bridge tests.
 
-All QMT interactions use a local FakeQmtClient. No network, real broker,
-real xtquant terminal or production database is touched.
+Most bridge tests use a local FakeQmtClient for deterministic success paths. The
+real-adapter failure tests use the real ``QmtClient`` against an empty temporary
+``userdata_mini`` directory (no terminal is available here), and assert fail-closed.
+No network, real broker order, real xtquant terminal or production database is used.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from fastapi.testclient import TestClient
 
 from quantdesk import accounts as acct
 from quantdesk import auth, broker_service, config as config_module, db, main as main_module, open_bridge, service as service_module
-from quantdesk.broker_qmt import QmtError
+from quantdesk.broker_qmt import QmtClient, QmtError
 
 PWD_ADMIN = "Bridge!Admin#2026"
 PWD_USER = "Bridge!User#2026"
@@ -1030,3 +1032,120 @@ def test_bridge_v1_uses_api_key_not_shared_access_token(trading, monkeypatch):
     assert client.get("/api/bridge/status", headers=trading.user_headers).status_code == 401
     with_token = client.get("/api/bridge/status", headers={**trading.user_headers, "X-QuantDesk-Token": "shared-secret-for-test"})
     assert with_token.status_code == 200, with_token.text
+
+
+def test_probe_routes_read_only_ownership_and_sanitisation(trading, monkeypatch):
+    client = trading.client
+    aid = trading.account_id
+    other = _create_user(trading.admin["user"], "probe_other", PWD_USER2)
+    other_headers = _bearer(other["token"])
+    calls: list[str] = []
+
+    def fake_probe(account_id: str, *, timeout: float = 8.0, include_orders: bool = True) -> dict:
+        calls.append(account_id)
+        return {
+            "ok": False,
+            "read_only": True,
+            "orders_sent": 0,
+            "cancels_sent": 0,
+            "xtquant": {"installed": True, "version": "250807.1.2", "import_ok": True},
+            "stage": "connect",
+            "connected": False,
+            "subscribed": False,
+            "asset_ok": False,
+            "asset": None,
+            "positions_count": None,
+            "orders_count": None,
+            "trades_count": None,
+            "latency_ms": 3100.0,
+            "timed_out": False,
+            "error": {"type": "QmtError", "message": "QMT 终端连接失败（返回码 -1）；userdata_mini D:\\Secret\\12345678\\userdata_mini；key qdb_secretvalue", "stage": "connect"},
+            "account_id": account_id,
+            "account_no_masked": "****5678",
+        }
+
+    monkeypatch.setattr(broker_service, "probe_qmt_account", fake_probe)
+    probe = client.post(f"/api/bridge/accounts/{aid}/probe", headers=trading.user_headers)
+    assert probe.status_code == 200, probe.text
+    body = probe.json()
+    assert body["ok"] is False and body["read_only"] is True and body["orders_sent"] == 0 and body["cancels_sent"] == 0
+    assert body["account_no_masked"] == "****5678" and body["probe"]["stage"] == "connect"
+    assert "12345678" not in probe.text and "D:\\Secret" not in probe.text and "qdb_secretvalue" not in probe.text
+    assert "<path>" in probe.text and "qdb_***" in probe.text
+    assert calls == [aid]
+
+    # Admin can probe the same qmt_real account; non-admin cannot use the admin endpoint.
+    admin_probe = client.post(f"/api/admin/bridge/accounts/{aid}/probe", headers=trading.admin_headers)
+    assert admin_probe.status_code == 200, admin_probe.text
+    assert client.post(f"/api/admin/bridge/accounts/{aid}/probe", headers=trading.user_headers).status_code == 403
+    # Another user cannot probe an account bound to the trading user.
+    other_probe = client.post(f"/api/bridge/accounts/{aid}/probe", headers=other_headers)
+    _assert_error(other_probe, 403, "account_not_owned")
+    # A non-qmt_real account cannot be probed.
+    manual = acct.create_account({"name": "人工账本", "account_type": "manual_live", "broker": "测试券商", "account_no": "22334455", "initial_cash": 10000})
+    admin_manual = client.post(f"/api/admin/bridge/accounts/{manual['id']}/probe", headers=trading.admin_headers)
+    _assert_error(admin_manual, 400, "account_type_not_allowed")
+
+    status = client.get("/api/bridge/status", headers=trading.user_headers)
+    assert status.status_code == 200
+    st = status.json()
+    assert st["qmt_probe_endpoint"] == "/api/bridge/accounts/{account_id}/probe"
+    assert {"installed", "version", "import_ok", "import_error", "terminal_detected", "ready_for_connection"} <= set(st["qmt_runtime"])
+    assert "detected_paths" not in st["qmt_runtime"] and "qmt_path" not in st["qmt_runtime"]
+    overview = client.get("/api/admin/bridge/overview", headers=trading.admin_headers)
+    assert overview.status_code == 200 and overview.json()["qmt_probe_endpoint"] == "/api/admin/bridge/accounts/{account_id}/probe"
+
+
+def test_real_qmt_adapter_through_open_bridge_fails_closed(trading, monkeypatch):
+    """Use the real QmtClient (not FakeQmtClient) end-to-end through open_bridge/broker_service."""
+
+    client = trading.client
+    aid = trading.account_id
+    monkeypatch.setattr(broker_service, "QmtClient", QmtClient)
+    assert trading.fake_state["submitted"] == []
+    body = _order_body(aid, client_order_id="real-no-terminal")
+    resp = client.post("/api/bridge/v1/orders", headers=trading.trade_headers, json=body)
+    err = _assert_error(resp, 503, "qmt_unavailable")
+    details = err["error"]["details"]
+    assert details["status"] == "failed" and details["retryable"] is False and details["may_have_reached_broker"] is False
+    assert details["order_id"] and details["client_order_id"] == "real-no-terminal"
+    assert "12345678" not in resp.text and str(trading.qmt_dir) not in resp.text and trading.trade_key["api_key"] not in resp.text
+    with db.read_conn() as conn:
+        orders = conn.execute("SELECT * FROM orders WHERE account_id=?", (aid,)).fetchall()
+        fills = conn.execute("SELECT COUNT(*) FROM fills").fetchone()[0]
+        positions = conn.execute("SELECT COUNT(*) FROM broker_positions").fetchone()[0]
+        idem = conn.execute("SELECT * FROM bridge_idempotency WHERE client_order_id='real-no-terminal'").fetchone()
+    assert len(orders) == 1 and orders[0]["status"] == "failed" and orders[0]["broker_order_id"] is None and orders[0]["filled_shares"] == 0
+    assert fills == 0 and positions == 0
+    assert idem["status"] == "failed" and idem["http_status"] == 503 and idem["error_code"] == "qmt_unavailable"
+    # Replaying the same client_order_id returns the stored failure; it never reconnects/orders.
+    replay = client.post("/api/bridge/v1/orders", headers=trading.trade_headers, json=body)
+    replay_err = _assert_error(replay, 503, "qmt_unavailable")
+    assert replay.json()["idempotent_replay"] is True and replay_err["error"]["details"]["order_id"] == details["order_id"]
+    with db.read_conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM orders WHERE account_id=?", (aid,)).fetchone()[0] == 1
+    assert trading.fake_state["submitted"] == []
+
+
+def test_real_qmt_probe_endpoint_reports_truthful_failure(trading):
+    """Probe route with the real QmtClient/probe (no monkeypatched probe) against empty userdata."""
+
+    client = trading.client
+    resp = client.post(f"/api/bridge/accounts/{trading.account_id}/probe", headers=trading.user_headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is False and body["read_only"] is True
+    assert body["orders_sent"] == 0 and body["cancels_sent"] == 0
+    assert body["account_no_masked"] == "****5678"
+    probe = body["probe"]
+    assert probe["ok"] is False and probe["connected"] is False and probe["subscribed"] is False
+    assert probe["orders_sent"] == 0 and probe["cancels_sent"] == 0
+    assert probe["stage"] in {"check_xtquant", "check_path", "load_xtquant", "create_trader", "start", "connect", "subscribe", "timeout"}
+    assert probe["error"] and probe["error"]["message"]
+    for secret in ("12345678", str(trading.qmt_dir), trading.trade_key["api_key"]):
+        assert secret not in resp.text
+    with db.read_conn() as conn:
+        # A read-only probe never writes orders/fills/broker mirror tables.
+        assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM fills").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM broker_orders").fetchone()[0] == 0

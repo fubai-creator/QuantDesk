@@ -142,7 +142,7 @@ def test_market_lite_and_meta_endpoints(tmp_path, monkeypatch):
         assert sw.status_code == 200
         assert sw.headers.get("service-worker-allowed") == "/"
         assert "no-cache" in sw.headers.get("cache-control", "")
-        assert "quantdesk-shell-v3.10.0" in sw.text
+        assert "quantdesk-shell-v3.11.0" in sw.text
         # Full payload (used in background / on data change) fills the universe and clears the flag.
         full = client.get("/api/market", headers=headers).json()
         assert full["meta"]["universe_omitted"] is False

@@ -43,6 +43,7 @@ from .config import (
 from . import db as db_module
 from . import deep as deep_engine
 from . import funds as fund_engine
+from . import high_board as high_board_engine
 from . import short_term as short_term_engine
 from .trading_calendar import is_trading_day, next_trading_day
 from .factors import breadth_from_market, compute_technicals, extract_history, prepare_market, score_market
@@ -751,6 +752,13 @@ class QuantService:
                     next_session = now.date().isoformat()
                 else:
                     next_session = next_trading_day(now.date())
+                try:
+                    high_board_data = high_board_engine.public_status(
+                        high_board_engine.update_from_market(universe, short_term_data)
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    LOG.warning("high_board update skipped: %s", exc)
+                    high_board_data = {}
                 cache = {
                     "schema": 4,
                     "version": __version__,
@@ -779,6 +787,7 @@ class QuantService:
                     "advanced": advanced,
                     "fund_advanced": fund_advanced,
                     "short_term": short_term_data,
+                    "high_board": high_board_data,
                     "fund_model": {
                         "name": "场内基金动量/流动性/盘口轮动",
                         "weights": fund_engine.FUND_FINAL_WEIGHTS,
@@ -974,6 +983,7 @@ class QuantService:
                     "action_plan": selected,
                     "advanced": advanced,
                     "short_term": cache.get("short_term") or {},
+                    "high_board": cache.get("high_board") or high_board_engine.public_status(),
                     "fund_advanced": cache.get("fund_advanced") or [],
                     "fund_model": cache.get("fund_model") or {},
                     "universe": cache["universe"] if include_universe else [],

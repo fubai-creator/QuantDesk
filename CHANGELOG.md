@@ -1,5 +1,14 @@
 # Changelog
 
+## V3.11.0 — 2026-12-31 晚 · 高标极热 C2 paper 候选 · 真实 QMT 中间人链路与验收
+
+- **C2 成为 paper 主候选**：`W1_k54`（非ST、连板≥3、热度 `k_step≥54/60`）+ `W2`（卡位新龙头）并集，W1优先去重，T+1开盘买→最早T+2收盘卖，5仓×20%、成交额排序。10万训练 +14.71%、OOS +82.71%（回撤 -11.11%、Sharpe 3.17、去最好5日 +43.54%）；1万训练 +8.00%、OOS +49.37%（回撤 -4.62%）；OOS H1/H2 10万 +44.14%/+25.96%，OOS 12个月全部为正。
+- **严格边界**：k54 阈值族 BH q=0.529、C2 并集族 q=0.146，未通过严格多重检验；2024 训练 -4.88%/-3.13%，W2 单独训练为负且贡献约 56% OOS 毛利；1万 OOS 仅成交 57/120 个事件；C2 只做 paper/影子盘，先 ≥50 笔/≥30 信号日再考虑小额人工实盘，不自动上线。
+- **高标数据管道/UI**：新增 `quantdesk/high_board.py`、`high_board_seed.py`（由研究 800 名单、640日 n_lu、2026-12-31 快照生成）；收盘刷新时更新冻结800样本的 n_lu、k_step、W1/W2 计划并持久化；盘中不覆盖、数据源失败保留上次状态；短线强势页新增 C2 paper 卡片（热度 k/60、计划、证据/缺口，auto_order=false）。新增 `tests/test_v311_high_board.py`。
+- **真实 QMT 适配与验收**：`broker_qmt.py` 阶段跟踪/真实 import 检查/只读探针/order_stock 返回码仅 >0 接受；`broker_service.py` 每账户 RLock、connect/subscribe失败 failed、order_stock 传输异常 unknown 不自动重试、跨日成交 upsert 保留历史、finite 价格校验；`open_bridge.py` 新增 `POST /api/bridge/accounts/{id}/probe`、`POST /api/admin/bridge/accounts/{id}/probe`、`qmt_runtime` 摘要；错误分类统一 qmt_unavailable/qmt_order_status_unknown。
+- **QMT 真实验收脚本**：新增 `scripts/qmt_real_acceptance.py`（probe 只读 / read 临时库同步 / order 强制确认短语+金额上限，先 probe 失败即停，不打开生产库、不自动重试、账号脱敏）与 `docs/QMT_REAL_ACCEPTANCE.md`。本机实测真实 xtquant connect 返回 -1、orders_sent=0、失败闭锁；**真机下单/撤单/部成/废单/费用未验收**，需用户自行开户/验资/报备后在 QMT 终端机器完成 probe→read→小仓 order。开放接口与外部交易默认关闭不变。
+- **版本**：3.11.0 / Android versionCode 48 / schema 14（无新迁移）；pytest **195 passed**；详见 `docs/V311_PROFIT_RESEARCH.md`、`docs/QMT_REAL_ACCEPTANCE.md`、`docs/V311_RELEASE.md`。
+
 ## V3.10.0 — 2026-12-31 晚 · 多源因子与资金流时效研究 · 大师/游资蒸馏 · 高分池可执行前瞻 · QMT 开放接口（默认关闭）
 
 - **研究先说实话**：没有找到扣费后、跨样本/样本外/多 regime 的稳健可交易 alpha；没有降低标准，也没有把 4 天 live、幸存者偏差样本或少样本回测包装成“盈利能力”。完整证据、无效结论与数据缺口见 `docs/V310_RESEARCH.md`。
