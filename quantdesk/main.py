@@ -43,6 +43,7 @@ from .config import DATA_DIR, DEFAULT_SETTINGS, DISCLAIMER, DEEP_LABELS, DEEP_WE
 from .llm import LLMError, llm_status, update_llm_config
 from .market import is_trading_time, iso_now, market_status, now_cn
 from .service import QuantServiceError, clean_settings, get_service, load_settings, save_settings
+from .trading_calendar import is_trading_day
 
 LOG = logging.getLogger("quantdesk.api")
 _log_handlers: list[logging.Handler] = [logging.StreamHandler()]
@@ -85,13 +86,13 @@ def _automation_worker(stop_event: threading.Event) -> None:
 
 
 def _auto_sim_target_date(now) -> str:
-    """Last completed mainland weekday (holidays are handled by the market-cache check)."""
+    """Last completed mainland trading session, using the shared holiday calendar."""
 
     d = now.date()
-    if now.weekday() < 5 and (now.hour, now.minute) >= (15, 5):
+    if is_trading_day(d) and (now.hour, now.minute) >= (15, 5):
         return d.isoformat()
     d = d - timedelta(days=1)
-    while d.weekday() >= 5:
+    while not is_trading_day(d):
         d = d - timedelta(days=1)
     return d.isoformat()
 
@@ -445,6 +446,7 @@ app.mount("/assets", StaticFiles(directory=str(WEB_DIR)), name="assets")
 class SettingsRequest(BaseModel):
     capital: float = Field(ge=1_000, le=1_000_000_000)
     max_position_pct: float = Field(ge=5, le=100)
+    max_exposure_pct: float = Field(70.0, ge=10, le=100)
     max_positions: int = Field(ge=1, le=10)
     risk_per_trade_pct: float = Field(ge=0.1, le=5)
     reward_risk_ratio: float = Field(ge=1, le=5)

@@ -747,7 +747,7 @@ def apply_market_sentiment(breadth: dict[str, Any], extra: dict[str, Any]) -> di
     b["micro_sentiment"] = extra
     if temp >= 70:
         regime, label, multiplier = "risk_on", "情绪进攻", 1.0
-        advice = "赚钱效应扩散，可按策略正常仓位；仍禁止追高和满仓单票。"
+        advice = "赚钱效应扩散，可按自身风险预算参与；追高与集中仓位不是一律禁止，但应结合位置、筹码与止损控制节奏。"
     elif temp >= 50:
         regime, label, multiplier = "neutral", "震荡均衡", 0.75
         advice = "结构性行情，控制总仓位，只做评分靠前且量价确认的标的。"
@@ -756,7 +756,7 @@ def apply_market_sentiment(breadth: dict[str, Any], extra: dict[str, Any]) -> di
         advice = "赚钱效应偏弱，降低单笔风险预算，聚焦最强相对强度，不抄弱势股。"
     else:
         regime, label, multiplier = "risk_off", "冰点防守", 0.40
-        advice = "普跌/冰点：只允许小仓逆势试错或等待情绪修复；不摊低成本、不追高，优先保住本金。"
+        advice = "普跌/冰点：以防守为主，小仓试错或等待情绪修复；避免摊低成本，优先保住本金。"
     b.update({"regime": regime, "regime_label": label, "risk_multiplier": multiplier, "advice": advice})
     return b
 
@@ -1004,6 +1004,14 @@ def compute_chip_and_cost(history: pd.DataFrame, flow_rows: list[dict[str, Any]]
     q50 = float(centers[min(bins - 1, int(np.searchsorted(cdf, 0.50)))])
     q95 = float(centers[min(bins - 1, int(np.searchsorted(cdf, 0.95)))])
     conc90 = (q95 - q05) / q50 * 100.0 if q50 > 0 else 0.0
+    # V3.14: high profit-ratio is not equally risky at every price position.  Add the
+    # share of chips in the lower third of the 90% chip range and the current price
+    # position inside the 160-day high/low range; the service combines these with
+    # run-up / extension to separate "low breakout with locked chips" from
+    # "extended run with dispersed chips and little bottom support".
+    bottom_cut = q05 + 0.35 * (q95 - q05)
+    bottom_chip_pct = float(np.sum(chips[centers <= bottom_cut]) * 100.0)
+    price_position_pct = ((current_price - pmin) / (pmax - pmin) * 100.0) if pmax > pmin else 50.0
     # ---- chip factor score ----
     cost_u = float(np.interp(main_premium if main_premium is not None else 0.0, [-15, -8, -3, 0, 3, 8, 15, 25, 40], [0, 20, 45, 80, 100, 96, 78, 42, 8]))
     profit_u = float(np.interp(profit_ratio, [0, 10, 25, 40, 55, 70, 85, 95, 100], [15, 25, 45, 70, 88, 100, 95, 72, 40]))
@@ -1065,6 +1073,10 @@ def compute_chip_and_cost(history: pd.DataFrame, flow_rows: list[dict[str, Any]]
         "profit_ratio_pct": round(profit_ratio, 1),
         "overhead_supply_pct": round(max(0.0, 100.0 - profit_ratio), 1),
         "concentration90_width_pct": round(conc90, 1),
+        "bottom_chip_pct": round(bottom_chip_pct, 1),
+        "price_position_pct": round(price_position_pct, 1),
+        "bottom_chip_rule": "筹码分布 q05–q95 价格带下三分之一的筹码权重（越高=底部筹码越多）",
+        "price_position_rule": "现价在近160个交易日高低区间中的位置（0=区间低点，100=区间高点）",
         "chip_price_range": [round(float(centers[0]), 3), round(float(centers[-1]), 3)],
         "chip_poc_price": round(float(centers[int(np.argmax(chips))]), 3),
         "distribution": [{"price": round(float(p), 3), "weight_pct": round(float(w) * 100.0, 3)} for p, w in zip(centers, chips)],

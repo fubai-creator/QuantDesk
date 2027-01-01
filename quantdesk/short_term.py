@@ -259,7 +259,7 @@ def build_short_term(
             if ret5 is not None and ret5 >= 18:
                 risks.append(f"5日涨幅 {ret5:.1f}%偏大")
             if chg is not None and chg >= 7:
-                risks.append(f"今日涨幅 {chg:.1f}%偏大·不追高")
+                risks.append(f"今日涨幅 {chg:.1f}%偏大·追入需等确认")
             if ext is not None and ext >= 15:
                 risks.append(f"偏离20日线 {ext:.0f}%")
             if hsl is not None and hsl >= 22:

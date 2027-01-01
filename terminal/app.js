@@ -17,6 +17,7 @@
     accountSyncing: false,
     accountsLoading: false,
     view: "terminal",
+    pageScroll: {},
     factorTab: "orderflow",
     screenerTab: "picks",
     screenerLimit: 25,
@@ -137,8 +138,8 @@
   // public HTTPS endpoint and only needs an explicit URL for a private/LAN deployment.
   const DEFAULT_REMOTE_BASE = "https://quantai.dpdns.org";
   const LEGACY_QUICK_TUNNEL_RE = /\.trycloudflare\.com$/i;
-const APP_VERSION = "3.13.0";
-const APP_VERSION_CODE = 50;
+const APP_VERSION = "3.14.0";
+const APP_VERSION_CODE = 51;
   // ---------------- V3.9.4 device UI preferences (local to this browser / APK install) ----------------
   const UI_PREFS_KEY = "quantdesk_ui_prefs_v1";
   const UI_MOTION_VALUES = ["soft", "lite", "off"];
@@ -360,7 +361,7 @@ const APP_VERSION_CODE = 50;
     selected: ["试错候选", "sig-selected"],
     qualified: ["合格 · 候补", "sig-qualified"],
     qualified_no_lot: ["合格 · 一手超预算", "sig-qualified_no_lot"],
-    watch: ["观察 · 不追高", "sig-watch"],
+    watch: ["观察 · 等确认", "sig-watch"],
     below_threshold: ["低于分数门槛", "sig-below"],
     fund_watch: ["场内基金 · 模型关注", "sig-qualified"],
   };
@@ -574,7 +575,10 @@ const APP_VERSION_CODE = 50;
     $("acctRiskBudget").textContent = fmtMoney(sum.effective_risk_budget, 0);
     $("acctMaxPositions").textContent = `${sum.effective_max_positions} 只`;
     $("acctHeadline").textContent = sum.headline;
-    $("formulaText").textContent = `${d.strategy.final_formula || "综合分 = 基础×50% + 技术×15% + 订单流×15% + 大单成本/获利×10% + 筹码×5% + 情绪×5%"} · S/A/B/C 等级只是研究质量分级，不是上涨概率或买入评级`;
+    if ($("mbTemp")) $("mbTemp").textContent = `${fmtNum(b.temperature, 1)} · ${b.regime_label}`;
+    if ($("mbBreadth")) $("mbBreadth").textContent = `${b.advancing.toLocaleString()} / ${b.declining.toLocaleString()}`;
+    if ($("mbPlan")) $("mbPlan").textContent = `${sum.selected_count}只 · ${fmtPct(sum.planned_weight_pct, 1)}`;
+    $("formulaText").textContent = `${d.strategy.final_formula || "综合分 = 基础×50% + 技术×15% + 订单流×15% + 大单成本/获利×10% + 筹码×5% + 情绪×5%"} · 执行分 = 综合分 − 风险扣分（短线急涨 + 筹码结构，软扣分）· S/A/B/C 是研究质量等级，不是上涨概率或买入评级`;
 
     const state = $("marketState");
     state.classList.toggle("is-open", d.market_status.state === "open");
@@ -588,7 +592,7 @@ const APP_VERSION_CODE = 50;
     if (x.status === "no_session") return "待交易日历";
     if (x.status === "done") {
       if (x.limit_up_open) return "开盘涨停 · 不可买";
-      if (x.gap_too_high) return "高开>5% · 保守不追（>7%为硬护栏）";
+    if (x.gap_too_high) return "高开>5% · 保守观察（>7%为默认放弃阈值）";
       return "已核对";
     }
     return x.status || "—";
@@ -663,7 +667,7 @@ const APP_VERSION_CODE = 50;
       const ics = Object.entries(hsm.rank_ic_by_day || {}).map(([d, v]) => `${String(d).slice(5)} ${num(v) == null ? "—" : (num(v) >= 0 ? "+" : "") + fmtNum(v, 3)}`).join(" · ");
       const partialDays = Array.isArray(hcov.partial_entry_days) ? hcov.partial_entry_days : [];
       highScoreHtml = `<div class="sr-highscore">
-        <div class="sr-subhead"><div><h4>高分池 · 每日前60（最后快照）</h4><p>这栏专门回答“高分股是否更会涨”：高分池是研究质量排名，不是涨幅保证。原始综合分Top5可能含不可执行/过热标的；可执行子集按 execution_ok 过滤，可执行Top5按 action_score 排名。数据不完整的入场日不计入统计。</p></div><span class="sr-submeta">已评估 ${hcov.evaluated_t1 ?? 0} 只 · 可执行 ${hcov.execution_ok_events ?? 0} 只（${execPct}%）· ${hcov.entry_days ?? 0} 个完整入场日 · 待核对/补齐 ${hcov.pending ?? 0} 只${partialDays.length ? ` · 不完整 ${partialDays.length} 日` : ""}</span></div>
+        <div class="sr-subhead"><div><h4>高分池 · 每日前60（最后快照）</h4><p>这栏专门回答“高分股是否更会涨”：高分池是研究质量排名，不是涨幅保证。原始综合分Top5可能含不可执行/风险扣分偏高的标的；可执行子集按 execution_ok 过滤，可执行Top5按 action_score 排名。数据不完整的入场日不计入统计。</p></div><span class="sr-submeta">已评估 ${hcov.evaluated_t1 ?? 0} 只 · 可执行 ${hcov.execution_ok_events ?? 0} 只（${execPct}%）· ${hcov.entry_days ?? 0} 个完整入场日 · 待核对/补齐 ${hcov.pending ?? 0} 只${partialDays.length ? ` · 不完整 ${partialDays.length} 日` : ""}</span></div>
         <div class="sr-kpis">
           <div class="sr-kpi"><small>最早可实现：T+1开→T+2收（毛）</small><strong class="${toneCls(ht2.avg_pct)}">${pct(ht2.avg_pct)}</strong><span>10万净 ${pct(ht2n10.avg_pct)} · 1万净 ${pct(ht2n1.avg_pct)} · n=${ht2.n ?? 0} · 最差 ${pct(ht2.worst_pct)}</span></div>
           <div class="sr-kpi"><small>可执行高分池 · 入场日开→收</small><strong class="${toneCls(hexec.avg_pct)}">${pct(hexec.avg_pct)}</strong><span>execution_ok 子集 · 胜率 ${hexec.win_rate_pct == null ? "—" : fmtNum(hexec.win_rate_pct, 1) + "%"} · n=${hexec.n ?? 0}${hex5t2n10.n ? ` · 可实现2日净(10万) ${pct(hex5t2n10.avg_pct)}` : ""}</span></div>
@@ -770,16 +774,22 @@ const APP_VERSION_CODE = 50;
       return chipHtml(item.reason || "基金未入池", "sig-filtered");
     }
     if (item.execution_ok && item.final_score !== null) return chipHtml("通过执行门槛", "sig-qualified");
-    if (item.eligible && item.final_score !== null) return chipHtml("高分观察 · 不追", "sig-watch");
+    if (item.eligible && item.final_score !== null) return chipHtml("高分观察 · 等确认", "sig-watch");
     if (item.eligible) return chipHtml("因子入池", "sig-eligible");
     return chipHtml(item.reason || "未入池", "sig-filtered");
+  }
+  function gradeBadgeHtml(grade, cls = "mini-grade", label = "研究质量评级") {
+    const g = String(grade || "").trim().toUpperCase();
+    if (!["S", "A", "B", "C"].includes(g)) return "";
+    const tip = `${label} ${g}：按执行分分档，只是研究质量/纪律排序，不是上涨概率或买入评级`;
+    return `<span class="${cls} g-${g}" title="${esc(tip)}" aria-label="${esc(label)} ${g}">${g}</span>`;
   }
   function advScoreExecHtml(item) {
     const action = num(item?.action_score), over = num(item?.overheat_penalty);
     if (action === null && over === null) return "";
     const parts = [];
     if (action !== null) parts.push(`执行 ${action.toFixed(1)}`);
-    if (over !== null) parts.push(`过热扣 ${over.toFixed(1)}`);
+    if (over !== null) parts.push(`风险扣 ${over.toFixed(1)}`);
     return parts.length ? `<span class="score-exec">${esc(parts.join(" · "))}</span>` : "";
   }
   function advRiskCellHtml(item, max = 2) {
@@ -801,9 +811,9 @@ const APP_VERSION_CODE = 50;
     let total;
     if (fund) {
       const fundModel = num(item.final_score) !== null;
-      total = `<span class="score-main"><strong>${score === null ? "—" : score.toFixed(1)}</strong>${item.signal_grade ? `<span class="mini-grade g-${esc(item.signal_grade)}">${esc(item.signal_grade)}</span>` : ""}</span><span class="score-sub" title="${fundModel ? `基金五因子 ${fmtNum(item.quant_score, 1)} · 技术 ${fmtNum(item.technical_score, 1)} · 盘口主动买卖 ${fmtNum(item.order_flow_score, 1)} · 成本热力 ${fmtNum(item.chip_score, 1)}；不含PE/PB、个股主力四档与新闻` : "基金量化分；尚未进入模型精选20"}">${fundModel ? `基${fmtNum(item.quant_score, 1)} 技${fmtNum(item.technical_score, 1)} 盘${fmtNum(item.order_flow_score, 1)} 本${fmtNum(item.chip_score, 1)}` : `量化分 ${fmtNum(item.quant_score, 1)} · 基金因子`}</span>`;
+      total = `<span class="score-main"><strong>${score === null ? "—" : score.toFixed(1)}</strong>${gradeBadgeHtml(item.signal_grade)}</span><span class="score-sub" title="${fundModel ? `基金五因子 ${fmtNum(item.quant_score, 1)} · 技术 ${fmtNum(item.technical_score, 1)} · 盘口主动买卖 ${fmtNum(item.order_flow_score, 1)} · 成本热力 ${fmtNum(item.chip_score, 1)}；不含PE/PB、个股主力四档与新闻` : "基金量化分；尚未进入模型精选20"}">${fundModel ? `基${fmtNum(item.quant_score, 1)} 技${fmtNum(item.technical_score, 1)} 盘${fmtNum(item.order_flow_score, 1)} 本${fmtNum(item.chip_score, 1)}` : `量化分 ${fmtNum(item.quant_score, 1)} · 基金因子`}</span>`;
     } else if (adv) {
-      total = `<span class="score-main"><strong>${score === null ? "—" : score.toFixed(1)}</strong>${item.signal_grade ? `<span class="mini-grade g-${esc(item.signal_grade)}">${esc(item.signal_grade)}</span>` : ""}</span>${advScoreExecHtml(item)}<span class="score-sub" title="基础六因子 ${fmtNum(item.quant_score, 1)} · 技术/价格行为 ${fmtNum(item.technical_score, 1)} · 订单流 ${fmtNum(item.order_flow_score, 1)} · 大单平均成本/获利 ${fmtNum(item.smart_money_score, 1)} · 筹码成本 ${fmtNum(item.chip_score, 1)} · 公告情绪 ${fmtNum(item.news_score, 1)}">技${fmtNum(item.technical_score, 1)} 流${fmtNum(item.order_flow_score, 1)} 盈${fmtNum(item.smart_money_score, 1)} 情${fmtNum(item.news_score, 1)}</span>`;
+      total = `<span class="score-main"><strong>${score === null ? "—" : score.toFixed(1)}</strong>${gradeBadgeHtml(item.signal_grade)}</span>${advScoreExecHtml(item)}<span class="score-sub" title="基础六因子 ${fmtNum(item.quant_score, 1)} · 技术/价格行为 ${fmtNum(item.technical_score, 1)} · 订单流 ${fmtNum(item.order_flow_score, 1)} · 大单平均成本/获利 ${fmtNum(item.smart_money_score, 1)} · 筹码成本 ${fmtNum(item.chip_score, 1)} · 公告情绪 ${fmtNum(item.news_score, 1)}">技${fmtNum(item.technical_score, 1)} 流${fmtNum(item.order_flow_score, 1)} 盈${fmtNum(item.smart_money_score, 1)} 情${fmtNum(item.news_score, 1)}</span>`;
     } else {
       total = `<span class="score-main"><strong style="color:${item.eligible ? "#d8b16e" : "#697b91"}">${score === null ? "—" : score.toFixed(1)}</strong></span><span class="score-sub">${item.eligible ? "六因子量化分" : "基础过滤未入池"}</span>`;
     }
@@ -870,9 +880,9 @@ const APP_VERSION_CODE = 50;
     const chip = adv ? statusChipForAdv(item) : statusChipForUniverse(item);
     const rowCls = adv && item.strategy_status === "selected" ? "row-selected" : (adv && !item.execution_ok ? "row-watch" : "");
     const scoreBlock = fund
-      ? `<strong>${score === null ? "—" : score.toFixed(1)}</strong>${item.signal_grade ? `<span class="mini-grade g-${esc(item.signal_grade)}">${esc(item.signal_grade)}</span>` : ""}<small>基金五因子 基${fmtNum(item.quant_score, 1)} · 技${fmtNum(item.technical_score, 1)} · 盘${fmtNum(item.order_flow_score, 1)} · 本${fmtNum(item.chip_score, 1)}</small>`
+      ? `<strong>${score === null ? "—" : score.toFixed(1)}</strong>${gradeBadgeHtml(item.signal_grade)}<small>基金五因子 基${fmtNum(item.quant_score, 1)} · 技${fmtNum(item.technical_score, 1)} · 盘${fmtNum(item.order_flow_score, 1)} · 本${fmtNum(item.chip_score, 1)}</small>`
       : adv
-      ? `<strong>${score === null ? "—" : score.toFixed(1)}</strong>${item.signal_grade ? `<span class="mini-grade g-${esc(item.signal_grade)}">${esc(item.signal_grade)}</span>` : ""}${advScoreExecHtml(item)}<small>技术技${fmtNum(item.technical_score, 1)} · 订单流${fmtNum(item.order_flow_score, 1)} · 大单盈利${fmtNum(item.smart_money_score, 1)} · 情绪${fmtNum(item.news_score, 1)}</small>`
+      ? `<strong>${score === null ? "—" : score.toFixed(1)}</strong>${gradeBadgeHtml(item.signal_grade)}${advScoreExecHtml(item)}<small>技术技${fmtNum(item.technical_score, 1)} · 订单流${fmtNum(item.order_flow_score, 1)} · 大单盈利${fmtNum(item.smart_money_score, 1)} · 情绪${fmtNum(item.news_score, 1)}</small>`
       : `<strong style="color:${item.eligible ? "#d8b16e" : "#7b8ea6"}">${score === null ? "—" : score.toFixed(1)}</strong><small>${item.eligible ? "六因子量化分" : esc(item.reason || "基础过滤未入池")}</small>`;
     const showFactors = adv || fund || item.eligible;
     const factorHtml = showFactors
@@ -884,7 +894,7 @@ const APP_VERSION_CODE = 50;
     return `<div class="screener-card ${rowCls}" data-open-symbol="${esc(item.symbol)}" role="button" tabindex="0" aria-label="打开 ${esc(item.name)} 详情">
       <div class="sc-top"><span class="rank-num ${rank <= 3 ? "rank-top" : ""}">${String(rank).padStart(2, "0")}</span><div class="sc-name">${baseNameHtml(item)}</div><div class="sc-quote"><strong class="price-main">${fmtNum(item.price, 2)}</strong><span class="chg-pct ${cls}">${fmtSignedPct(item.change_pct, 2)}</span></div></div>
       <div class="sc-score-row"><div class="sc-score">${scoreBlock}</div><div class="sc-chip">${chip}</div></div>
-      ${adv ? `<div class="sc-risk-row">${advRiskChipsHtml(item, 4)}</div>` : ""}
+      ${adv ? `<div class="sc-risk-row">${advRiskChipsHtml(item, 2)}</div>` : ""}
       ${factorHtml}
       <div class="sc-metrics">
         <div><small>${fund ? "主动买盘 / 委比" : "主力净流入 / 净占比"}</small><strong class="${fund ? ((raw.active_buy_ratio ?? 0.5) >= 0.5 ? "up-text" : "down-text") : flowCls}">${flowMain}</strong><span>${flowSub}</span></div>
@@ -930,7 +940,8 @@ const APP_VERSION_CODE = 50;
     const rows = mobile ? rowsAll.slice((page - 1) * SCREENER_MOBILE_SIZE, page * SCREENER_MOBILE_SIZE) : rowsAll.slice(0, S.screenerLimit);
     $("tabPicksCount").textContent = d.advanced.filter((x) => x.execution_ok).length;
     $("tabTopCount").textContent = d.advanced.length;
-    $("tabUniverseCount").textContent = d.universe.length.toLocaleString();
+    const universeCount = d.universe.length || ((Number(d.meta?.stock_count) || 0) + (Number(d.meta?.fund_count) || 0));
+    $("tabUniverseCount").textContent = universeCount.toLocaleString();
     $("tabFundsCount").textContent = (d.fund_advanced || []).length;
     $$("#screenerTabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     $("screenerSub").textContent = `沪深A股 ${d.meta.stock_count.toLocaleString()} + 场内基金 ${d.meta.fund_count.toLocaleString()} → A股深研 ${d.meta.technical_shortlist} / 基金精选 ${d.meta.fund_shortlist} → A股可执行 ${d.summary.selected_count}`;
@@ -952,8 +963,8 @@ const APP_VERSION_CODE = 50;
     if ($("screenerNextBtn")) $("screenerNextBtn").disabled = page >= pageCount;
     const sortLabel = S.screenerSortKey === "default" ? "" : ` · 按${SCREENER_SORT_LABELS[S.screenerSortKey]}${S.screenerSortDir === "asc" ? "升序" : "降序"}`;
     const desc = {
-      picks: "通过全部执行门槛（质量/资金/技术/估值弹性），按入选优先、执行分（综合−过热）降序；过热/追高标的执行分被扣减",
-      top60: "量化初筛前60名，含高分但过热/亏损/资金流不合格的观察标的",
+      picks: "通过全部执行门槛（质量/资金/技术/估值弹性），按入选优先、执行分（综合−风险扣分）降序；短线急涨/高位筹码结构风险标的执行分被扣减",
+      top60: "量化初筛前60名，含高分但风险扣分偏高/亏损/资金流不合格的观察标的",
       funds: "场内ETF/LOF/REITs独立模型：五因子+技术+盘口+成本热力；不含PE/PB、个股四档与个股新闻，不混入A股计划",
       universe: "沪深A股 + 场内基金全量；未入池标的列出基础过滤原因",
       flow: "可交易池内按当日主力净流入额降序",
@@ -2122,7 +2133,7 @@ const APP_VERSION_CODE = 50;
       const flowOpt = sortSel.querySelector('option[value="flow"]');
       if (flowOpt) { flowOpt.hidden = fund; flowOpt.disabled = fund; }
       if (fund && S.marketSort === "flow") { S.marketSort = "score"; sortSel.value = "score"; }
-      if (sortSel.options[0]) sortSel.options[0].textContent = fund ? "按基金模型分 / 量化分" : "按执行分（综合−过热）/ 量化分";
+    if (sortSel.options[0]) sortSel.options[0].textContent = fund ? "按基金模型分 / 量化分" : "按执行分（综合−风险扣分）/ 量化分";
     }
   }
   function marketInitialRows() {
@@ -2130,6 +2141,38 @@ const APP_VERSION_CODE = 50;
   }
   function marketRowsHtml(rows, start, end, origin) {
     return rows.slice(start, end).map((x, i) => tableRowHtml(x, start + i + 1, origin)).join("");
+  }
+  function marketCardHtml(item, rank, origin) {
+    const adv = origin === "advanced", fund = origin === "fund" || item.asset_class === "fund";
+    const raw = (adv || fund) ? (item.raw || {}) : (item.raw && Object.keys(item.raw).length ? item.raw : item);
+    const score = adv ? num(item.final_score) : (fund ? num(item.final_score ?? item.quant_score) : num(item.quant_score));
+    const action = adv ? num(item.action_score) : null;
+    const cls = pctClass(item.change_pct);
+    const flow = num(raw.main_net_wan ?? item.main_net_wan);
+    const flowCls = fund ? ((raw.active_buy_ratio ?? 0.5) >= 0.5 ? "up-text" : "down-text") : pctClass(flow);
+    const flowTxt = fund ? `${fmtNum((raw.active_buy_ratio ?? 0) * 100, 1)}%` : fmtFlow(flow);
+    const chip = adv ? statusChipForAdv(item) : statusChipForUniverse(item);
+    const rowCls = adv && item.strategy_status === "selected" ? "row-selected" : (adv && !item.execution_ok ? "row-watch" : "");
+    const riskRow = adv ? advRiskChipsHtml(item, 2) : "";
+    return `<div class="screener-card market-mobile-card ${rowCls}" data-open-symbol="${esc(item.symbol)}" role="button" tabindex="0" aria-label="打开 ${esc(item.name)} 详情">
+      <div class="mc-top">
+        <span class="rank-num ${rank <= 3 ? "rank-top" : ""}">${String(rank).padStart(2, "0")}</span>
+        <div class="mc-name">${baseNameHtml(item)}</div>
+        <div class="mc-quote"><strong class="price-main">${fmtNum(item.price, 2)}</strong><span class="chg-pct ${cls}">${fmtSignedPct(item.change_pct, 2)}</span></div>
+      </div>
+      <div class="mc-mid">
+        <div class="mc-score"><strong>${score === null ? "—" : score.toFixed(1)}</strong>${gradeBadgeHtml(item.signal_grade)}${adv && action !== null ? `<span class="mc-exec">执行 ${action.toFixed(1)}</span>` : ""}<small>${adv ? "综合分" : "量化分"}</small></div>
+        <div class="mc-metrics">
+          <div><small>${fund ? "主动买盘" : "主力净流入"}</small><strong class="${flowCls}">${flowTxt}</strong></div>
+          <div><small>成交额</small><strong>${fmtAmount(raw.turnover_yi ?? item.turnover_yi)}</strong></div>
+          <div><small>换手率</small><strong>${fmtNum(raw.turnover_rate ?? item.turnover_rate, 2)}%</strong></div>
+        </div>
+      </div>
+      <div class="mc-foot">${chip}${riskRow}</div>
+    </div>`;
+  }
+  function marketCardsHtml(rows, start, end, origin) {
+    return rows.slice(start, end).map((x, i) => marketCardHtml(x, start + i + 1, origin)).join("");
   }
   function updateMarketFoot() {
     const el = $("marketFoot"); if (!el) return;
@@ -2151,11 +2194,12 @@ const APP_VERSION_CODE = 50;
     if (!viewEl?.classList.contains("active") || pane?.hidden) return;
     const rows = MARKET_VIEW.rows, cap = Math.min(MARKET_RENDER_MAX, rows.length);
     if (!rows.length || MARKET_VIEW.shown >= cap) return;
-    const body = $("marketTableBody"); if (!body) return;
+    const mobile = window.matchMedia("(max-width: 800px)").matches;
+    const body = $(mobile ? "marketCards" : "marketTableBody"); if (!body) return;
     const rect = body.getBoundingClientRect();
     if (rect.bottom > window.innerHeight + 140) return;
     const start = MARKET_VIEW.shown, end = Math.min(cap, start + MARKET_BATCH_SIZE);
-    const html = marketRowsHtml(rows, start, end, MARKET_VIEW.origin);
+    const html = mobile ? marketCardsHtml(rows, start, end, MARKET_VIEW.origin) : marketRowsHtml(rows, start, end, MARKET_VIEW.origin);
     if (html) body.insertAdjacentHTML("beforeend", html);
     MARKET_VIEW.shown = end;
     updateMarketFoot();
@@ -2164,13 +2208,21 @@ const APP_VERSION_CODE = 50;
   function renderMarketView(options = {}) {
     const d = S.data || {};
     syncMarketChrome();
-    const marketKey = `${marketDataSignature()}|${S.marketMode}|${S.marketQuery}|${S.marketSort}|${(d.universe || []).length}|${d?.meta?.universe_omitted ? 1 : 0}`;
-    if (!options.force && S.marketRenderedKey === marketKey && $("marketTableBody")?.children.length) return;
+    const mobile = window.matchMedia("(max-width: 800px)").matches;
+    const marketKey = `${marketDataSignature()}|${S.marketMode}|${S.marketQuery}|${S.marketSort}|${(d.universe || []).length}|${d?.meta?.universe_omitted ? 1 : 0}|${mobile ? "m" : "d"}`;
+    const tableWrap = document.querySelector(".market-table-wrap"), cardsEl = $("marketCards");
+    const hint = document.querySelector("#view-market .mobile-scroll-hint");
+    if (tableWrap) tableWrap.hidden = mobile;
+    if (cardsEl) cardsEl.hidden = !mobile;
+    if (hint) hint.hidden = mobile;
+    const hasContent = mobile ? cardsEl?.children.length : $("marketTableBody")?.children.length;
+    if (!options.force && S.marketRenderedKey === marketKey && hasContent) return;
     S.marketRenderedKey = marketKey;
     const fundView = isFundMarketMode();
     if (d?.meta?.universe_omitted && !(d.universe || []).length && ["all", "eligible", "fund_all"].includes(S.marketMode)) {
       if (!S.universeLoading) loadUniverse();
       $("marketTableBody").innerHTML = `<tr class="table-empty-row"><td colspan="12">正在后台载入${fundView ? "场内基金池" : "全市场A股"}，请稍候…</td></tr>`;
+      if (cardsEl) cardsEl.innerHTML = `<div class="sc-empty">正在后台载入${fundView ? "场内基金池" : "全市场A股"}…</div>`;
       $("marketFoot").textContent = `正在后台载入${fundView ? "场内基金池" : "全市场A股股票池"}（精简包约1.6MB，仅首次打开需要）…`;
       MARKET_VIEW.rows = []; MARKET_VIEW.shown = 0; MARKET_VIEW.labels = "";
       return;
@@ -2197,8 +2249,14 @@ const APP_VERSION_CODE = 50;
     MARKET_VIEW.rows = rows; MARKET_VIEW.origin = origin; MARKET_VIEW.labels = MARKET_LABELS[S.marketMode] || "";
     MARKET_VIEW.mode = S.marketMode; MARKET_VIEW.query = S.marketQuery; MARKET_VIEW.sort = key;
     MARKET_VIEW.shown = showCount;
-    const html = marketRowsHtml(rows, 0, showCount, origin);
-    $("marketTableBody").innerHTML = html || `<tr class="table-empty-row"><td colspan="12">没有符合筛选条件的品种。</td></tr>`;
+    if (mobile) {
+      const html = marketCardsHtml(rows, 0, showCount, origin);
+      if (cardsEl) cardsEl.innerHTML = html || `<div class="sc-empty">没有符合筛选条件的品种。</div>`;
+    } else {
+      const html = marketRowsHtml(rows, 0, showCount, origin);
+      $("marketTableBody").innerHTML = html || `<tr class="table-empty-row"><td colspan="12">没有符合筛选条件的品种。</td></tr>`;
+      if (cardsEl) cardsEl.innerHTML = "";
+    }
     updateMarketFoot();
     scheduleMarketMoreCheck();
   }
@@ -2207,6 +2265,12 @@ const APP_VERSION_CODE = 50;
   // V3.9.3 navigation polish: one gliding active indicator + gentle view transitions. The nav
   // buttons themselves only change colour; no per-item highlight or tap flash.
   const NAV_ORDER = ["terminal", "select", "ai", "trade", "profile"];
+  function initCompactDetails() {
+    if (window.matchMedia?.("(min-width: 801px)").matches) return;
+    for (const id of ["marketDetails", "deepDetails", "deepMethodDetails"]) {
+      const el = $(id); if (el) el.open = false;
+    }
+  }
   let NAV_GLIDER_READY = false;
   function positionNavGlider(instant = false) {
     const nav = document.querySelector(".side-nav"), glider = nav?.querySelector(".nav-glider");
@@ -2277,6 +2341,7 @@ const APP_VERSION_CODE = 50;
   }
   function renderTabsActive() {
     const view = VIEW_META[S.view] ? S.view : "terminal";
+    if (document.documentElement) document.documentElement.dataset.activeView = view;
     $$(".nav-item[data-view]").forEach((b) => {
       const on = b.dataset.view === view;
       b.classList.toggle("active", on);
@@ -2303,15 +2368,47 @@ const APP_VERSION_CODE = 50;
     const main = document.querySelector(".main-area");
     requestAnimationFrame(() => positionNavGlider(main?.dataset.navSource === "boot"));
   }
+  // V3.14: remember each page/sub-tab's own scroll position. Switching pages used to call
+  // window.scrollTo(0) every time, so coming back always lost the reader's place.
+  let PAGE_SCROLL_RESTORE_TOKEN = 0;
+  function pageScrollKey(view = S.view, selectTab = S.selectTab, tradeTab = S.tradeTab) {
+    if (view === "select") return `select:${selectTab || "market"}`;
+    if (view === "trade") return `trade:${tradeTab || "rules"}`;
+    return String(view);
+  }
+  function savePageScroll(view = S.view, selectTab = S.selectTab, tradeTab = S.tradeTab) {
+    if (!VIEW_META[view]) return;
+    S.pageScroll = S.pageScroll || {};
+    S.pageScroll[pageScrollKey(view, selectTab, tradeTab)] = Math.max(0, Math.round(window.scrollY || 0));
+  }
+  function restorePageScroll(view, key = pageScrollKey(view)) {
+    const target = Math.max(0, Math.round((S.pageScroll || {})[key] || 0));
+    const token = ++PAGE_SCROLL_RESTORE_TOKEN;
+    const apply = (attempt = 0) => {
+      if (token !== PAGE_SCROLL_RESTORE_TOKEN || S.view !== view) return;
+      const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      const y = Math.min(target, maxY);
+      window.scrollTo({ top: y, behavior: "instant" });
+      if (target > maxY + 4 && attempt < 14) {
+        // Mobile cards/batches may still be lazy-loading; ask for another batch and re-apply.
+        try {
+          if (view === "select" && S.selectTab === "market") maybeLoadMoreMarketRows();
+        } catch (_) { /* ignore */ }
+        window.setTimeout(() => apply(attempt + 1), 28);
+      }
+    };
+    requestAnimationFrame(() => requestAnimationFrame(() => apply(0)));
+  }
   function setSelectTab(tab) {
     if (!["market", "factors", "short"].includes(tab)) return;
+    if (VIEW_META[S.view]) savePageScroll(S.view, S.selectTab, S.tradeTab);
     S.selectTab = tab;
     if (S.view !== "select") S.view = "select";
     renderTabsActive();
     if (tab === "market") { loadUniverse(); renderMarketView(); }
     else if (tab === "factors") renderFactorView();
     else renderShortTerm();
-    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
+    restorePageScroll("select", pageScrollKey("select", tab, S.tradeTab));
   }
   function enterTradeTab(tab) {
     if (tab === "rules") {
@@ -2332,16 +2429,18 @@ const APP_VERSION_CODE = 50;
   }
   function setTradeTab(tab) {
     if (!["rules", "strategies", "sim", "review", "paper", "bridge"].includes(tab)) return;
+    if (VIEW_META[S.view]) savePageScroll(S.view, S.selectTab, S.tradeTab);
     if (tab === "paper") S.paperListOnly = false;
     if (tab === "sim") S.simListOnly = false;
     S.tradeTab = tab;
     if (S.view !== "trade") S.view = "trade";
     renderTabsActive();
     enterTradeTab(tab);
-    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
+    restorePageScroll("trade", pageScrollKey("trade", S.selectTab, tab));
   }
   function switchView(view, options = {}) {
     const previousView = VIEW_META[S.view] ? S.view : null;
+    if (previousView) savePageScroll(previousView, S.selectTab, S.tradeTab);
     let module = view, selectTab = null, tradeTab = null;
     if (VIEW_ALIASES[view]) {
       module = VIEW_ALIASES[view][0];
@@ -2427,7 +2526,7 @@ const APP_VERSION_CODE = 50;
     }
     if (module === "terminal" && !S.signalReviewLoaded && !S.signalReviewBusy) loadSignalReview();
     if (module === "select") loadUniverse();
-    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
+    restorePageScroll(module, pageScrollKey(module, S.selectTab, S.tradeTab));
     updateSwipeBoundaryUi();
     if (module === "select" && S.selectTab === "market") requestAnimationFrame(maybeLoadMoreMarketRows);
   }
@@ -3109,7 +3208,7 @@ const APP_VERSION_CODE = 50;
   }
   function advRiskFlags(item) { return Array.isArray(item?.risk_flags) ? item.risk_flags.filter(Boolean) : []; }
   function advOverheat(item) { return num(item?.overheat_penalty); }
-  // V3.8 最终口径：过热只做软扣分（0–3）与风险提示，不硬性拦截；真正负期望的是高开追进。
+  // V3.14: momentum + contextual chip structure are soft risk deductions, never a hard block.
   function advRiskLevel(item) {
     const raw = String(item?.risk_level || "").toLowerCase();
     if (raw === "normal" || raw === "watch" || raw === "high") return raw;
@@ -3125,26 +3224,34 @@ const APP_VERSION_CODE = 50;
   }
   function advEntryNote(item) {
     const own = String(item?.entry_note || "").trim();
-    return own || "次日开盘涨停或高开>7%硬不追；5%–7%为保守观察/减仓区（证据较弱）；不重仓追涨。";
+    return own || "短线急涨与筹码结构只做风险提示与执行分降权，不硬性拦截；次日开盘涨停/一字无法买入。高开>7%历史赔率偏负，默认谨慎/放弃，不是强制禁令；5%–7%可减仓观察；若仍参与追高，应自行重算仓位与止损。";
   }
   function advIsHot(item) { return advRiskLevel(item) !== "normal" || advRiskFlags(item).length > 0; }
   function advHeatText(item) { return advEntryNote(item); }
+  function chipRiskContextHtml(item) {
+    const cr = item?.chip_risk || {};
+    if (!cr.available) return "";
+    const reasons = Array.isArray(cr.reasons) ? cr.reasons.join(" ") : "";
+    if (advRiskLevel(item) !== "high" && cr.context === "low_locked_high_profit") {
+      return `<span class="heat-flag good" title="${esc(reasons)}">${esc(cr.label || "低位高获利·筹码锁定")}</span>`;
+    }
+    return "";
+  }
   function advRiskChipsHtml(item, maxFlags = 2) {
     const flags = advRiskFlags(item), lvl = advRiskLevel(item), mult = advPositionMult(item);
     const chips = [];
-    if (lvl === "high") chips.push(`<span class="heat-flag danger" title="风险等级：高，建议单笔仓位减半">高风险${mult < 1 ? " · 半仓" : ""}</span>`);
-    else if (lvl === "watch") chips.push(`<span class="heat-flag" title="风险等级：偏热观察（软扣分，不硬性拦截）">偏热观察${mult < 1 ? " · 半仓" : ""}</span>`);
-    else if (mult < 1) chips.push(`<span class="heat-flag danger" title="建议单笔仓位减半">仓位减半</span>`);
     const entry = advEntryNote(item);
-    chips.push(`<span class="heat-flag soft" title="${esc(entry)}">不追高 · 开盘涨停或高开&gt;7%</span>`);
-    return `<span class="risk-cell-tags">${riskTagsHtml(flags, maxFlags)}${chips.join("")}</span>`;
+    if (lvl === "high") chips.push(`<span class="heat-flag danger" title="${esc(`风险等级：高（短线急涨/高位筹码结构，软扣分不硬拦截）；建议单笔仓位减半。${entry}`)}">高风险${mult < 1 ? " · 半仓" : ""}</span>`);
+    else if (lvl === "watch") chips.push(`<span class="heat-flag" title="${esc(`风险等级：偏热观察（软扣分，不硬性拦截）。${entry}`)}">偏热观察${mult < 1 ? " · 半仓" : ""}</span>`);
+    else if (mult < 1) chips.push(`<span class="heat-flag danger" title="建议单笔仓位减半">仓位减半</span>`);
+    return `<span class="risk-cell-tags">${chips.join("")}${riskTagsHtml(flags, maxFlags)}${chipRiskContextHtml(item)}</span>`;
   }
   function advScoreLine(item) {
     const parts = [];
     const over = advOverheat(item), action = num(item?.action_score), fin = num(item?.final_score);
     if (fin !== null) parts.push(`综合 ${fin.toFixed(1)}`);
     if (action !== null) parts.push(`执行 ${action.toFixed(1)}`);
-    if (over !== null) parts.push(`过热扣 ${over.toFixed(1)}`);
+    if (over !== null) parts.push(`风险扣 ${over.toFixed(1)}`);
     return parts;
   }
   function shortLegalTag(x) {
@@ -3211,12 +3318,15 @@ const APP_VERSION_CODE = 50;
     const generated = meta.generated_at ? `生成于 ${esc(fmtDateTime(meta.generated_at))}` : "";
     const intradayTxt = meta.is_intraday ? "盘中快照" : (meta.market_state === "lunch" ? "午间快照" : "收盘快照");
     const disclaimer = meta.disclaimer || "短线强势/涨停观察为高风险研究，不构成买入建议，不保证胜率或收益；历史样本 ≠ 未来收益。";
-    const riskBanner = `<div class="short-risk-banner" role="note"><strong>观察 / 复盘，不是买入推荐</strong><span>${esc(disclaimer)}</span></div>`;
-    const brokenTxt = zt.broken_board_pool != null ? ` · 炸板池 ${zt.broken_board_pool} 只${zt.broken_rate_pct != null ? `（炸板率 ${fmtNum(zt.broken_rate_pct, 1)}%）` : ""}` : "";
+    const riskLine = `<div class="short-risk-line" role="note"><strong>只做观察 / 复盘，不是买入推荐</strong><span>短线 1–3 日高风险；历史样本≠未来收益；不进入计划，不自动下单。</span></div>`;
+    const guide = `<details class="short-guide">
+      <summary>风险、模型口径与数据说明 <em>点击展开</em></summary>
+      <div class="short-guide-body"><p>${esc(disclaimer)}</p>${meta.note ? `<p>${esc(meta.note)}</p>` : ""}<p>涨停/连板次日波动极大，可能单日大幅回撤；本页不构成买入信号。高开>7%历史赔率偏负，默认谨慎；5%–7%可减仓观察，不是强制禁令。</p></div>
+    </details>`;
     const kpis = `<div class="short-kpi-grid">
-      <div class="short-kpi"><span>今日涨停</span><strong>${totalUp}<small>只</small></strong><em>首板 ${firstN} · 2板 ${secondN} · 高标 ${highN} · 最高 ${maxBoards} 板</em><small>${esc(zt.source || "涨停池数据")}${brokenTxt}</small></div>
-      <div class="short-kpi"><span>昨日涨停今日表现</span><strong class="${pctClass(prevAvg)}">${prevAvg === null ? "—" : fmtSignedPct(prevAvg, 2)}</strong><em>${prevN === null ? "—" : `共 ${prevN} 只`} · 上涨占比 ${prevUp === null ? "—" : fmtPct(prevUp, 1)} · 再涨停 ${prevAgain === null ? "—" : prevAgain + " 只"}</em><small>接力强弱的风险观察，不是买入信号</small></div>
-      <div class="short-kpi short-kpi-dual"><span>首板历史样本 · 两组方向相反</span><em class="short-dual"><b class="down-text">13日小票 ${fb.avg_oc_pct == null ? "—" : fmtSignedPct(fb.avg_oc_pct, 2)}</b> · 胜率 ${fb.win_rate_pct == null ? "—" : fmtPct(fb.win_rate_pct, 1)} · n=${fb.n ?? "—"}</em>${liqFb.n != null ? `<em class="short-dual"><b class="up-text">116池2年 ${fmtSignedPct(liqFb.avg_oc_pct, 2)}</b> · 胜率 ${fmtPct(liqFb.win_rate_pct, 1)} · n=${liqFb.n}</em>` : ""}<small>幸存者偏差 + 强势区间；结论高度依赖样本，历史样本≠未来收益</small></div>
+      <div class="short-kpi"><span>今日涨停</span><strong>${totalUp}<small>只</small></strong><em>首板 ${firstN} · 2板 ${secondN} · 高标 ${highN} · 最高 ${maxBoards} 板</em><small>${zt.broken_board_pool != null ? `炸板 ${zt.broken_board_pool} 只${zt.broken_rate_pct != null ? `（${fmtNum(zt.broken_rate_pct, 1)}%）` : ""}` : esc(zt.source || "涨停池数据")}</small></div>
+      <div class="short-kpi"><span>昨日涨停今日表现</span><strong class="${pctClass(prevAvg)}">${prevAvg === null ? "—" : fmtSignedPct(prevAvg, 2)}</strong><em>${prevN === null ? "—" : `${prevN} 只`}${prevUp !== null ? ` · 上涨 ${fmtPct(prevUp, 1)}` : ""}${prevAgain !== null ? ` · 再涨停 ${prevAgain} 只` : ""}</em><small>接力强弱参考</small></div>
+      <div class="short-kpi short-kpi-dual"><span>首板历史（方向相反）</span><em class="short-dual"><b class="down-text">13日 ${fb.avg_oc_pct == null ? "—" : fmtSignedPct(fb.avg_oc_pct, 2)}</b></em>${liqFb.n != null ? `<em class="short-dual"><b class="up-text">116池2年 ${fmtSignedPct(liqFb.avg_oc_pct, 2)}</b></em>` : ""}<small>两组样本方向相反 · 下方可展开</small></div>
     </div>`;
     const fbDaily = (fb.daily_equal_mean_pct != null || fb.daily_t != null) ? `按日聚类均值 ${fb.daily_equal_mean_pct == null ? "—" : fmtSignedPct(fb.daily_equal_mean_pct, 2)}${fb.daily_t != null ? `（t=${fmtNum(fb.daily_t, 2)}${Array.isArray(fb.boot_ci95) ? `，95%CI ${fmtSignedPct(fb.boot_ci95[0], 2)}~${fmtSignedPct(fb.boot_ci95[1], 2)}` : ""}）` : ""}` : "";
     const compareBlock = (liqFb.n != null || fb.n != null) ? `<div class="short-bt-compare">
@@ -3225,12 +3335,15 @@ const APP_VERSION_CODE = 50;
         <div class="short-bt-side pos"><span class="panel-eyebrow">② 116只流动性池 · 2年</span><strong class="${pctClass(liqFb.avg_oc_pct)}">${liqFb.avg_oc_pct == null ? "—" : fmtSignedPct(liqFb.avg_oc_pct, 2)}</strong><em>首板次日开盘→收盘 · 胜率 ${liqFb.win_rate_pct == null ? "—" : fmtPct(liqFb.win_rate_pct, 1)}% · n=${liqFb.n ?? "—"}${liqFb.avg_2d_pct != null ? ` · 2日均值 ${fmtSignedPct(liqFb.avg_2d_pct, 2)}` : ""}</em><p>${liq?.sample ? esc(liq.sample) + "；" : ""}${liqYears["2025"] ? `2025年 ${fmtSignedPct(liqYears["2025"].avg_oc_pct, 2)}/胜率 ${fmtPct(liqYears["2025"].win_rate_pct, 1)}%；` : ""}${liqYears["2026"] ? `2026年 ${fmtSignedPct(liqYears["2026"].avg_oc_pct, 2)}/胜率 ${fmtPct(liqYears["2026"].win_rate_pct, 1)}%。` : ""}${liq?.note ? esc(liq.note) + "。" : ""}</p></div>
       </div>
       <p class="short-bt-warn">两组数字方向相反：不能把任一方向当作规律（13日小票为负、116池2年为正）。${esc(bt.disclaimer || "历史样本≠未来收益；首板/连板仅观察与复盘，不构成自动买入推荐；未含交易成本，实盘可能更差。")}</p>` : "";
-    const btBlock = `<div class="panel short-bt-panel">
-      <div class="short-bt-head"><div><span class="panel-eyebrow">FIRST-BOARD BACKTEST · HISTORICAL SAMPLE ONLY</span><h3>首板 / 连板历史样本（T+1 开盘买入 → 当日收盘卖出）</h3></div><span class="short-bt-sample">${esc(bt.sample || "暂无样本")}</span></div>
-      ${compareBlock}
-      <div class="short-bt-grid">${btRows.map(([key, label, b]) => `<div class="short-bt-card ${key === "first_board" ? "focus" : ""}"><span>${label}</span><strong class="${pctClass(b.avg_oc_pct)}">${b.avg_oc_pct == null ? "—" : fmtSignedPct(b.avg_oc_pct, 2)}</strong><em>胜率 ${b.win_rate_pct == null ? "—" : fmtPct(b.win_rate_pct, 1)} · n=${b.n ?? "—"}</em><small>${b.median_oc_pct != null ? `中位 ${fmtSignedPct(b.median_oc_pct, 2)}` : "中位 —"}${b.big_loss_rate_pct != null ? ` · 大面率 ${fmtNum(b.big_loss_rate_pct, 1)}%` : ""}${b.again_limit_rate_pct != null ? ` · 再涨停 ${fmtNum(b.again_limit_rate_pct, 1)}%` : ""}</small></div>`).join("")}</div>
-      <p class="short-bt-note"><b>历史样本、非收益承诺：</b>${esc(bt.note || "样本期较短、未含交易成本，仅作风险提示，不是收益预测。")}</p>
-    </div>`;
+    const btBlock = `<details class="panel short-bt-panel short-collapse">
+      <summary><span>首板 / 连板历史样本</span><em>13日 ${fb.avg_oc_pct == null ? "—" : fmtSignedPct(fb.avg_oc_pct, 2)} vs 116池2年 ${liqFb.n == null ? "—" : fmtSignedPct(liqFb.avg_oc_pct, 2)} · 点击展开</em></summary>
+      <div class="short-collapse-body">
+        <p class="short-bt-sample">${esc(bt.sample || "暂无样本")}</p>
+        ${compareBlock}
+        <div class="short-bt-grid">${btRows.map(([key, label, b]) => `<div class="short-bt-card ${key === "first_board" ? "focus" : ""}"><span>${label}</span><strong class="${pctClass(b.avg_oc_pct)}">${b.avg_oc_pct == null ? "—" : fmtSignedPct(b.avg_oc_pct, 2)}</strong><em>胜率 ${b.win_rate_pct == null ? "—" : fmtPct(b.win_rate_pct, 1)} · n=${b.n ?? "—"}</em><small>${b.median_oc_pct != null ? `中位 ${fmtSignedPct(b.median_oc_pct, 2)}` : "中位 —"}${b.big_loss_rate_pct != null ? ` · 大面率 ${fmtNum(b.big_loss_rate_pct, 1)}%` : ""}${b.again_limit_rate_pct != null ? ` · 再涨停 ${fmtNum(b.again_limit_rate_pct, 1)}%` : ""}</small></div>`).join("")}</div>
+        <p class="short-bt-note"><b>历史样本、非收益承诺：</b>${esc(bt.note || "样本期较短、未含交易成本，仅作风险提示，不是收益预测。")}</p>
+      </div>
+    </details>`;
     const subTabs = `<div class="short-subtabs" role="tablist" aria-label="短线强势子视图">
       <button type="button" role="tab" aria-selected="${S.shortTab === "momentum"}" class="${S.shortTab === "momentum" ? "active" : ""}" data-short-tab="momentum">资金强势 Top20 <em>${momentum.length}</em></button>
       <button type="button" role="tab" aria-selected="${S.shortTab === "limit-up"}" class="${S.shortTab === "limit-up" ? "active" : ""}" data-short-tab="limit-up">涨停·首板观察 <em>${limitUp.length}</em></button>
@@ -3238,8 +3351,7 @@ const APP_VERSION_CODE = 50;
     const footBtns = (sym, name) => `<div class="short-actions"><button type="button" class="btn btn-outline btn-small" data-rule-from="${esc(sym)}" data-rule-name="${esc(name || "")}" data-rule-source="short">制定规则</button><button type="button" class="btn btn-primary btn-small" data-short-open="${esc(sym)}">查看详情</button></div>`;
     let pane = "";
     if (S.shortTab === "limit-up") {
-      const both = `近13日全市场首板：均值 ${fb.avg_oc_pct == null ? "—" : fmtSignedPct(fb.avg_oc_pct, 2)} / 胜率 ${fb.win_rate_pct == null ? "—" : fmtPct(fb.win_rate_pct, 1)}%（n=${fb.n ?? "—"}）；116只流动性池2年：均值 ${liqFb.avg_oc_pct == null ? "—" : fmtSignedPct(liqFb.avg_oc_pct, 2)} / 胜率 ${liqFb.win_rate_pct == null ? "—" : fmtPct(liqFb.win_rate_pct, 1)}%（n=${liqFb.n ?? "—"}）——方向相反，结论高度依赖股票池/区间（幸存者偏差+强势区间）。`;
-      const warn = `<div class="short-warn-banner" role="note"><strong>观察 / 复盘，不是自动买入推荐。</strong><span>${esc(both)}涨停/连板次日波动极大，可能单日大幅回撤；本页不构成买入信号，也不进入系统自动买入计划。首板优先展示，供复盘连板结构与封板质量。即使后续参考，次日开盘涨停或高开 >7% 不追；5%–7% 为保守观察区。</span></div>`;
+      const warn = `<div class="short-risk-line compact" role="note"><strong>观察 / 复盘</strong><span>首板两组样本方向相反（13日 ${fb.avg_oc_pct == null ? "—" : fmtSignedPct(fb.avg_oc_pct, 2)} / 116池2年 ${liqFb.n == null ? "—" : fmtSignedPct(liqFb.avg_oc_pct, 2)}）；不自动买入，完整说明见下方历史样本。</span></div>`;
       const lw = d.limitup_watch || {};
       const lwRows = Array.isArray(lw.top20) ? lw.top20 : [];
       const lwResearch = lw.research || {};
@@ -3298,7 +3410,7 @@ const APP_VERSION_CODE = 50;
       }).join("");
       pane = `${warn}${lwBlock}${cards ? `<div class="short-cards">${cards}</div>` : `<div class="short-empty-inline">今日暂无涨停池数据（可能尚未刷新或数据源暂不可用）。</div>`}`;
     } else {
-      const note = `<div class="short-pane-note"><b>池子口径：</b>非涨停、非ST/新股、可交易；成交额≥1.5亿、价格≥2元、流通市值≥20亿；明显过热/极端者剔除或降权。<b>short_score</b> 仅用于观察排序，不是预期收益；短线 1–3 日高风险。跨样本证据显示开盘涨停或高开 >7% 追进为稳定负期望；5%–7% 证据较弱，按保守观察处理。</div>`;
+      const note = `<details class="short-guide short-guide-inline"><summary>观察池口径与高开说明 <em>点击展开</em></summary><div class="short-guide-body"><p><b>池子口径：</b>非涨停、非ST/新股、可交易；成交额≥1.5亿、价格≥2元、流通市值≥20亿；明显过热/极端者剔除或降权。<b>short_score</b> 仅用于观察排序，不是预期收益；短线 1–3 日高风险。跨样本证据显示开盘涨停或高开 >7% 追进期望偏负；5%–7% 证据较弱，按保守观察处理；不是强制禁令。</p></div></details>`;
       const cards = momentum.map((x, i) => {
         const m = x.metrics || {};
         const flags = Array.isArray(x.risk_flags) ? x.risk_flags : [];
@@ -3347,18 +3459,18 @@ const APP_VERSION_CODE = 50;
       </div>`;
     }
     root.innerHTML = `<div class="panel short-hero">
-        <div class="short-hero-top"><div><span class="panel-eyebrow">SHORT-TERM STRENGTH · 1–3 DAYS · HIGH RISK · OBSERVE ONLY</span>
-          <h2>短线强势观察 <span class="lab-version-chip">V3.8</span> <span class="short-model-chip">${esc(meta.model || "短线资金动量")}</span></h2>
+        <div class="short-hero-top"><div><span class="panel-eyebrow">V3.14 · SHORT-TERM WATCH · OBSERVE ONLY</span>
+          <h2>短线强势观察 <span class="short-model-chip">${esc(meta.model || "短线资金动量")}</span></h2>
           <p class="short-hero-meta">${traded} · ${intradayTxt} · ${generated} · 观察池：涨停 ${limitUp.length} / 资金强势 ${momentum.length}</p></div>
           <span class="short-observe-pill">仅观察 · 不自动买入</span></div>
-        ${riskBanner}
-        ${meta.note ? `<p class="short-meta-note">${esc(meta.note)}</p>` : ""}
+        ${riskLine}
         ${kpis}
+        ${guide}
       </div>
-      ${highBoardBlock}
-      ${btBlock}
       ${subTabs}
-      <div class="short-pane">${pane}</div>`;
+      <div class="short-pane">${pane}</div>
+      ${highBoardBlock}
+      ${btBlock}`;
     deferSelectRows(root.querySelector(".short-cards"), ".short-card", 8, 8);
   }
 
@@ -4561,7 +4673,7 @@ const APP_VERSION_CODE = 50;
   // ------------------------- detail drawer -------------------------
   function signalMeta(item) {
     const st = item.strategy_status || (item.execution_ok ? "qualified" : "watch");
-    const [label, cls] = STATUS_LABEL[st] || ["观察 · 不追高", "sig-watch"];
+    const [label, cls] = STATUS_LABEL[st] || ["观察 · 等确认", "sig-watch"];
     return { st, label, cls };
   }
   function planHtml(s) {
@@ -4570,7 +4682,7 @@ const APP_VERSION_CODE = 50;
     const reasons = (s.block_reasons || []).filter(Boolean);
     if (s.asset_class === "fund") {
       const r = s.raw || {};
-      return `<div class="plan-card"><div class="plan-head"><div><span class="plan-eyebrow">ON-EXCHANGE FUND · INDEPENDENT MODEL</span><h3>场内基金独立观察 · 不生成A股止损计划</h3></div><div class="plan-score">${fmtNum(s.final_score, 1)}<small>${esc(s.signal_grade || s.grade || "—")}</small></div></div>
+      return `<div class="plan-card"><div class="plan-head"><div><span class="plan-eyebrow">ON-EXCHANGE FUND · INDEPENDENT MODEL</span><h3>场内基金独立观察 · 不生成A股止损计划</h3></div><div class="plan-score">${fmtNum(s.final_score, 1)}${gradeBadgeHtml(s.signal_grade || s.grade, "plan-grade")}</div></div>
         <div class="plan-grid">
           <div class="plan-metric"><span>5日 / 10日涨幅</span><strong>${fmtSignedPct(r.zdf_d5, 2)} / ${fmtSignedPct(r.zdf_d10, 2)}</strong><small>基金动量</small></div>
           <div class="plan-metric"><span>20日 / 60日涨幅</span><strong>${fmtSignedPct(r.zdf_d20, 2)} / ${fmtSignedPct(r.zdf_d60, 2)}</strong><small>趋势</small></div>
@@ -4586,17 +4698,17 @@ const APP_VERSION_CODE = 50;
       const title = selected ? "系统试错候选 · 条件式计划" : "通过执行门槛 · 未进入前序名额";
       const tag = selected ? "执行优先级：已入选" : "候补 · 不占用今日风险额度";
       return `<div class="plan-card ${selected ? "selected" : ""}">
-        <div class="plan-head"><div><span class="plan-eyebrow">${esc(tag)}</span><h3>${title}</h3></div><div class="plan-score">${fmtNum(s.final_score, 1)}<small>${esc(s.signal_grade || "—")}</small></div></div>
+        <div class="plan-head"><div><span class="plan-eyebrow">${esc(tag)}</span><h3>${title}</h3></div><div class="plan-score">${fmtNum(s.final_score, 1)}${gradeBadgeHtml(s.signal_grade, "plan-grade")}</div></div>
         <div class="plan-grid">
           <div class="plan-metric"><span>参考价</span><strong>${fmtNum(p.reference_price, 2)}</strong><small>最新快照</small></div>
-          <div class="plan-metric"><span>可执行区间</span><strong class="gold">${fmtNum(p.entry_low, 2)}–${fmtNum(p.entry_high, 2)}</strong><small>高于上限不追</small></div>
+          <div class="plan-metric"><span>计划区间</span><strong class="gold">${fmtNum(p.entry_low, 2)}–${fmtNum(p.entry_high, 2)}</strong><small>高于上限默认不追</small></div>
           <div class="plan-metric"><span>ATR 止损</span><strong class="down-text">${fmtNum(p.stop_loss, 2)}</strong><small>−${fmtNum(p.stop_distance_pct, 2)}%</small></div>
           <div class="plan-metric"><span>技术止盈参考</span><strong class="up-text">${fmtNum(p.target_price, 2)}</strong><small>+${fmtNum(p.target_return_pct, 2)}% 技术测算 · 非涨幅预测 · RR ${fmtNum(p.reward_risk_ratio, 1)}</small></div>
           <div class="plan-metric"><span>计划股数</span><strong>${p.shares.toLocaleString()} 股</strong><small>约 ${fmtMoney(p.estimated_amount, 0)}</small></div>
           <div class="plan-metric"><span>最大亏损</span><strong class="down-text">−${fmtMoney(p.max_loss, 0)}</strong><small>本金 ${fmtNum(p.max_loss_pct_of_capital, 2)}%</small></div>
         </div>
         <p class="plan-note">${esc(p.execution_note)}</p>
-        <div class="plan-guard"><b>执行护栏（比评分更重要）：</b>次日开盘高于区间上沿 ¥${fmtNum(p.entry_high, 2)}（约 +${fmtNum(p.max_chase_pct, 1)}%）→ 本计划作废、不追；跨样本硬护栏：开盘涨停或高开 >7% 不追（5%–7% 为保守观察区，证据较弱），开盘涨停同样不买。综合分/等级只是研究质量分，不是上涨预测。</div>
+        <div class="plan-guard"><b>执行参考（默认风控，不是强制禁令）：</b>次日开盘高于计划上沿 ¥${fmtNum(p.entry_high, 2)}（约 +${fmtNum(p.max_chase_pct, 1)}%）时，默认不追入、不纳入本计划；如仍自行参与，需重算仓位与止损。历史样本显示开盘涨停或高开 >7% 赔率偏负，5%–7% 可减仓观察；开盘涨停/一字无法买入。综合分/等级只是研究质量分，不是上涨预测。</div>
         <div class="plan-actions"><button class="btn btn-gold btn-small" type="button" data-copy-plan="${esc(s.symbol)}">复制研究参考单票</button><small>研究参考、不是委托；真实下单请在实盘下单区核对真实账户：QMT发往券商，人工账本仅生成待办。</small></div>
       </div>`;
     }
@@ -4617,7 +4729,7 @@ const APP_VERSION_CODE = 50;
       `参考价：${fmtMoney(p.reference_price)}；综合分 ${fmtNum(s.final_score, 1)}（${s.signal_grade || "—"}级）；基础 ${fmtNum(s.quant_score, 1)} / 技术 ${fmtNum(s.technical_score, 1)} / 订单流 ${fmtNum(s.order_flow_score, 1)} / 大单平均成本获利 ${fmtNum(s.smart_money_score, 1)} / 筹码 ${fmtNum(s.chip_score, 1)} / 事件情绪 ${fmtNum(s.news_score, 1)}`,
       `计划数量：${p.shares} 股，预计金额约 ${fmtMoney(p.estimated_amount)}（本金 ${fmtNum(p.position_weight_pct, 2)}%）`,
       `ATR 止损：${fmtMoney(p.stop_loss)}（−${fmtNum(p.stop_distance_pct, 2)}%）；技术止盈参考：${fmtMoney(p.target_price)}（+${fmtNum(p.target_return_pct, 2)}%，非涨幅预测）；盈亏比 ${fmtNum(p.reward_risk_ratio, 1)}`,
-      `执行护栏：次日开盘高于 ${fmtMoney(p.entry_high)}（约+${fmtNum(p.max_chase_pct, 1)}%）计划作废不追；开盘涨停或高开>7%硬不追（5%–7%保守观察）；开盘涨停不买。`,
+      `执行参考：次日开盘高于 ${fmtMoney(p.entry_high)}（约+${fmtNum(p.max_chase_pct, 1)}%）时默认不追入；如自行参与需重算仓位与止损。历史样本高开>7%赔率偏负，5%–7%可减仓观察；开盘涨停/一字无法买入。`,
       `最大亏损估算：${fmtMoney(p.max_loss)}（本金 ${fmtNum(p.max_loss_pct_of_capital, 3)}%）`,
       `执行口径：${p.execution_note}`,
       `复核规则：${(p.exit_rules || []).join(" ")}`,
@@ -4732,14 +4844,19 @@ const APP_VERSION_CODE = 50;
     const deep = s.deep || {}, chip = deep.chip || {};
     if (!chip.available) return "";
     const h = chip.heatmap || {};
+    const cr = s.chip_risk || {};
+    const crReasons = Array.isArray(cr.reasons) ? cr.reasons : [];
     const boxes = [
       ["筹码/成本分", fmtNum(chip.chip_score, 1), "0–100"],
       ["主力成本估算", fmtMoney(chip.main_cost_estimate), `覆盖 ${chip.main_cost_coverage_days ?? 0} 日`],
-      ["现价相对主力成本", fmtSignedPct(chip.main_cost_premium_pct, 2), (chip.main_cost_premium_pct ?? 0) > 20 ? "追高风险区" : ((chip.main_cost_premium_pct ?? 0) >= 0 ? "成本上方" : "低于估算成本")],
+      ["现价相对主力成本", fmtSignedPct(chip.main_cost_premium_pct, 2), (chip.main_cost_premium_pct ?? 0) > 20 ? "成本上方；需结合位置/筹码" : ((chip.main_cost_premium_pct ?? 0) >= 0 ? "成本上方" : "低于估算成本")],
       ["筹码平均成本", fmtMoney(chip.chip_avg_cost), "日换手三角分布估算"],
       ["获利盘", fmtNum(chip.profit_ratio_pct, 1) + "%", "现价以下筹码占比"],
       ["套牢盘 / 上方供给", fmtNum(chip.overhead_supply_pct, 1) + "%", "现价以上筹码占比"],
       ["90%筹码宽度", fmtNum(chip.concentration90_width_pct, 1) + "%", "越小越集中"],
+      ["底部筹码占比", chip.bottom_chip_pct == null ? "—" : fmtNum(chip.bottom_chip_pct, 1) + "%", "筹码分布下三分之一；越少越需防高位派发"],
+      ["价格位置（160日）", chip.price_position_pct == null ? "—" : fmtNum(chip.price_position_pct, 0) + "%", "0=区间低点 · 100=区间高点"],
+      ["筹码结构风险", cr.available ? `${fmtNum(cr.score, 0)}/100 · ${esc(cr.label || "")}` : "—", "位置/获利盘/宽度/底部筹码（启发式）"],
       ["筹码峰", fmtMoney(chip.chip_poc_price), "筹码分布最高峰"],
       ["VWAP5 / 10 / 20", `${fmtNum(chip.vwap5, 2)}/${fmtNum(chip.vwap10, 2)}/${fmtNum(chip.vwap20, 2)}`, "成交额加权均价"],
     ];
@@ -4764,17 +4881,28 @@ const APP_VERSION_CODE = 50;
         ["超大单平均获利（60日）", signedPctCell(chip.super_avg_profit_pct_60), `60日平均成本 ${fmtMoney(chip.super_avg_cost_60, 3)}`],
         ["大单平均获利（60日）", signedPctCell(chip.large_avg_profit_pct_60), `60日平均成本 ${fmtMoney(chip.large_avg_cost_60, 3)}`],
       ];
-      smartHtml = `<div class="detail-section smart-money-section"><h3>大单平均成本 · 平均获利 · 平均盈亏 <small>20日正净流入额加权VWAP · 模型估算，未计中途卖出，不是已实现盈亏</small></h3><div class="metric-grid">${smBoxes.map(([l, v, sub]) => `<div class="metric-box"><span>${l}</span><strong>${v}</strong><small>${esc(sub)}</small></div>`).join("")}</div><p class="chart-notes">读法：平均获利越高说明正净流入筹码浮盈越厚，但>25%~30%也可能是兑现压力；若价格低于大单平均成本，说明大单被套、反弹有解套抛压。估算合计浮盈仅把正净流入日视为仍未卖出的筹码，忽略实际减仓/调仓，因此只能作为“大单盈利结构”的代理变量，不能当作真实账户盈亏。</p></div>`;
+      smartHtml = `<div class="detail-section smart-money-section"><h3>大单平均成本 · 平均获利 · 平均盈亏 <small>20日正净流入额加权VWAP · 模型估算，未计中途卖出，不是已实现盈亏</small></h3><div class="metric-grid">${smBoxes.map(([l, v, sub]) => `<div class="metric-box"><span>${l}</span><strong>${v}</strong><small>${esc(sub)}</small></div>`).join("")}</div><p class="chart-notes">读法：平均获利越高说明正净流入筹码浮盈越厚，但是否构成兑现压力要看价格位置与筹码结构——低位/刚突破且筹码锁定可从轻，高位+筹码发散+底部筹码少才更需防回吐。若价格低于大单平均成本，说明大单被套、反弹有解套抛压。估算合计浮盈仅把正净流入日视为仍未卖出的筹码，忽略实际减仓/调仓，因此只能作为“大单盈利结构”的代理变量，不能当作真实账户盈亏。</p></div>`;
     }
     const guide = [];
-    if ((chip.main_cost_premium_pct ?? 0) > 25) guide.push("现价明显高于主力成本估算，追高的获利回吐风险上升。");
-    else if ((chip.main_cost_premium_pct ?? 0) >= 0) guide.push("现价位于主力成本估算上方但未极端偏离，主力浮盈提供一定持仓稳定性，也需防兑现。");
-    else guide.push("现价低于主力成本估算，存在被套筹码与反弹解套抛压，勿仅凭“便宜”抄底。");
-    if ((chip.profit_ratio_pct ?? 0) >= 95) guide.push("获利盘超过95%，几乎全体持仓浮盈，短线需防集中兑现；高获利盘不是买入理由本身。");
-    else if ((chip.profit_ratio_pct ?? 0) >= 55) guide.push("获利盘处于中高区间，趋势较强但已有一定浮盈盘。");
-    else guide.push("获利盘偏低，套牢供给仍多，需要放量突破筹码峰/价值区确认。");
+    if (cr.available && crReasons.length) {
+      guide.push(...crReasons);
+      guide.push("判定：低位/刚突破且筹码锁定，高获利盘更多是持仓稳定；高位、筹码发散、底部筹码减少同时出现，获利回吐警示才更强。");
+      guide.push("这是位置与筹码结构的纪律提示，不是涨跌预测；筹码为日换手三角分布估算，不是真实账户持仓。");
+    } else {
+      if ((chip.main_cost_premium_pct ?? 0) > 25) guide.push("现价明显高于主力成本估算；若同时处于高位且筹码发散，获利回吐风险会上升。");
+      else if ((chip.main_cost_premium_pct ?? 0) >= 0) guide.push("现价位于主力成本估算上方；需结合位置与筹码松紧判断主力兑现压力。");
+      else guide.push("现价低于主力成本估算，存在被套筹码与反弹解套抛压，勿仅凭“便宜”抄底。");
+      if ((chip.profit_ratio_pct ?? 0) >= 95) guide.push("获利盘超过95%；低位锁仓与高位派发的含义不同，需结合底部筹码与筹码宽度。");
+      else if ((chip.profit_ratio_pct ?? 0) >= 55) guide.push("获利盘处于中高区间，趋势较强但已有一定浮盈盘。");
+      else guide.push("获利盘偏低，套牢供给仍多，需要放量突破筹码峰/价值区确认。");
+    }
+    const crTone = cr.level === "high" ? "danger" : (cr.level === "moderate" ? "warn" : "good");
+    const crHtml = cr.available ? `<div class="chip-risk-banner ${crTone}">
+      <div><strong>${esc(cr.label || "筹码结构")} · 风险分 ${fmtNum(cr.score, 0)}/100</strong><span>${esc(crReasons.join(" "))}</span></div>
+      <small>${esc(cr.note || "")}</small>
+    </div>` : "";
     const heatText = h.available ? `分钟成交密集峰(POC) <b>${fmtMoney(h.poc_price)}</b>，70%价值区 <b>${fmtMoney(h.value_area_low)}–${fmtMoney(h.value_area_high)}</b>，近 ${h.session_count} 个交易日。` : "分钟热力暂不可用。";
-    return `${smartHtml}<div class="detail-section"><h3>主力成本与筹码 <small>模型估算 · 非真实账户持仓成本</small></h3><div class="metric-grid">${boxes.map(([l, v, sub]) => `<div class="metric-box"><span>${l}</span><strong>${v}</strong><small>${esc(sub)}</small></div>`).join("")}</div>
+    return `${smartHtml}${crHtml}<div class="detail-section"><h3>主力成本与筹码 <small>模型估算 · 非真实账户持仓成本</small></h3><div class="metric-grid">${boxes.map(([l, v, sub]) => `<div class="metric-box"><span>${l}</span><strong>${v}</strong><small>${esc(sub)}</small></div>`).join("")}</div>
       <div class="detail-two-col">
         <div class="chart-card"><div class="chart-head"><h3>筹码成本分布</h3><span class="tiny-muted">金色=获利盘 / 蓝色=上方套牢盘</span></div><div class="chip-wrap"><canvas id="chipCanvas"></canvas></div><p class="chart-notes">${esc(chip.method_note || "")}</p></div>
         <div class="chart-card"><div class="chart-head"><h3>如何读这张成本图</h3><span class="tiny-muted">模型口径提示</span></div><ul class="exit-rules" style="margin-top:9px">${guide.map((g) => `<li>${esc(g)}</li>`).join("")}<li>主力成本：${esc(chip.main_cost_method || "—")}；只作位置与回撤风险的代理变量。</li><li>持仓成本不是交易所披露数据，任何“主力成本”都无法被散户精确知道。</li></ul></div>
@@ -4825,12 +4953,12 @@ const APP_VERSION_CODE = 50;
     risks.push("本终端只有在连接你授权的 QMT 官方柜台后才会同步真实账户级持仓/委托；未连接时不存在任何真实券商数据。隔夜消息、停牌、涨跌停、折溢价、流动性与交易权限可能导致实际结果显著偏离模型。");
     const plan = planHtml(s);
     const sharesDefault = p && p.shares > 0 ? p.shares : 100;
-    const statusNote = isFund ? `基金五因子 ${fmtNum(s.quant_score, 1)} · 技术 ${fmtNum(s.technical_score, 1)} · 盘口主动买卖 ${fmtNum(s.order_flow_score, 1)} · 成本热力 ${fmtNum(s.chip_score, 1)} · 基金综合 ${fmtNum(s.final_score, 1)} ${s.signal_grade ? `· ${esc(s.signal_grade)} 级` : ""}（独立模型，不参与A股排名）` : `基础 ${fmtNum(s.quant_score, 1)} · 技术 ${fmtNum(s.technical_score, 1)} · 订单流 ${fmtNum(s.order_flow_score, 1)} · 大单盈利 ${fmtNum(s.smart_money_score, 1)} · 筹码 ${fmtNum(s.chip_score, 1)} · 情绪 ${fmtNum(s.news_score, 1)} · 综合 ${fmtNum(s.final_score, 1)}${actionScore !== null ? ` · 执行分 ${fmtNum(actionScore, 1)}` : ""}${overPen !== null ? ` · 过热扣 ${fmtNum(overPen, 1)}` : ""} ${s.signal_grade ? `· ${esc(s.signal_grade)} 级` : ""}`;
+    const statusNote = isFund ? `基金五因子 ${fmtNum(s.quant_score, 1)} · 技术 ${fmtNum(s.technical_score, 1)} · 盘口主动买卖 ${fmtNum(s.order_flow_score, 1)} · 成本热力 ${fmtNum(s.chip_score, 1)} · 基金综合 ${fmtNum(s.final_score, 1)} ${s.signal_grade ? `· ${esc(s.signal_grade)} 级` : ""}（独立模型，不参与A股排名）` : `基础 ${fmtNum(s.quant_score, 1)} · 技术 ${fmtNum(s.technical_score, 1)} · 订单流 ${fmtNum(s.order_flow_score, 1)} · 大单盈利 ${fmtNum(s.smart_money_score, 1)} · 筹码 ${fmtNum(s.chip_score, 1)} · 情绪 ${fmtNum(s.news_score, 1)} · 综合 ${fmtNum(s.final_score, 1)}${actionScore !== null ? ` · 执行分 ${fmtNum(actionScore, 1)}` : ""}${overPen !== null ? ` · 风险扣 ${fmtNum(overPen, 1)}` : ""} ${s.signal_grade ? `· ${esc(s.signal_grade)} 级` : ""}`;
     const showRiskInfo = !isFund && (riskFlags.length || actionScore !== null || overPen !== null || riskLevel !== "normal" || entryNote);
     const riskStrip = showRiskInfo ? `<div class="drawer-risk-strip">
-        ${(actionScore !== null || overPen !== null) ? `<div class="drawer-score-chips">${num(s.final_score) !== null ? `<span class="risk-metric"><small>综合分</small><b>${fmtNum(s.final_score, 1)}</b></span>` : ""}${actionScore !== null ? `<span class="risk-metric focus"><small>执行分</small><b>${fmtNum(actionScore, 1)}</b></span>` : ""}${overPen !== null ? `<span class="risk-metric ${overPen > 0 ? "warn" : ""}"><small>过热扣分(0–3)</small><b>${fmtNum(overPen, 1)}</b></span>` : ""}<span class="risk-metric ${riskLevel === "high" ? "warn" : riskLevel === "watch" ? "focus" : ""}"><small>风险等级</small><b>${esc(riskLevelLabel)}</b></span><span class="risk-metric ${posMult < 1 ? "warn" : ""}"><small>仓位提示</small><b>${posMult < 1 ? `半仓 ×${fmtNum(posMult, 1)}` : "正常 ×1.0"}</b></span><small class="risk-metric-note">执行分 = 综合分 − 过热扣分（软扣分、不硬性拦截，只影响排序与仓位提示）</small></div>` : ""}
+        ${(actionScore !== null || overPen !== null) ? `<div class="drawer-score-chips">${num(s.final_score) !== null ? `<span class="risk-metric"><small>综合分</small><b>${fmtNum(s.final_score, 1)}</b></span>` : ""}${actionScore !== null ? `<span class="risk-metric focus"><small>执行分</small><b>${fmtNum(actionScore, 1)}</b></span>` : ""}${overPen !== null ? `<span class="risk-metric ${overPen > 0 ? "warn" : ""}"><small>风险扣分(0–3)</small><b>${fmtNum(overPen, 1)}</b></span>` : ""}<span class="risk-metric ${riskLevel === "high" ? "warn" : riskLevel === "watch" ? "focus" : ""}"><small>风险等级</small><b>${esc(riskLevelLabel)}</b></span><span class="risk-metric ${posMult < 1 ? "warn" : ""}"><small>仓位提示</small><b>${posMult < 1 ? `半仓 ×${fmtNum(posMult, 1)}` : "正常 ×1.0"}</b></span><small class="risk-metric-note">执行分 = 综合分 − 风险扣分（短线急涨+筹码结构，软扣分；只影响排序与仓位提示）</small></div>` : ""}
         ${riskFlags.length ? `<div class="drawer-risk-row"><span class="drawer-risk-label">风险标签</span>${riskTagsHtml(riskFlags, 8)}</div>` : ""}
-        <div class="drawer-heat-warning"><strong>${riskLevel === "high" ? "高风险 · 建议半仓" : riskLevel === "watch" ? "偏热观察 · 不追高" : "执行纪律 · 不追高"}</strong><span>${esc(entryNote)}${posMult < 1 ? " 今日风险等级 high：建议单笔仓位减半（×0.5）。" : ""}</span></div>
+        <div class="drawer-heat-warning"><strong>${riskLevel === "high" ? "高风险 · 建议半仓" : riskLevel === "watch" ? "偏热观察 · 等确认" : "执行参考 · 重节奏"}</strong><span>${esc(entryNote)}</span></div>
       </div>` : "";
     const acctOptions = (S.accounts || []).map((a) => `<option value="${esc(a.id)}" ${a.id === S.selectedAccountId ? "selected" : ""}>${esc(a.name)} · ${esc(a.account_type_label)}</option>`).join("");
     const orderBox = S.accounts?.length ? `<div class="sim-box"><div class="sim-head"><strong>实盘下单 / 真实人工待办</strong><span>QMT账户 → 真实限价委托直达券商；人工账本 → 仅生成真实待办，官方App成交后回填</span></div>
@@ -4989,14 +5117,14 @@ const APP_VERSION_CODE = 50;
   }
   function openStrategyDialog() {
     const f = $("strategyForm"), s = S.data.settings;
-    for (const k of ["capital", "max_position_pct", "max_positions", "risk_per_trade_pct", "reward_risk_ratio", "min_score"]) f.elements[k].value = s[k];
+    for (const k of ["capital", "max_position_pct", "max_exposure_pct", "max_positions", "risk_per_trade_pct", "reward_risk_ratio", "min_score"]) f.elements[k].value = s[k];
     $("strategyDialog").showModal();
   }
   async function saveStrategySettings(event) {
     event.preventDefault();
     const fd = new FormData($("strategyForm"));
     const payload = {};
-    for (const k of ["capital", "max_position_pct", "max_positions", "risk_per_trade_pct", "reward_risk_ratio", "min_score"]) payload[k] = Number(fd.get(k));
+    for (const k of ["capital", "max_position_pct", "max_exposure_pct", "max_positions", "risk_per_trade_pct", "reward_risk_ratio", "min_score"]) payload[k] = Number(fd.get(k));
     showLoading("正在重算仓位与选股名单…", "新风险预算 → ATR止损 → 手数 → 总敞口约束");
     try {
       const res = await api("/api/settings", { method: "POST", body: JSON.stringify(payload) });
@@ -8653,7 +8781,7 @@ const APP_VERSION_CODE = 50;
   window.__handleAndroidBack = handleAndroidBack;
 
   async function init() {
-    bindEvents(); updateClock(); initNavGlider(); initSwipeGestures(); initPullToRefresh(); renderUiPrefsUi();
+    bindEvents(); updateClock(); initNavGlider(); initSwipeGestures(); initPullToRefresh(); initCompactDetails(); renderUiPrefsUi();
     window.addEventListener("resize", () => {
       if (S.view !== "trade") return;
       if (S.tradeTab === "strategies" && S.labDetail?.id === S.labSelectedId) drawLabEquityChart("labEquityCanvas", S.labDetail.full?.equity || []);

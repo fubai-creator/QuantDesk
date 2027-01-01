@@ -89,6 +89,7 @@ DEEP_LABELS: dict[str, str] = {
 DEFAULT_SETTINGS: dict[str, float | int] = {
     "capital": 100_000.0,
     "max_position_pct": 25.0,
+    "max_exposure_pct": 70.0,
     "max_positions": 4,
     "risk_per_trade_pct": 1.0,
     "reward_risk_ratio": 2.0,

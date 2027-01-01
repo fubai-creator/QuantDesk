@@ -1,6 +1,6 @@
 /* QuantDesk V3 PWA app-shell cache. Market data and real broker APIs are NEVER served from cache. */
-const CACHE = "quantdesk-shell-v3.13.0";
-const SHELL = ["/", "/assets/style.css", "/assets/v3.css", "/assets/v4.css", "/assets/v5.css", "/assets/v6.css", "/assets/v7.css?v=3.9.3", "/assets/v8.css", "/assets/v9.css", "/assets/v10.css", "/assets/v11.css", "/assets/v12.css?v=3.9.3", "/assets/v13.css?v=3.13.0", "/assets/app.js?v=3.13.0", "/assets/manifest.webmanifest", "/assets/favicon.svg", "/assets/icon-192.png", "/assets/icon-512.png"];
+const CACHE = "quantdesk-shell-v3.14.0";
+const SHELL = ["/", "/assets/style.css", "/assets/v3.css", "/assets/v4.css", "/assets/v5.css", "/assets/v6.css", "/assets/v7.css?v=3.9.3", "/assets/v8.css", "/assets/v9.css", "/assets/v10.css", "/assets/v11.css", "/assets/v12.css?v=3.9.3", "/assets/v13.css?v=3.14.0", "/assets/v14.css?v=3.14.0", "/assets/app.js?v=3.14.0", "/assets/manifest.webmanifest", "/assets/favicon.svg", "/assets/icon-192.png", "/assets/icon-512.png"];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()).catch(() => self.skipWaiting()));
 });

@@ -1,5 +1,17 @@
 # Changelog
 
+## V3.14.0 — 2027-01-01 · 切页位置记忆 · 上下文筹码风控 · 清晰评级 · 简洁移动版
+
+- **切页位置记忆**：`terminal/app.js` 新增 `S.pageScroll` 与保存/恢复逻辑；主模块切换、选股/因子/全市场子标签、左右横滑切页都保留离开前滚动位置；只有再次点击当前导航才回顶。390px 实测主页面 700→切页→700、子标签 550→切回→550、左右滑往返 700。
+- **评级更清楚**：新增 `terminal/v14.css` 与 `gradeBadgeHtml()`；S 金 / A 青绿 / B 蓝 / C 灰蓝，统一 9.5px 加粗高对比徽标，表格/选股卡片/计划卡共用；tooltip 标明“研究质量评级（非上涨概率/非买入评级）”。`v14.css` 已加入 index 与 Service Worker 缓存。
+- **上下文筹码风险模型**：`deep.py` 新增 `bottom_chip_pct`（q05–q95 下 1/3 筹码权重）与 `price_position_pct`（近 160 日位置）；`service._chip_overhang_risk()` 用获利盘、主力成本溢价、价格位置、90% 筹码宽度与底部筹码构建 0–100 风险分（high≥65、moderate≥40）；低位刚突破+筹码锁定标记 “低位高获利·筹码锁定”、不按高位派发，连续大涨后的高位+筹码发散+底部筹码少才升高警示。旧 V3.13 缓存可从 `deep.chip.distribution` 回推并在 payload 中即时重算/重排，无需等刷新。
+- **软扣分与去掉硬拦截**：短线急涨 0–2 分 + 筹码结构 0–2 分、合计上限 3 分；删除 RSI>82、MA20 偏离>22%、主力成本溢价>26% 的硬拦截，保留 PE/亏损/主力净流出/订单流不足/重大风险公告等硬过滤；高开>7% 改为“默认谨慎/放弃，不是强制禁令”；high 风险半仓提示，仍不自动下单。
+- **仓位上限由用户设置**：`DEFAULT_SETTINGS` 新增 `max_exposure_pct=70`；单票 5%–100%、总仓 10%–100%、最多持仓 1–10 可由设置弹窗配置并保存；`_size_plan`/payload 使用用户总仓上限，仍受单笔风险预算、ATR 止损与市场温度取小值约束。策略元数据新增 `chip_risk_formula`、`risk_model_version=v314-chip-context`。
+- **页面精简**：移动端决策页“市场脉搏”折叠三张市场卡；选股改 18 张/批紧凑卡片、隐藏 12 列横滚表；因子权重/方法默认折叠；短线强势风险说明与首板历史折叠、KPI 3 列；个股抽屉新增 `.chip-risk-banner` 与底部筹码/160 日位置指标盒；全市场 tab 计数用 `meta.stock_count+fund_count` 兜底；移除旧 NEW、V3.8 chip 与装饰 eyebrow。
+- **节假日与后台轮询修复**：`market.is_trading_time()`、`market_status()`、`service._market_stale()` 统一使用 `is_trading_day()`；`short_today`、情绪日期改用最近交易日，`_auto_sim_target_date()` 按日历回溯；后台行情/自动化 worker 在休市日不再每 15–20 秒刷新，避免把 2027-01-01 当成新交易日写入高标历史。
+- **原生评估**：新增 `docs/NATIVE_APP_ASSESSMENT.md`；现 APK 为 Capacitor 7.6.11 Hybrid（WebView + 原生返回键/更新器），非纯原生。建议现在不全量重写，先 Hybrid 优化，中期再评估“原生核心 + WebView 研究/管理页”（4–8 周起步）。
+- **验证/版本**：pytest **206 collected / 206 passed**；`node --check`/`py_compile`/`git diff --check` 通过；390px UI 19/19、桌面 7/7（含总仓 70→80→70 保存/重开）、320/360px 7/7；打包 EXE 隔离启动用旧 V3.13 缓存验证 60/60 重算为 `v314-chip-context` 且公网/本地健康。版本 3.14.0 / Android versionCode 51 / schema 14（无迁移）；APK 3,441,946 字节（SHA-256 `f852979e…d3724`）、EXE 87,261,397 字节（SHA-256 `baa726e538d020d79b5de0a74a764b7c4c2bba9c507f9320ba7bc178a6608e56`）；升级前 DB 备份 124,420,096 字节（SHA-256 `d2a87b05…4674`，integrity ok）。详见 `docs/V314_RELEASE.md`。
+
 ## V3.13.0 — 2026-12-31 晚 · 抓板Top20快照观察 · 短线组合研究结论 · 只读研究端点
 
 - **抓板Top20快照观察**：新增 `limitup_watch.py` + `limitup_watch_model.py`（纯 Python `snapshot_logit_S0`，12 个 T 日收盘字段），刷新时写入 `limitup_watch`、旧缓存 payload 回退；输出 Top20（模型分/涨幅/换手/5日/标签）、候选数与 `auto_order=false`。短线强势页新增“抓板 Top20 观察（模型）”面板，显示研究/代理命中率、未校准警示与可执行负结果，点击行可看详情，不进入计划/不自动下单。当前生产 2026-12-31 快照 1,265 只候选、Top20；OOS Top20 命中 9.664%（base 1.567%），生产代理 9.391%（base 1.624%）；快照可执行组合 OOS 为负（logit S0 -21.43%/-45.19%），只做观察。

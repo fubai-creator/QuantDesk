@@ -45,7 +45,9 @@ from quantdesk.config import DEFAULT_SETTINGS
 from quantdesk.factors import compute_technicals, extract_history
 from quantdesk.service import (
     QuantService,
+    _apply_overheat_fields,
     _block_reasons,
+    _chip_overhang_risk,
     _fmt_num,
     _overheat_level,
     _overheat_risk,
@@ -448,71 +450,76 @@ def test_fmt_num_and_strategy_reasons_are_none_safe(v38_env):
     assert _overheat_risk({"technicals": {"rsi14": 66.0}, "raw": {"zdf_d5": 12.0}, "deep": {"chip": {}}, "change_pct": 2.0}) == (0.0, [], False)
 
 
-def test_overheat_risk_soft_penalty_603383_like_profile_and_risk_levels():
-    """V3.8 research: overheat is a soft penalty/flag (never a hard block); extreme readings get high risk level.
+def test_contextual_chip_risk_and_momentum_soft_penalty():
+    """V3.14: profit ratio / main-cost premium are judged with price position and chip structure.
 
-    2026-12-27 miss: 顶点软件 (603383): 5日 +17.04%, RSI 69.9, profit ratio 85.7%, main-cost premium 7.37%, day +5.13%.
-    Two flags fire (5日>=15%, 获利盘>=85%) -> penalty 2.0, no block, risk_level=watch.
+    Low breakout + locked chips + high paper profit is not treated as a high overhang; an
+    extended run with dispersed chips and little bottom support is. Momentum risk remains a
+    soft deduction; high RSI/extension/profit are never automatic execution blocks.
     """
 
-    hot = {
-        "technicals": {"rsi14": 69.9, "extension_ma20_pct": 10.0},
-        "raw": {"zdf_d5": 17.04},
-        "deep": {"chip": {"profit_ratio_pct": 85.7, "main_cost_premium_pct": 7.37}},
-        "change_pct": 5.13,
-    }
-    penalty, flags, blocked = _overheat_risk(hot)
-    assert penalty == 2.0 and blocked is False  # soft penalty only; never a hard block
-    assert flags == ["5日涨幅 17.0%偏大", "获利盘 86%偏高"], flags
-    assert _overheat_level(hot, penalty, flags) == ("watch", 1.0)
+    def profile(*, profit, prem, conc, bottom, ext, ret5, ret20, rsi, chg, price_pos, final_score=80.0):
+        return {
+            "price": 10.0,
+            "change_pct": chg,
+            "final_score": final_score,
+            "technicals": {"rsi14": rsi, "extension_ma20_pct": ext, "technical_score": 85.0, "ma20_slope_5d_pct": 2.0},
+            "raw": {"zdf_d5": ret5, "zdf_d20": ret20, "pe_ttm": 30.0, "main_net_wan": 1000.0, "main_net_5d_wan": 2000.0},
+            "deep": {"chip": {"available": True, "profit_ratio_pct": profit, "main_cost_premium_pct": prem,
+                              "concentration90_width_pct": conc, "bottom_chip_pct": bottom,
+                              "price_position_pct": price_pos}},
+        }
 
-    low = {
-        "technicals": {"rsi14": 50.0, "extension_ma20_pct": 5.0},
-        "raw": {"zdf_d5": 3.0},
-        "deep": {"chip": {"profit_ratio_pct": 60.0, "main_cost_premium_pct": 1.0}},
-        "change_pct": 1.2,
-    }
-    assert _overheat_risk(low) == (0.0, [], False)
-    assert _overheat_level(low, 0.0, []) == ("normal", 1.0)
+    low = profile(profit=88, prem=12, conc=20, bottom=55, ext=4, ret5=5, ret20=8, rsi=58, chg=2,
+                  price_pos=38, final_score=84.0)
+    cr = _chip_overhang_risk(low)
+    assert cr["available"] is True and cr["level"] == "low"
+    assert cr["context"] == "low_locked_high_profit" and "低位高获利" in cr["label"]
+    assert cr["flag"] == ""
+    low = _apply_overheat_fields(low)
+    assert low["risk_flags"] == [] and low["overheat_penalty"] == 0.0 and low["risk_level"] == "normal"
+    assert low["action_score"] == 84.0
 
-    # Thresholds: ret5>=15, RSI>=70, profit>=85, premium>=10, day gain>=7 each add one flag/point.
-    below = {
-        "technicals": {"rsi14": 69.9, "extension_ma20_pct": 5.0},
-        "raw": {"zdf_d5": 14.9},
-        "deep": {"chip": {"profit_ratio_pct": 84.9, "main_cost_premium_pct": 9.9}},
-        "change_pct": 6.9,
-    }
-    assert _overheat_risk(below) == (0.0, [], False)
-    at_threshold = {
-        "technicals": {"rsi14": 70.0, "extension_ma20_pct": 5.0},
-        "raw": {"zdf_d5": 15.0},
-        "deep": {"chip": {"profit_ratio_pct": 85.0, "main_cost_premium_pct": 10.0}},
-        "change_pct": 7.0,
-    }
-    p2, f2, b2 = _overheat_risk(at_threshold)
-    assert p2 == 3.0 and b2 is False  # 5 flags, capped at 3
-    assert f2 == ["5日涨幅 15.0%偏大", "RSI 70偏高", "获利盘 85%偏高", "现价高于主力成本 10.0%", "今日涨幅 7.0%偏大"], f2
-    assert _overheat_level(at_threshold, p2, f2) == ("high", 0.5)
+    high = profile(profit=96, prem=34, conc=58, bottom=10, ext=36, ret5=28, ret20=85, rsi=83, chg=9.6,
+                   price_pos=98, final_score=80.0)
+    cr = _chip_overhang_risk(high)
+    assert cr["level"] == "high" and cr["context"] == "high_overhang" and "高位" in cr["label"]
+    high = _apply_overheat_fields(high)
+    assert high["overheat_penalty"] == 3.0
+    assert high["risk_level"] == "high" and high["position_multiplier"] == 0.5
+    assert high["action_score"] == 77.0
+    assert high["risk_flags"][0].startswith("短线急涨：")
+    assert high["risk_flags"][1].startswith("高位获利回吐风险")
+    assert "不是强制禁令" in high["entry_note"] and "硬不追" not in high["entry_note"]
+    assert _block_reasons(high) == []  # high price/RSI/profit is risk-scored, not auto-blocked
 
-    # ret5 >= 20 adds one extra point (1 flag + 1), still capped at 3.
-    high_ret5 = {"technicals": {"rsi14": 50.0}, "raw": {"zdf_d5": 20.0}, "deep": {"chip": {}}, "change_pct": 2.0}
-    assert _overheat_risk(high_ret5) == (2.0, ["5日涨幅 20.0%偏大"], False)
-    # A single extreme reading is enough for risk_level=high (half position hint).
-    extreme_rsi = {"technicals": {"rsi14": 80.0, "extension_ma20_pct": 5.0}, "raw": {"zdf_d5": 5.0}, "deep": {"chip": {}}, "change_pct": 2.0}
-    p_rsi, f_rsi, _ = _overheat_risk(extreme_rsi)
-    assert p_rsi == 1.0 and f_rsi == ["RSI 80偏高"]
-    assert _overheat_level(extreme_rsi, p_rsi, f_rsi) == ("high", 0.5)
+    moderate = profile(profit=99, prem=14, conc=40, bottom=16, ext=19, ret5=8, ret20=16, rsi=65, chg=4,
+                       price_pos=98)
+    cr = _chip_overhang_risk(moderate)
+    assert cr["level"] == "moderate" and cr["flag"].startswith("获利盘偏重：")
+    moderate = _apply_overheat_fields(moderate)
+    assert moderate["overheat_penalty"] == 1.0 and moderate["risk_level"] == "watch"
+    assert moderate["risk_flags"] and moderate["risk_flags"][0].startswith("获利盘偏重")
 
-    # Penalty is capped at 3; extreme inputs are flagged but still never hard-blocked.
-    extreme = {
-        "technicals": {"rsi14": 95.0, "extension_ma20_pct": 40.0},
-        "raw": {"zdf_d5": 80.0},
-        "deep": {"chip": {"profit_ratio_pct": 100.0, "main_cost_premium_pct": 40.0}},
-        "change_pct": 15.0,
-    }
-    p3, f3, b3 = _overheat_risk(extreme)
-    assert p3 == 3.0 and b3 is False and len(f3) == 5
-    assert _overheat_level(extreme, p3, f3) == ("high", 0.5)
+    hot_ret5 = {"technicals": {"rsi14": 50.0, "extension_ma20_pct": 5.0}, "raw": {"zdf_d5": 20.0},
+                "deep": {"chip": {}}, "change_pct": 2.0, "final_score": 75.0}
+    hot_ret5 = _apply_overheat_fields(hot_ret5)
+    assert hot_ret5["overheat_penalty"] == 2.0 and hot_ret5["risk_level"] == "high"
+    assert hot_ret5["risk_flags"] == ["短线急涨：5日 +20.0%"]
+
+    extreme_rsi = {"technicals": {"rsi14": 80.0, "extension_ma20_pct": 5.0}, "raw": {"zdf_d5": 5.0},
+                   "deep": {"chip": {}}, "change_pct": 2.0, "final_score": 75.0}
+    extreme_rsi = _apply_overheat_fields(extreme_rsi)
+    assert extreme_rsi["overheat_penalty"] == 2.0 and extreme_rsi["risk_level"] == "high"
+    assert extreme_rsi["risk_flags"] == ["短线急涨：RSI 80"]
+
+    # Old five raw flags are compacted into one momentum line plus contextual chip risk.
+    at_threshold = profile(profit=85, prem=10, conc=30, bottom=30, ext=5, ret5=15, ret20=12, rsi=70, chg=7,
+                           price_pos=55)
+    at_threshold = _apply_overheat_fields(at_threshold)
+    assert at_threshold["risk_flags"] == ["短线急涨：5日 +15.0% / RSI 70 / 今日 +7.0%"]
+    assert at_threshold["overheat_penalty"] == 1.0
+    assert at_threshold["risk_level"] == "watch"
 
 
 def test_refresh_applies_overheat_action_score_none_safe_reasons_and_risk_fields(v38_env, monkeypatch):
@@ -579,7 +586,8 @@ def test_refresh_applies_overheat_action_score_none_safe_reasons_and_risk_fields
                     "chip": {
                         "available": True, "profit_ratio_pct": 85.7, "main_cost_premium_pct": 7.37,
                         "main_cost_estimate": None, "main_cost_method": None, "chip_avg_cost": None,
-                        "concentration90_width_pct": None, "super_avg_cost": 10.5, "large_avg_cost": None,
+                        "concentration90_width_pct": 25.0, "bottom_chip_pct": 35.0, "price_position_pct": 58.0,
+                        "super_avg_cost": 10.5, "large_avg_cost": None,
                         "super_avg_profit_pct": None, "super_avg_pnl_per_share": None, "super_float_pnl_wan": None,
                         "large_avg_profit_pct": None, "large_float_pnl_wan": None,
                         "main_inflow_outflow_ratio": None, "smart_money_score": None,
@@ -610,14 +618,17 @@ def test_refresh_applies_overheat_action_score_none_safe_reasons_and_risk_fields
     assert set(advanced) == {"sh603383", "sz000088"}, [x["symbol"] for x in cache["advanced"]]
     hot, cold = advanced["sh603383"], advanced["sz000088"]
 
-    # Hot (603383-like): 2 flags -> soft penalty 2.0, watch risk, NOT hard-blocked.
-    assert hot["overheat_penalty"] == 2.0
-    assert hot["risk_flags"] == ["5日涨幅 17.0%偏大", "获利盘 86%偏高"]
+    # Hot (603383-like): 5-day surge + high paper profit, but low/mid position and locked chips;
+    # only the momentum line is flagged. Soft penalty 1.0, watch risk, NOT hard-blocked.
+    assert hot["overheat_penalty"] == 1.0
+    assert hot["risk_flags"] == ["短线急涨：5日 +17.0%"]
+    assert hot["chip_risk"]["level"] == "low"
+    assert hot["chip_risk"]["context"] == "low_locked_high_profit"
     assert hot["risk_level"] == "watch" and hot["position_multiplier"] == 1.0
     assert hot["execution_ok"] is True and hot["block_reasons"] == []
-    assert "过热仅作风险提示与排序降权" in hot["entry_note"] and "不硬性拦截" in hot["entry_note"] and "高开" in hot["entry_note"]
+    assert "短线急涨与筹码结构只做风险提示" in hot["entry_note"] and "不硬性拦截" in hot["entry_note"] and "不是强制禁令" in hot["entry_note"]
     assert hot["final_score"] > hot["action_score"]
-    assert hot["action_score"] == round(max(0.0, hot["final_score"] - 2.0), 1)
+    assert hot["action_score"] == round(max(0.0, hot["final_score"] - 1.0), 1)
     assert hot["final_score"] == round(hot["quant_score"] * 0.82 + 80.0 * 0.18, 1)  # raw weighted score untouched
 
     # Cold: no penalty/flags; normal risk; action_score equals final_score; allowed for planning.
@@ -742,7 +753,7 @@ def _assert_action_payload(payload: dict) -> None:
     # Threshold + blockers also use action_score/execution_ok, not raw final_score:
     # C: final 82 >= 80 but action 79 < 80 -> below_threshold with an explicit action-score reason.
     assert c["strategy_status"] == "below_threshold" and c["selected_for_action"] is False and c["plan"] is None
-    assert any("执行分低于设定门槛 80" in r and "综合分-过热扣分" in r for r in c["block_reasons"]), c["block_reasons"]
+    assert any("执行分低于设定门槛 80" in r and "综合分-风险扣分" in r for r in c["block_reasons"]), c["block_reasons"]
     # E: highest final_score, but execution_ok False (hard execution block) -> never planned.
     assert e["strategy_status"] == "watch" and e["plan"] is None
     assert "技术确认度不足（<60）" in e["block_reasons"]
@@ -758,7 +769,7 @@ def _assert_action_payload(payload: dict) -> None:
     assert payload["limitup_watch"]["auto_order"] is False
     assert isinstance(payload["limitup_watch"]["top20"], list)
     formula = payload["strategy"]["action_score_formula"]
-    assert "action_score" in formula and "final_score" in formula and "过热" in formula
+    assert "action_score" in formula and "final_score" in formula and "风险扣分" in formula and "筹码" in formula
     assert payload["strategy"].get("overheat_policy") == "soft_penalty_only"
     meta = payload["meta"]
     assert isinstance(meta.get("scoring_note"), str), "contract §1.2 requires meta.scoring_note explaining the two score fields"
@@ -888,7 +899,7 @@ def test_short_term_momentum_filters_risk_flags_tags_scores_and_meta(v38_env, mo
     assert clean["metrics"]["rsi14"] is not None and clean["metrics"]["extension_ma20_pct"] is not None
 
     assert risky["symbol"] == "sz000011" and risky["name"] == "资金强势B"
-    for flag in ("5日涨幅 22.0%偏大", "今日涨幅 7.2%偏大·不追高", "换手 25%偏高", "量比 7.0过高", "5日主力仍净流出"):
+    for flag in ("5日涨幅 22.0%偏大", "今日涨幅 7.2%偏大·追入需等确认", "换手 25%偏高", "量比 7.0过高", "5日主力仍净流出"):
         assert flag in risky["risk_flags"], (flag, risky["risk_flags"])
     for tag in ("主力净流入", "量价齐升", "换手活跃"):
         assert tag in risky["tags"], (tag, risky["tags"])

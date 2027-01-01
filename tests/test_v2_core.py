@@ -160,17 +160,20 @@ def test_star_market_minimum_lot():
     assert plan["lot_size"] == 200
 
 
-def test_execution_blocks_overheat_loss_and_outflow():
+def test_execution_blocks_quality_loss_and_outflow_but_not_high_extension_alone():
     item = _item(price=13.29, atr_pct=4.6)
     item["technicals"].update({"rsi14": 78.9, "extension_ma20_pct": 27.7, "technical_score": 89.3, "ma20_slope_5d_pct": 7.0})
     item["raw"].update({"pe_ttm": 182.08, "main_net_wan": 28298.0, "main_net_5d_wan": 61000.0})
     reasons = _block_reasons(item)
-    assert any("偏离20日线" in x for x in reasons) and any("PE" in x for x in reasons)
+    # V3.14: high RSI / high extension are risk-scored, not automatic hard blocks.
+    assert any("PE" in x for x in reasons)
+    assert not any("偏离20日线" in x for x in reasons)
     item2 = _item()
     item2["technicals"]["rsi14"] = 86.6
     item2["raw"].update({"pe_ttm": -12.0, "main_net_wan": -3000.0, "main_net_5d_wan": -100.0})
     reasons2 = _block_reasons(item2)
-    assert any("RSI 超买" in x for x in reasons2) and any("亏损" in x for x in reasons2)
+    assert not any("RSI 超买" in x for x in reasons2)
+    assert any("亏损" in x for x in reasons2)
     assert any("当日主力" in x for x in reasons2) and any("5日主力" in x for x in reasons2)
     assert _block_reasons(_item()) == []
 

@@ -26,6 +26,7 @@ from .config import (
     QUOTE_URL,
     STOCK_CACHE_DIR,
 )
+from .trading_calendar import is_trading_day
 
 LOG = logging.getLogger("quantdesk.market")
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -49,7 +50,7 @@ def iso_now() -> str:
 
 def is_trading_time(now: datetime | None = None) -> bool:
     now = now or now_cn()
-    if now.weekday() >= 5:
+    if now.weekday() >= 5 or not is_trading_day(now.date()):
         return False
     t = now.time()
     return dtime(9, 15) <= t <= dtime(11, 30) or dtime(13, 0) <= t <= dtime(15, 0)
@@ -58,7 +59,7 @@ def is_trading_time(now: datetime | None = None) -> bool:
 def market_status(now: datetime | None = None) -> dict[str, Any]:
     now = now or now_cn()
     t = now.time()
-    if now.weekday() >= 5:
+    if now.weekday() >= 5 or not is_trading_day(now.date()):
         state, label = "closed", "休市"
     elif dtime(9, 15) <= t <= dtime(11, 30) or dtime(13, 0) <= t <= dtime(15, 0):
         state, label = "open", "交易中"

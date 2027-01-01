@@ -207,7 +207,7 @@ def breadth_from_market(df: pd.DataFrame) -> dict[str, Any]:
     if temperature >= 70:
         regime, label = "risk_on", "情绪进攻"
         multiplier = 1.0
-        advice = "赚钱效应扩散，可按策略正常仓位；仍禁止追高和满仓单票。"
+        advice = "赚钱效应扩散，可按自身风险预算参与；追高与集中仓位不是一律禁止，但应结合位置、筹码与止损控制节奏。"
     elif temperature >= 50:
         regime, label = "neutral", "震荡均衡"
         multiplier = 0.75
@@ -219,7 +219,7 @@ def breadth_from_market(df: pd.DataFrame) -> dict[str, Any]:
     else:
         regime, label = "risk_off", "冰点防守"
         multiplier = 0.40
-        advice = "普跌/冰点：只允许小仓逆势试错或等待情绪修复；不摊低成本、不追高，优先保住本金。"
+        advice = "普跌/冰点：以防守为主，小仓试错或等待情绪修复；避免摊低成本，优先保住本金。"
     return {
         "advancing": adv,
         "declining": dec,
